@@ -1035,6 +1035,7 @@ static bool attach_reflection(uint32_t device, const RecompD3dVertexLayout *layo
     draw->reflection_mesh_uv = stages[1][RECOMP_D3D_TSS_TEXCOORDINDEX] == 0u;
     draw->reflection_premultiplied = stages[1][RECOMP_D3D_TSS_COLOROP] == 16u;
     draw->reflection_color_only = stages[1][RECOMP_D3D_TSS_ALPHAOP] == 2u;
+    draw->reflection_diffuse_alpha = stages[0][RECOMP_D3D_TSS_ALPHAOP] == 2u;
     draw->reflection_alpha_kill = stages[1][RECOMP_D3D_TSS_ALPHAKILL] == 4u;
     draw->reflection_stage2 = stages[2][RECOMP_D3D_TSS_COLOROP] == 14u;
     if (draw->reflection_stage2) {

@@ -1093,7 +1093,17 @@ static int lighting_tests(void)
     *recomp_memory_u32(STAGES + 128u + 64u) = 14u;
     *recomp_memory_u32(STAGES + 128u + 72u) = 2u;
     invoke(0x348240u, 5u, 3u, VERTICES, 32u);
-    CHECK(submitted.data.draw.has_reflection && !submitted.data.draw.reflection_color_only);
+    CHECK(submitted.data.draw.has_reflection && !submitted.data.draw.reflection_color_only &&
+        !submitted.data.draw.reflection_diffuse_alpha);
+    /* A modded costume's stage 0 takes alpha from diffuse alone: SELECTARG1(DIFFUSE), CURRENT. */
+    const uint32_t base_alpha[3] = {*recomp_memory_u32(STAGES + 64u), *recomp_memory_u32(STAGES + 72u),
+        *recomp_memory_u32(STAGES + 76u)};
+    *recomp_memory_u32(STAGES + 64u) = 2u;
+    *recomp_memory_u32(STAGES + 72u) = 0u;
+    *recomp_memory_u32(STAGES + 76u) = 1u;
+    invoke(0x348240u, 5u, 3u, VERTICES, 32u);
+    CHECK(submitted.data.draw.has_reflection && submitted.data.draw.reflection_diffuse_alpha);
+    for (uint32_t i = 0u; i < 3u; ++i) *recomp_memory_u32(STAGES + (i == 0u ? 64u : 68u + i * 4u)) = base_alpha[i];
     *recomp_memory_u32(STAGES + 128u + 6u * 4u) = 0x3f800000u;
     *recomp_memory_u32(STAGES + 128u + 5u * 4u) = 1u;
     invoke(0x348240u, 5u, 3u, VERTICES, 32u);
