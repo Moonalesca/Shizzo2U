@@ -77,8 +77,10 @@ Everything the native PC port adds or changes, in detail. See the
 
 - **Xbox-like 60 fps pacing.** Frames flip on the next refresh as on the Xbox,
   holding 60 fps even on heavy rain stages at 4K.
-- **VRR (`Off` / `On`).** Intended for G-SYNC and FreeSync displays; causes
-  tearing on fixed-refresh displays.
+- **VRR (`Off` / `On`).** For G-SYNC and FreeSync displays. At or above
+  the reported refresh rate the presenter stops requesting mid-refresh
+  flips. Leave VRR off on fixed-refresh displays to avoid tearing below
+  that rate.
 - **High-FPS interpolation (`60` / `120` / `180` / `240` fps).** Off at `60`.
   Higher rates render interpolated sub-frames in the presenter (cameras, rigid
   and skinned transforms, CPU-deformed cloth and hair vertices, programmable
