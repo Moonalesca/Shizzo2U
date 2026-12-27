@@ -207,58 +207,83 @@ struct FrameClockGuard {
     }
 };
 
-// kick: the fight sends its 3D work ahead of the HUD and PRESENT, as a packet of its own.
-RecompD3dPresenterError submitFrame(RecompD3dPresenter *presenter, uint32_t swap, bool kick = false)
+// kicks: the fight sends its 3D work ahead of the HUD and PRESENT, in packets of its own.
+RecompD3dPresenterError submitFrame(RecompD3dPresenter *presenter, uint32_t swap, unsigned kicks = 0u)
 {
     RecompD3dPresenterCommand cmd{};
-    cmd.type = RECOMP_D3D_PRESENTER_COMMAND_CLEAR;
-    cmd.data.clear = {true, true, false, 0xff102030u, 1.0f, 0u, {}};
-    auto err = recomp_d3d_presenter_submit(presenter, &cmd);
-    if (err == RECOMP_D3D_PRESENTER_OK && kick) err = recomp_d3d_presenter_flush(presenter, false);
-    if (err != RECOMP_D3D_PRESENTER_OK) return err;
+    unsigned kicked = 0u;
+    do {
+        cmd.type = RECOMP_D3D_PRESENTER_COMMAND_CLEAR;
+        cmd.data.clear = {true, true, false, 0xff102030u, 1.0f, 0u, {}};
+        auto err = recomp_d3d_presenter_submit(presenter, &cmd);
+        if (err == RECOMP_D3D_PRESENTER_OK && kicks != 0u) err = recomp_d3d_presenter_flush(presenter, false);
+        if (err != RECOMP_D3D_PRESENTER_OK) return err;
+    } while (++kicked < kicks);
     cmd = {};
     cmd.type = RECOMP_D3D_PRESENTER_COMMAND_PRESENT;
     cmd.data.present = {5u, swap, 0.0f, {}};
     return recomp_d3d_presenter_submit(presenter, &cmd);
 }
 
-// A game on netplay's frame grid (scheduleFrame), a 50 ms hitch, then 130 more frames.
+// A game on netplay's frame grid (scheduleFrame), phase after a refresh.
+struct GridGame {
+    static constexpr auto kInterval = std::chrono::nanoseconds(kRefresh60Ns);
+    RecompD3dPresenter *presenter;
+    unsigned kicks;
+    Clock::time_point next_frame;
+    std::vector<int64_t> submit_ns;
+    bool fell_behind = false; // late, or stalled by a busy PC
+
+    GridGame(RecompD3dPresenter *p, unsigned frame_kicks, std::chrono::nanoseconds phase)
+        : presenter(p), kicks(frame_kicks), next_frame(active_display->epoch + phase) {}
+
+    void step(int64_t sim_us, bool force_late = false)
+    {
+        const auto now = Clock::now();
+        next_frame = std::max(next_frame + kInterval, now - 2 * kInterval);
+        const bool late = next_frame <= now;
+        recomp_xapi_frame_clock_set_late(late || force_late);
+        if (!late) recomp_d3d_sleep_until(next_frame.time_since_epoch().count());
+        recomp_d3d_sleep_until(nowNs() + sim_us * 1000LL);
+        submit_ns.push_back(nowNs());
+        const int64_t due_ns = std::max(next_frame, now).time_since_epoch().count() + sim_us * 1000LL;
+        fell_behind |= late || submit_ns.back() - due_ns > 3000000LL;
+        submitFrame(presenter, static_cast<uint32_t>(submit_ns.size()), kicks);
+    }
+
+    // The best PRESENT to flip of the last frames: a full queue never lets one through sooner, and a busy PC only adds time.
+    double tailMs(size_t frames) const
+    {
+        double tail_ms = 999.0;
+        for (const auto &f : active_display->flips) {
+            if (f.swap + frames > submit_ns.size())
+                tail_ms = std::min(tail_ms, static_cast<double>(f.flip_ns - submit_ns[f.swap - 1u]) / 1e6);
+        }
+        return tail_ms;
+    }
+};
+
+// A 50 ms hitch, then 130 more frames.
 // Without a skipped flip the picture stays two refreshes behind. A menu, one packet a frame,
 // may keep the spare queued frame.
-bool testHitchLatency(const char *label, int64_t refresh_ns, bool backend_paces, bool kick)
+bool testHitchLatency(const char *label, int64_t refresh_ns, bool backend_paces, unsigned kicks)
 {
     next_display_cfg = {refresh_ns, backend_paces, 500};
     FrameClockGuard clock_guard(true);
     RecompD3dPresenter *presenter = nullptr;
     if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
-    constexpr auto kInterval = std::chrono::nanoseconds(kRefresh60Ns);
-    std::vector<int64_t> submit_ns;
-    auto next_frame = active_display->epoch + kInterval / 3;
-    const auto step = [&](int64_t sim_us) {
-        const auto now = Clock::now();
-        next_frame = std::max(next_frame + kInterval, now - 2 * kInterval);
-        recomp_xapi_frame_clock_set_late(next_frame <= now);
-        if (next_frame > now) recomp_d3d_sleep_until(next_frame.time_since_epoch().count());
-        recomp_d3d_sleep_until(nowNs() + sim_us * 1000LL);
-        submit_ns.push_back(nowNs());
-        submitFrame(presenter, static_cast<uint32_t>(submit_ns.size()), kick);
-    };
-    for (unsigned i = 0u; i < 8u; ++i) step(3000);
-    step(50000);
-    for (unsigned i = 0u; i < 130u; ++i) step(3000);
+    GridGame game(presenter, kicks, GridGame::kInterval / 3);
+    for (unsigned i = 0u; i < 8u; ++i) game.step(3000);
+    game.step(50000);
+    for (unsigned i = 0u; i < 130u; ++i) game.step(3000);
     recomp_d3d_presenter_flush(presenter, true);
-    const std::vector<FlipRecord> flips = active_display->flips;
+    const double tail_ms = game.tailMs(40u);
+    const size_t shown = active_display->flips.size(), frames = game.submit_ns.size();
     const unsigned skipped = active_display->discarded_presents.load();
     recomp_d3d_presenter_destroy(&presenter);
 
-    // The best of the last frames: a full queue never lets one through sooner, and a busy PC only adds time.
-    double tail_ms = 999.0;
-    for (const auto &f : flips) {
-        if (f.swap + 40u > submit_ns.size())
-            tail_ms = std::min(tail_ms, static_cast<double>(f.flip_ns - submit_ns[f.swap - 1u]) / 1e6);
-    }
-    const bool ok = tail_ms < (kick ? 20.0 : 28.0) && skipped >= 1u && skipped <= submit_ns.size() / 30u &&
-        flips.size() + skipped == submit_ns.size();
+    const bool ok = tail_ms < (kicks != 0u ? 20.0 : 28.0) && skipped >= 1u && skipped <= frames / 30u &&
+        shown + skipped == frames;
     std::printf("%s %s: %.1f ms from PRESENT to flip after a hitch, %u flips skipped\n",
         ok ? "PASS" : "FAIL", label, tail_ms, skipped);
     return ok;
@@ -268,7 +293,6 @@ bool testHitchLatency(const char *label, int64_t refresh_ns, bool backend_paces,
 // display on every frame, and those lose no flip either.
 bool testHealthyGameKeepsEveryFlip()
 {
-    constexpr auto kInterval = std::chrono::nanoseconds(kRefresh60Ns);
     constexpr uint32_t kFrames = 75u;
     bool ok = true, late = false;
     unsigned skipped = 0u;
@@ -277,23 +301,134 @@ bool testHealthyGameKeepsEveryFlip()
         FrameClockGuard clock_guard(true);
         RecompD3dPresenter *presenter = nullptr;
         if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
-        auto next_frame = active_display->epoch + kInterval + std::chrono::milliseconds(phase_ms);
-        for (uint32_t swap = 1u; swap <= kFrames; ++swap) {
-            const auto now = Clock::now();
-            next_frame = std::max(next_frame + kInterval, now - 2 * kInterval);
-            late |= next_frame <= now;
-            recomp_xapi_frame_clock_set_late(next_frame <= now);
-            recomp_d3d_sleep_until(next_frame.time_since_epoch().count());
-            submitFrame(presenter, swap, true);
-        }
+        GridGame game(presenter, 1u, GridGame::kInterval + std::chrono::milliseconds(phase_ms));
+        for (uint32_t i = 0u; i < kFrames; ++i) game.step(0);
+        late |= game.fell_behind;
         recomp_d3d_presenter_flush(presenter, true);
-        skipped += active_display->discarded_presents.load();
-        ok &= active_display->flips.size() + active_display->discarded_presents.load() == kFrames;
+        const unsigned phase_skipped = active_display->discarded_presents.load();
+        skipped += phase_skipped;
+        ok &= active_display->flips.size() + phase_skipped == kFrames;
+        ok &= phase_skipped == 0u || game.fell_behind; // evaluated per phase so one jittery run does not excuse others
         recomp_d3d_presenter_destroy(&presenter);
     }
-    ok &= skipped == 0u || late; // a busy PC can make this test's own game late
     std::printf("%s a game on its grid keeps every flip (%u skipped%s)\n", ok ? "PASS" : "FAIL", skipped,
         late ? ", this PC fell behind" : "");
+    return ok;
+}
+
+// A rewind inside the frame's budget: the next frame still starts on time, but this one misses its
+// refresh, and every later picture waits one more. every: frames between more such rewinds, 0 for one.
+bool testRewindDrains(int phase_ms, int64_t rewind_us, unsigned every)
+{
+    next_display_cfg = {kRefresh60Ns, true, 500};
+    FrameClockGuard clock_guard(true);
+    RecompD3dPresenter *presenter = nullptr;
+    if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
+    GridGame game(presenter, 1u, GridGame::kInterval + std::chrono::milliseconds(phase_ms));
+    for (unsigned i = 0u; i < 10u; ++i) game.step(3000);
+    for (unsigned i = 0u; i < 120u; ++i)
+        game.step((every != 0u ? i % every == 0u : i == 0u) ? 3000 + rewind_us : 3000);
+    recomp_d3d_presenter_flush(presenter, true);
+    // Each rewind brings the wait back, so look at more than one drain's worth of frames.
+    const double tail_ms = game.tailMs(50u);
+    const unsigned skipped = active_display->discarded_presents.load();
+    recomp_d3d_presenter_destroy(&presenter);
+    const bool ok = tail_ms < 12.0 && skipped >= 1u && skipped <= 4u;
+    std::printf("%s %lld ms rewind at phase %d%s: %.1f ms from PRESENT to flip, %u flips skipped\n",
+        ok ? "PASS" : "FAIL", static_cast<long long>(rewind_us / 1000), phase_ms,
+        every != 0u ? ", again and again" : "", tail_ms, skipped);
+    return ok;
+}
+
+// A GPU whose normal render time already waits every frame at its phase loses at most one probe flip
+// before suppressing gap-driven drops; a phase that was not waiting, or a small rewind followed by larger
+// ones, still drains.
+bool testPhaseWaitingGameKeepsFlipsOnSpikes()
+{
+    bool ok = true, late = false;
+    unsigned waiting_skipped = 0u;
+    // Include both 15-frame and 16-frame cadences: 16 frames lands a spike right after the probe flip.
+    for (unsigned cadence : {15u, 16u}) {
+        for (int phase_ms : {8, 10, 11, 12}) {
+            if (cadence == 16u && phase_ms != 10) continue;
+            next_display_cfg = {kRefresh60Ns, true, 6000};
+            FrameClockGuard clock_guard(true);
+            RecompD3dPresenter *presenter = nullptr;
+            if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
+            GridGame game(presenter, 1u, GridGame::kInterval + std::chrono::milliseconds(phase_ms));
+            for (unsigned i = 0u; i < 180u; ++i) game.step(i > 0u && i % cadence == 0u ? 8000 : 3000);
+            recomp_d3d_presenter_flush(presenter, true);
+            const unsigned skipped = active_display->discarded_presents.load();
+            waiting_skipped += skipped;
+            late |= game.fell_behind;
+            ok &= skipped <= 1u || game.fell_behind; // evaluated per phase so one jittery run does not excuse others
+            recomp_d3d_presenter_destroy(&presenter);
+        }
+    }
+    std::printf("%s a phase-waiting GPU suppresses repeated drops on spikes (%u skipped across 5 runs%s)\n",
+        ok ? "PASS" : "FAIL", waiting_skipped, late ? ", this PC fell behind" : "");
+
+    next_display_cfg = {kRefresh60Ns, true, 6000};
+    FrameClockGuard clock_guard(true);
+    RecompD3dPresenter *presenter = nullptr;
+    if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
+    GridGame game(presenter, 1u, GridGame::kInterval + std::chrono::milliseconds(4));
+    for (unsigned i = 0u; i < 10u; ++i) game.step(3000);
+    game.step(8000);
+    for (unsigned i = 0u; i < 90u; ++i) game.step(3000);
+    recomp_d3d_presenter_flush(presenter, true);
+    const double tail_ms = game.tailMs(40u);
+    const unsigned phase4_skipped = active_display->discarded_presents.load();
+    recomp_d3d_presenter_destroy(&presenter);
+    const bool phase4_ok = tail_ms < 23.0 && phase4_skipped >= 1u && phase4_skipped <= 2u;
+    std::printf("%s a non-waiting phase still drains after a 5 ms spike (%.1f ms, %u skipped)\n",
+        phase4_ok ? "PASS" : "FAIL", tail_ms, phase4_skipped);
+
+    // A sub-threshold (~3.5 ms) rewind right after a probe flip must not suppress draining forever.
+    next_display_cfg = {kRefresh60Ns, true, 500};
+    FrameClockGuard sub_guard(true);
+    presenter = nullptr;
+    if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
+    GridGame sub_game(presenter, 1u, GridGame::kInterval + std::chrono::milliseconds(10));
+    for (unsigned i = 0u; i < 10u; ++i) sub_game.step(3000);
+    sub_game.step(9000); // first 6 ms rewind -> probe flip around offset +31
+    for (unsigned i = 1u; i <= 400u; ++i) {
+        if (i == 32u) sub_game.step(6500); // 3.5 ms rewind during Probing -> triggers cooldown
+        else if (i > 40u && i % 15u == 0u) sub_game.step(9000);
+        else sub_game.step(3000);
+    }
+    recomp_d3d_presenter_flush(presenter, true);
+    const double sub_tail_ms = sub_game.tailMs(50u);
+    const unsigned sub_skipped = active_display->discarded_presents.load();
+    recomp_d3d_presenter_destroy(&presenter);
+    const bool sub_ok = sub_tail_ms < 12.0 && sub_skipped >= 2u;
+    std::printf("%s a post-probe small rewind recovers after cooldown (%.1f ms, %u skipped)\n",
+        sub_ok ? "PASS" : "FAIL", sub_tail_ms, sub_skipped);
+    return ok && phase4_ok && sub_ok;
+}
+
+// One late frame that queued nothing must not cost a flip once the grid drifts to a phase that waits.
+bool testLateFrameWithoutQueueIsForgotten()
+{
+    next_display_cfg = {kRefresh60Ns, true, 8000};
+    FrameClockGuard clock_guard(true);
+    RecompD3dPresenter *presenter = nullptr;
+    if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
+    GridGame game(presenter, 1u, GridGame::kInterval + std::chrono::milliseconds(2));
+    for (unsigned i = 0u; i < 10u; ++i) game.step(0);
+    game.step(0, true);
+    for (unsigned i = 0u; i < 10u; ++i) game.step(0);
+    for (unsigned i = 0u; i < 10u; ++i) {
+        game.next_frame += std::chrono::milliseconds(1); // netplay's micro-steps
+        game.step(0);
+    }
+    for (unsigned i = 0u; i < 50u; ++i) game.step(0);
+    recomp_d3d_presenter_flush(presenter, true);
+    const unsigned skipped = active_display->discarded_presents.load();
+    recomp_d3d_presenter_destroy(&presenter);
+    const bool ok = skipped == 0u || game.fell_behind;
+    std::printf("%s a late frame that queued nothing is forgotten (%u skipped%s)\n", ok ? "PASS" : "FAIL",
+        skipped, game.fell_behind ? ", this PC fell behind" : "");
     return ok;
 }
 
@@ -305,7 +440,7 @@ bool testSlowGpuKeepsItsPicture()
     RecompD3dPresenter *presenter = nullptr;
     if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
     recomp_xapi_frame_clock_set_late(true);
-    for (uint32_t swap = 1u; swap <= 100u; ++swap) submitFrame(presenter, swap, true);
+    for (uint32_t swap = 1u; swap <= 100u; ++swap) submitFrame(presenter, swap, 1u);
     recomp_d3d_presenter_flush(presenter, true);
     const size_t shown = active_display->flips.size();
     recomp_d3d_presenter_destroy(&presenter);
@@ -315,7 +450,7 @@ bool testSlowGpuKeepsItsPicture()
 }
 
 // 90 frames that wait for the display. Returns how many lost their flip; every other command must still run.
-bool runBlockedFrames(bool frame_clock, unsigned *skipped)
+bool runBlockedFrames(bool frame_clock, unsigned *skipped, size_t *flips = nullptr)
 {
     next_display_cfg = {kRefresh60Ns / 4, true, 100};
     FrameClockGuard clock_guard(frame_clock);
@@ -372,12 +507,14 @@ bool runBlockedFrames(bool frame_clock, unsigned *skipped)
     // Interpolation runs a frame's draws and copies more than once.
     ok &= d.copy_destinations.size() >= kFrames && d.offscreen_draw_count >= kFrames && d.gamma_count == kFrames &&
         d.releases.size() >= kFrames;
-    unsigned last = 0u;
+    unsigned last = 0u, shown = 0u;
     for (const auto &f : d.flips) {
         ok &= f.swap >= last; // in order
+        shown += f.swap != last;
         last = f.swap;
     }
-    ok &= last == kFrames;
+    ok &= last == kFrames && shown + *skipped == kFrames;
+    if (flips != nullptr) *flips = d.flips.size();
     recomp_d3d_presenter_destroy(&presenter);
     return ok;
 }
@@ -388,15 +525,21 @@ bool testSkippedFlipKeepsOtherWork()
     bool ok = runBlockedFrames(true, &skipped) && skipped >= 1u && skipped <= 3u;
     std::printf("%s a skipped flip keeps the frame's other work (%u skipped)\n", ok ? "PASS" : "FAIL", skipped);
 
-    unsigned offline = 0u, interpolated = 0u;
+    unsigned offline = 0u, interpolated = 0u, unused = 0u;
+    size_t online_flips = 0u, offline_flips = 0u;
     bool kept = runBlockedFrames(false, &offline);
     recomp_d3d_presenter_set_fps(120u);
-    kept &= runBlockedFrames(true, &interpolated);
+    kept &= runBlockedFrames(true, &interpolated, &online_flips);
+    // No Swap polls present_ready here, so nothing reports a guest wait offline.
+    kept &= runBlockedFrames(false, &unused, &offline_flips);
     recomp_d3d_presenter_set_fps(60u);
     kept &= offline == 0u && interpolated == 0u;
     std::printf("%s offline play and interpolation keep every flip (%u, %u skipped)\n",
         kept ? "PASS" : "FAIL", offline, interpolated);
-    return ok && kept;
+    const bool lagged = online_flips + 20u < offline_flips;
+    std::printf("%s online interpolation gives up in-between pictures to catch up (%zu flips, %zu without)\n",
+        lagged ? "PASS" : "FAIL", online_flips, offline_flips);
+    return ok && kept && lagged;
 }
 
 } // namespace
@@ -405,11 +548,16 @@ int main()
 {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); // the game's frame pacing, on a busy PC too
     bool ok = true;
-    ok &= testHitchLatency("fight, 60 Hz display", kRefresh60Ns, true, true);
-    ok &= testHitchLatency("fight, 60 Hz display paced here", kRefresh60Ns, false, true);
-    ok &= testHitchLatency("fight, 59.94 Hz display", kRefresh5994Ns, true, true);
-    ok &= testHitchLatency("menu, 60 Hz display", kRefresh60Ns, true, false);
+    ok &= testHitchLatency("fight, 60 Hz display", kRefresh60Ns, true, 1u);
+    ok &= testHitchLatency("fight, 60 Hz display paced here", kRefresh60Ns, false, 1u);
+    ok &= testHitchLatency("fight, 59.94 Hz display", kRefresh5994Ns, true, 1u);
+    ok &= testHitchLatency("menu, 60 Hz display", kRefresh60Ns, true, 0u);
+    ok &= testHitchLatency("fight, three kicks a frame", kRefresh60Ns, true, 3u);
     ok &= testHealthyGameKeepsEveryFlip();
+    ok &= testRewindDrains(10, 6000, 0u);
+    ok &= testRewindDrains(10, 6000, 15u);
+    ok &= testPhaseWaitingGameKeepsFlipsOnSpikes();
+    ok &= testLateFrameWithoutQueueIsForgotten();
     ok &= testSlowGpuKeepsItsPicture();
     ok &= testSkippedFlipKeepsOtherWork();
     return ok ? 0 : 1;

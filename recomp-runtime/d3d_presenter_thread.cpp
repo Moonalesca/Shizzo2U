@@ -31,6 +31,11 @@ static_assert(kPacketCount >= 3u && kMaxInFlight == kPacketCount - 1u,
     "presenter packet ring requires one open slot and at least two in-flight slots");
 constexpr auto kShutdownTimeout = std::chrono::seconds(5);
 constexpr unsigned kBlockedFrames = 30u;
+constexpr unsigned kDrainedFrames = 4u;
+constexpr unsigned kGapCooldownFrames = 300u; // ~5 s before retrying a suppressed gap-driven drop
+constexpr double kLatePresentMs = 21.0; // a 60 Hz frame takes 16.7; netplay's micro-steps add about 1
+// Ignore sub-1.5 ms phase overlap at the 60 Hz boundary.
+constexpr int64_t kGuestLagThresholdNs = 1500000;
 
 struct PresenterThread {
     // Producer-only (owner thread, hot on every submit/present).
@@ -45,8 +50,13 @@ struct PresenterThread {
     unsigned frames = 0u;
     double queue_wait_ms = 0.0;
     ULONGLONG pacing_start = 0u;
-    unsigned blocked_frames = 0u; // PRESENTs in a row that waited for a slot (dropsFlip)
-    bool catch_up = false; // the game fell behind its grid, so waits may cost a flip
+    double frame_wait_ms = 0.0; // this frame's waits for a slot, its mid-frame flushes included
+    double last_present_ms = 0.0; // when the last PRESENT under the frame clock arrived
+    unsigned blocked_frames = 0u; // PRESENTs that waited for a slot (dropsFlip)
+    unsigned unblocked_frames = 0u; // PRESENTs in a row that did not
+    unsigned gap_cooldown = 0u; // frames spent suppressed before retrying a gap-driven drop
+    enum class GapDrain : uint8_t { Ready, Probing, Suppressed } gap_drain = GapDrain::Ready;
+    bool catch_up = false; // the game fell behind, so waits may cost a flip
 
     // Shared synchronization state, protected by mutex (status is read lock-free, written only on create/failure).
     alignas(64) std::mutex mutex;
@@ -62,7 +72,7 @@ struct PresenterThread {
     RecompD3dPresenterError destroyed = RECOMP_D3D_PRESENTER_OK;
     bool covered = true;
     int64_t guest_wait_start_ns = 0;     // first !ready poll of the current wait
-    std::atomic<bool> guest_lag{false};  // the guest waited >= 1.5 ms on present_ready; consumed by the next tick
+    std::atomic<bool> guest_lag{false};  // the guest waited >= 1.5 ms for the worker; consumed by the next tick
     std::atomic<bool> interp_active{false};  // the worker's interpolation mode, for flush's kick buffering
     // Guest visibility indices: ENDs submitted but unresolved, and the latest count.
     struct Visibility { unsigned pending = 0u; uint32_t pixels = 0u; };
@@ -439,22 +449,59 @@ bool canPublish(const PresenterThread &thread, bool destroying, unsigned limit =
 
 /* Under the frame clock up to two quick frames follow a late one. A 60 Hz display never
    catches up with them: from then on every PRESENT waits here for a refresh, and the
-   picture stays that much older for the rest of the match. So after 30 waits in a row one
+   picture stays that much older for the rest of the match. So after 30 waits one
    frame gives up its flip, until the game is back on its grid, and once more then for the
-   frame still queued. Waits alone prove nothing: a game on time whose PRESENT lands just
-   before a refresh waits here every frame too, and would lose flips for no gain. */
-bool dropsFlip(PresenterThread &thread, double waited_ms)
+   frame still queued. A rewind that fits the frame does the same without making the next
+   frame late: its own PRESENT comes late and misses a refresh. Waits alone prove nothing: a
+   game on time whose PRESENT lands just before a refresh waits here every frame too, and
+   would lose flips for no gain. A few frames in a row without a wait mean the queue has
+   drained; a single one may only be another rewind. */
+bool dropsFlip(PresenterThread &thread, double wait_end_ms)
 {
-    const bool late = recomp_xapi_frame_clock_late();
-    if (late) thread.catch_up = true;
-    if (waited_ms < 1.0 || !thread.catch_up || !recomp_xapi_frame_clock_enabled() ||
-        thread.interp_active.load(std::memory_order_relaxed)) {
-        thread.blocked_frames = 0u;
+    if (!recomp_xapi_frame_clock_enabled() || thread.interp_active.load(std::memory_order_relaxed)) {
+        thread.blocked_frames = thread.unblocked_frames = thread.gap_cooldown = 0u;
+        thread.gap_drain = PresenterThread::GapDrain::Ready;
+        thread.catch_up = false;
+        thread.last_present_ms = 0.0;
         return false;
     }
-    if (++thread.blocked_frames < kBlockedFrames) return false;
+    // Without this frame's own waits, or a flush that starts to wait would look like a late game.
+    const double present_ms = wait_end_ms - thread.frame_wait_ms;
+    const double gap_ms = thread.last_present_ms > 0.0 ? present_ms - thread.last_present_ms : 0.0;
+    thread.last_present_ms = present_ms;
+    if (thread.gap_drain == PresenterThread::GapDrain::Suppressed &&
+        ++thread.gap_cooldown >= kGapCooldownFrames) {
+        thread.gap_drain = PresenterThread::GapDrain::Ready;
+        thread.gap_cooldown = 0u;
+    }
+    const bool late = recomp_xapi_frame_clock_late();
+    const bool gap_late = gap_ms > kLatePresentMs && gap_ms < 500.0; // longer is a pause, not a rewind
+    if (late) {
+        thread.catch_up = true;
+        thread.unblocked_frames = 0u;
+    } else if (gap_late && thread.gap_drain == PresenterThread::GapDrain::Ready) {
+        thread.catch_up = true;
+        thread.unblocked_frames = 0u; // the wait starts with the next frame
+    }
+    if (thread.frame_wait_ms < 1.0) {
+        if (++thread.unblocked_frames >= kDrainedFrames) {
+            thread.blocked_frames = 0u;
+            thread.catch_up = false;
+            thread.gap_drain = PresenterThread::GapDrain::Ready;
+            thread.gap_cooldown = 0u;
+        }
+        return false;
+    }
+    thread.unblocked_frames = 0u;
+    if (thread.gap_drain == PresenterThread::GapDrain::Probing) {
+        // Waits returned before kDrainedFrames unblocked frames (phase-waiting GPU or another rewind): pause gap drops.
+        thread.gap_drain = PresenterThread::GapDrain::Suppressed;
+        thread.gap_cooldown = 0u;
+    }
+    if (!thread.catch_up || ++thread.blocked_frames < kBlockedFrames) return false;
     thread.blocked_frames = 0u;
     thread.catch_up = late;
+    if (!late) thread.gap_drain = PresenterThread::GapDrain::Probing;
     return true;
 }
 
@@ -471,10 +518,20 @@ RecompD3dPresenterError publish(PresenterThread &thread, bool destroying, unsign
     } else {
         thread.changed.wait(lock, [&] { return canPublish(thread, false, limit); });
     }
-    if (thread.pacing) notePacing(thread, wait_start_ms, clock_ms());
+    const double wait_end_ms = clock_ms();
+    thread.frame_wait_ms += wait_end_ms - wait_start_ms;
+    if (thread.pacing) notePacing(thread, wait_start_ms, wait_end_ms);
     const auto current_status = status(thread);
     if (!destroying && current_status != RECOMP_D3D_PRESENTER_OK) return current_status;
-    thread.packets[thread.open].skip_flip = present && dropsFlip(thread, clock_ms() - wait_start_ms);
+    thread.packets[thread.open].skip_flip = present && dropsFlip(thread, wait_end_ms);
+    if (present) {
+        // Swap skips present_ready under the frame clock, so interpolation learns of the wait here.
+        if (recomp_xapi_frame_clock_enabled() && thread.interp_active.load(std::memory_order_relaxed) &&
+            thread.frame_wait_ms * 1e6 >= kGuestLagThresholdNs) {
+            thread.guest_lag.store(true, std::memory_order_relaxed);
+        }
+        thread.frame_wait_ms = 0.0;
+    }
     thread.open = (thread.open + 1u) % kPacketCount;
     ++thread.pending;
     lock.unlock();
@@ -635,8 +692,6 @@ bool recomp_d3d_presenter_present_ready(RecompD3dPresenter *presenter)
     const bool ready = canPublish(thread, false);
     const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
-    // Ignore sub-1.5 ms phase overlap at the 60 Hz boundary.
-    constexpr int64_t kGuestLagThresholdNs = 1500000;
     if (!ready && thread.guest_wait_start_ns == 0) thread.guest_wait_start_ns = now_ns;
     /* A wait this long means the guest now waits on the worker; the worker's
        next tick drops a sub-frame to catch up. */

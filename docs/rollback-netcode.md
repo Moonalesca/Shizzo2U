@@ -449,14 +449,20 @@ unpaced.
 
 The frames that catch up fill the presenter's queue, and a 60 Hz display never
 drains it: every later picture would stay two refreshes old for the rest of the
-match. So once a frame started late, after 30 frames in a row that had to wait
-for the queue, one frame gives up its flip while its uploads, copies and
+match. So once a frame started late, or a rewind or slow frame delayed `PRESENT`
+past 21 ms (about 4.3 ms or more over a 16.7 ms frame), after 30 frames that had
+to wait for the queue (summing any mid-frame flushes and tolerating isolated
+non-blocking rewinds), one frame gives up its flip while its uploads, copies and
 visibility tests still run (`dropsFlip` in `d3d_presenter_thread.cpp`). That
 repeats until the game is back on its grid, and once more for the frame still
 queued: three flips after a 50 ms hitch. A game on its grid loses none, even
-when its pictures wait for the display on every frame. A GPU too slow for
-60 fps loses one shown frame in 30. Offline play, frame interpolation and the
-macOS presenter keep every flip.
+when its pictures wait for the display on every frame; if a gap-driven drop
+fails to drain the queue, further gap-driven drops stay suppressed until four
+frames run without waiting or five seconds pass. A GPU too slow for 60 fps
+loses one shown frame in 30. Offline play and the macOS presenter keep every
+flip; online frame interpolation keeps every whole frame and instead signals
+`guest_lag` from `publish()` so its pacer sheds an intermediate subframe when
+backed up.
 
 Each side also reports its advantage: its frame minus the peer's last
 reported frame, measured once per new frame and repeated unchanged while it
