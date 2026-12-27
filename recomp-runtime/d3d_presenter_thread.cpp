@@ -51,11 +51,13 @@ struct PresenterThread {
     double queue_wait_ms = 0.0;
     ULONGLONG pacing_start = 0u;
     double frame_wait_ms = 0.0; // this frame's waits for a slot, its mid-frame flushes included
+    double flush_wait_ms = 0.0; // this frame's synchronous flush(true) completion waits
     double last_present_ms = 0.0; // when the last PRESENT under the frame clock arrived
     unsigned blocked_frames = 0u; // PRESENTs that waited for a slot (dropsFlip)
     unsigned unblocked_frames = 0u; // PRESENTs in a row that did not
     unsigned gap_cooldown = 0u; // frames spent suppressed before retrying a gap-driven drop
     enum class GapDrain : uint8_t { Ready, Probing, Suppressed } gap_drain = GapDrain::Ready;
+    bool gap_deferred = false; // another late PRESENT gap arrived during Probing/Suppressed
     bool catch_up = false; // the game fell behind, so waits may cost a flip
 
     // Shared synchronization state, protected by mutex (status is read lock-free, written only on create/failure).
@@ -461,27 +463,37 @@ bool dropsFlip(PresenterThread &thread, double wait_end_ms)
     if (!recomp_xapi_frame_clock_enabled() || thread.interp_active.load(std::memory_order_relaxed)) {
         thread.blocked_frames = thread.unblocked_frames = thread.gap_cooldown = 0u;
         thread.gap_drain = PresenterThread::GapDrain::Ready;
+        thread.gap_deferred = false;
         thread.catch_up = false;
         thread.last_present_ms = 0.0;
         return false;
     }
-    // Without this frame's own waits, or a flush that starts to wait would look like a late game.
-    const double present_ms = wait_end_ms - thread.frame_wait_ms;
+    // Without this frame's own waits, or a flush that waits on the worker would look like a late game.
+    const double present_ms = wait_end_ms - thread.frame_wait_ms - thread.flush_wait_ms;
     const double gap_ms = thread.last_present_ms > 0.0 ? present_ms - thread.last_present_ms : 0.0;
     thread.last_present_ms = present_ms;
     if (thread.gap_drain == PresenterThread::GapDrain::Suppressed &&
         ++thread.gap_cooldown >= kGapCooldownFrames) {
         thread.gap_drain = PresenterThread::GapDrain::Ready;
         thread.gap_cooldown = 0u;
+        if (thread.gap_deferred) {
+            thread.gap_deferred = false;
+            thread.catch_up = true;
+            thread.unblocked_frames = 0u;
+        }
     }
     const bool late = recomp_xapi_frame_clock_late();
     const bool gap_late = gap_ms > kLatePresentMs && gap_ms < 500.0; // longer is a pause, not a rewind
     if (late) {
         thread.catch_up = true;
         thread.unblocked_frames = 0u;
-    } else if (gap_late && thread.gap_drain == PresenterThread::GapDrain::Ready) {
-        thread.catch_up = true;
-        thread.unblocked_frames = 0u; // the wait starts with the next frame
+    } else if (gap_late) {
+        if (thread.gap_drain == PresenterThread::GapDrain::Ready) {
+            thread.catch_up = true;
+            thread.unblocked_frames = 0u; // the wait starts with the next frame
+        } else {
+            thread.gap_deferred = true;
+        }
     }
     if (thread.frame_wait_ms < 1.0) {
         if (++thread.unblocked_frames >= kDrainedFrames) {
@@ -489,6 +501,7 @@ bool dropsFlip(PresenterThread &thread, double wait_end_ms)
             thread.catch_up = false;
             thread.gap_drain = PresenterThread::GapDrain::Ready;
             thread.gap_cooldown = 0u;
+            thread.gap_deferred = false;
         }
         return false;
     }
@@ -531,6 +544,7 @@ RecompD3dPresenterError publish(PresenterThread &thread, bool destroying, unsign
             thread.guest_lag.store(true, std::memory_order_relaxed);
         }
         thread.frame_wait_ms = 0.0;
+        thread.flush_wait_ms = 0.0;
     }
     thread.open = (thread.open + 1u) % kPacketCount;
     ++thread.pending;
@@ -551,12 +565,14 @@ RecompD3dPresenterError flush(RecompD3dPresenter *presenter, bool wait_packets, 
         if (error != RECOMP_D3D_PRESENTER_OK) return error;
     }
     if (!wait_packets) return RECOMP_D3D_PRESENTER_OK;
+    const double wait_start_ms = clock_ms();
     std::unique_lock<std::mutex> lock(thread.mutex);
     thread.changed.wait(lock, [&] {
         return (thread.pending == 0u &&
             (!wait_visibility || thread.visibility_outstanding == 0u)) ||
             status(thread) != RECOMP_D3D_PRESENTER_OK;
     });
+    thread.flush_wait_ms += clock_ms() - wait_start_ms;
     return status(thread);
 }
 

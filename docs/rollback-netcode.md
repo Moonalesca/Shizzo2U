@@ -455,10 +455,11 @@ to wait for the queue (summing any mid-frame flushes and tolerating isolated
 non-blocking rewinds), one frame gives up its flip while its uploads, copies and
 visibility tests still run (`dropsFlip` in `d3d_presenter_thread.cpp`). That
 repeats until the game is back on its grid, and once more for the frame still
-queued: three flips after a 50 ms hitch. A game on its grid loses none, even
-when its pictures wait for the display on every frame; if a gap-driven drop
-fails to drain the queue, further gap-driven drops stay suppressed until four
-frames run without waiting or five seconds pass. A GPU too slow for 60 fps
+queued: three flips after a 50 ms hitch. A game on its grid with no late
+`PRESENT` gaps loses no flips, even when its pictures wait for the display on
+every frame. A gap can cost one probe flip even when the wait is due only to
+display phase; if that probe fails to drain the queue, further gap-driven drops
+stay suppressed until four frames run without waiting or five seconds pass. A GPU too slow for 60 fps
 loses one shown frame in 30. Offline play and the macOS presenter keep every
 flip; online frame interpolation keeps every whole frame and instead signals
 `guest_lag` from `publish()` so its pacer sheds an intermediate subframe when

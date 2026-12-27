@@ -233,22 +233,26 @@ struct GridGame {
     Clock::time_point next_frame;
     std::vector<int64_t> submit_ns;
     bool fell_behind = false; // late, or stalled by a busy PC
+    bool submit_ok = true;
 
     GridGame(RecompD3dPresenter *p, unsigned frame_kicks, std::chrono::nanoseconds phase)
         : presenter(p), kicks(frame_kicks), next_frame(active_display->epoch + phase) {}
 
-    void step(int64_t sim_us, bool force_late = false)
+    void step(int64_t sim_us, bool force_late = false, bool sync_flush = false)
     {
         const auto now = Clock::now();
         next_frame = std::max(next_frame + kInterval, now - 2 * kInterval);
         const bool late = next_frame <= now;
         recomp_xapi_frame_clock_set_late(late || force_late);
         if (!late) recomp_d3d_sleep_until(next_frame.time_since_epoch().count());
+        const int64_t flush_start = sync_flush ? nowNs() : 0;
+        if (sync_flush) submit_ok &= recomp_d3d_presenter_flush(presenter, true) == RECOMP_D3D_PRESENTER_OK;
+        const int64_t flush_ns = sync_flush ? nowNs() - flush_start : 0;
         recomp_d3d_sleep_until(nowNs() + sim_us * 1000LL);
         submit_ns.push_back(nowNs());
-        const int64_t due_ns = std::max(next_frame, now).time_since_epoch().count() + sim_us * 1000LL;
+        const int64_t due_ns = std::max(next_frame, now).time_since_epoch().count() + flush_ns + sim_us * 1000LL;
         fell_behind |= late || submit_ns.back() - due_ns > 3000000LL;
-        submitFrame(presenter, static_cast<uint32_t>(submit_ns.size()), kicks);
+        submit_ok &= submitFrame(presenter, static_cast<uint32_t>(submit_ns.size()), kicks) == RECOMP_D3D_PRESENTER_OK;
     }
 
     // The best PRESENT to flip of the last frames: a full queue never lets one through sooner, and a busy PC only adds time.
@@ -313,7 +317,23 @@ bool testHealthyGameKeepsEveryFlip()
     }
     std::printf("%s a game on its grid keeps every flip (%u skipped%s)\n", ok ? "PASS" : "FAIL", skipped,
         late ? ", this PC fell behind" : "");
-    return ok;
+
+    // A synchronous flush(true) wait on the worker must not count as a late PRESENT gap.
+    next_display_cfg = {kRefresh60Ns, true, 6000};
+    FrameClockGuard flush_guard(true);
+    RecompD3dPresenter *flush_presenter = nullptr;
+    if (recomp_d3d_presenter_create(&kConfig, &flush_presenter) != RECOMP_D3D_PRESENTER_OK) return false;
+    GridGame flush_game(flush_presenter, 1u, GridGame::kInterval + std::chrono::milliseconds(10));
+    for (uint32_t i = 0u; i < 60u; ++i) flush_game.step(3000, false, i == 10u);
+    const bool flushed = recomp_d3d_presenter_flush(flush_presenter, true) == RECOMP_D3D_PRESENTER_OK;
+    const unsigned flush_skipped = active_display->discarded_presents.load();
+    const bool flush_ok = flush_game.submit_ok && flushed &&
+        active_display->flips.size() + flush_skipped == flush_game.submit_ns.size() &&
+        (flush_skipped == 0u || flush_game.fell_behind);
+    recomp_d3d_presenter_destroy(&flush_presenter);
+    std::printf("%s a synchronous flush wait does not trip gap catch-up (%u skipped%s)\n",
+        flush_ok ? "PASS" : "FAIL", flush_skipped, flush_game.fell_behind ? ", this PC fell behind" : "");
+    return ok && flush_ok;
 }
 
 // A rewind inside the frame's budget: the next frame still starts on time, but this one misses its
@@ -357,10 +377,11 @@ bool testPhaseWaitingGameKeepsFlipsOnSpikes()
             if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
             GridGame game(presenter, 1u, GridGame::kInterval + std::chrono::milliseconds(phase_ms));
             for (unsigned i = 0u; i < 180u; ++i) game.step(i > 0u && i % cadence == 0u ? 8000 : 3000);
-            recomp_d3d_presenter_flush(presenter, true);
+            const bool flushed = recomp_d3d_presenter_flush(presenter, true) == RECOMP_D3D_PRESENTER_OK;
             const unsigned skipped = active_display->discarded_presents.load();
             waiting_skipped += skipped;
             late |= game.fell_behind;
+            ok &= game.submit_ok && flushed && active_display->flips.size() + skipped == game.submit_ns.size();
             ok &= skipped <= 1u || game.fell_behind; // evaluated per phase so one jittery run does not excuse others
             recomp_d3d_presenter_destroy(&presenter);
         }
@@ -384,26 +405,34 @@ bool testPhaseWaitingGameKeepsFlipsOnSpikes()
     std::printf("%s a non-waiting phase still drains after a 5 ms spike (%.1f ms, %u skipped)\n",
         phase4_ok ? "PASS" : "FAIL", tail_ms, phase4_skipped);
 
-    // A sub-threshold (~3.5 ms) rewind right after a probe flip must not suppress draining forever.
-    next_display_cfg = {kRefresh60Ns, true, 500};
-    FrameClockGuard sub_guard(true);
-    presenter = nullptr;
-    if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
-    GridGame sub_game(presenter, 1u, GridGame::kInterval + std::chrono::milliseconds(10));
-    for (unsigned i = 0u; i < 10u; ++i) sub_game.step(3000);
-    sub_game.step(9000); // first 6 ms rewind -> probe flip around offset +31
-    for (unsigned i = 1u; i <= 400u; ++i) {
-        if (i == 32u) sub_game.step(6500); // 3.5 ms rewind during Probing -> triggers cooldown
-        else if (i > 40u && i % 15u == 0u) sub_game.step(9000);
-        else sub_game.step(3000);
+    // A qualifying rewind during Probing or Suppressed must still drain once cooldown expires, even with no
+    // further spikes afterward (covers both a post-probe 6 ms rewind and a 3.5 ms + 6 ms sequence).
+    bool sub_ok = true;
+    for (bool small_first : {false, true}) {
+        next_display_cfg = {kRefresh60Ns, true, 500};
+        FrameClockGuard sub_guard(true);
+        presenter = nullptr;
+        if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
+        GridGame sub_game(presenter, 1u, GridGame::kInterval + std::chrono::milliseconds(10));
+        for (unsigned i = 0u; i < 10u; ++i) sub_game.step(3000);
+        sub_game.step(9000); // first 6 ms rewind -> probe flip around offset +31
+        for (unsigned i = 1u; i <= 400u; ++i) {
+            if (!small_first && i == 32u) sub_game.step(9000); // second 6 ms rewind during Probing, then none
+            else if (small_first && i == 32u) sub_game.step(6500); // 3.5 ms rewind -> Suppressed
+            else if (small_first && i == 45u) sub_game.step(9000); // 6 ms rewind during Suppressed, then none
+            else sub_game.step(3000);
+        }
+        const bool flushed = recomp_d3d_presenter_flush(presenter, true) == RECOMP_D3D_PRESENTER_OK;
+        const double sub_tail_ms = sub_game.tailMs(50u);
+        const unsigned sub_skipped = active_display->discarded_presents.load();
+        const bool accounted = sub_game.submit_ok && flushed &&
+            active_display->flips.size() + sub_skipped == sub_game.submit_ns.size();
+        recomp_d3d_presenter_destroy(&presenter);
+        const bool case_ok = accounted && sub_tail_ms < 12.0 && sub_skipped >= 2u;
+        std::printf("%s deferred post-probe rewind recovers with no later spikes (%s, %.1f ms, %u skipped)\n",
+            case_ok ? "PASS" : "FAIL", small_first ? "3.5+6 ms" : "6 ms", sub_tail_ms, sub_skipped);
+        sub_ok &= case_ok;
     }
-    recomp_d3d_presenter_flush(presenter, true);
-    const double sub_tail_ms = sub_game.tailMs(50u);
-    const unsigned sub_skipped = active_display->discarded_presents.load();
-    recomp_d3d_presenter_destroy(&presenter);
-    const bool sub_ok = sub_tail_ms < 12.0 && sub_skipped >= 2u;
-    std::printf("%s a post-probe small rewind recovers after cooldown (%.1f ms, %u skipped)\n",
-        sub_ok ? "PASS" : "FAIL", sub_tail_ms, sub_skipped);
     return ok && phase4_ok && sub_ok;
 }
 
@@ -423,10 +452,11 @@ bool testLateFrameWithoutQueueIsForgotten()
         game.step(0);
     }
     for (unsigned i = 0u; i < 50u; ++i) game.step(0);
-    recomp_d3d_presenter_flush(presenter, true);
+    const bool flushed = recomp_d3d_presenter_flush(presenter, true) == RECOMP_D3D_PRESENTER_OK;
     const unsigned skipped = active_display->discarded_presents.load();
+    const bool accounted = game.submit_ok && flushed && active_display->flips.size() + skipped == game.submit_ns.size();
     recomp_d3d_presenter_destroy(&presenter);
-    const bool ok = skipped == 0u || game.fell_behind;
+    const bool ok = accounted && (skipped == 0u || game.fell_behind);
     std::printf("%s a late frame that queued nothing is forgotten (%u skipped%s)\n", ok ? "PASS" : "FAIL",
         skipped, game.fell_behind ? ", this PC fell behind" : "");
     return ok;
