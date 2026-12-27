@@ -441,7 +441,8 @@ int main(void)
                 routing_calls[1] > before_resume_routes);
             /* 100 ms at 48 kHz mono 16-bit, and a 24000-frame clip. */
             expect("displaced grunt resumes at its elapsed offset",
-                last_pcm >= grunt + 4800u * 2u && last_pcm < grunt + 24000u * 2u);
+                (uintptr_t)last_pcm - (uintptr_t)grunt >= 4800u * 2u &&
+                (uintptr_t)last_pcm - (uintptr_t)grunt < 24000u * 2u);
 
             /* 8. Once it has finished (even inside its 250 ms tail), no rewind brings it back. */
             unsigned char *quiet = calloc(1u, recomp_hit_voice_state_size());
@@ -467,7 +468,8 @@ int main(void)
             recomp_hit_voice_advance_clock(33.0);
             recomp_hit_voice_set_rollback_frame(112u, false);
             land(1u, 60u, 60u);
-            recomp_hit_voice_advance_clock(16.0);
+            /* Past both KO clips (2000 ms / 1875 ms): an origin-only match would treat the real KO as expired. */
+            recomp_hit_voice_advance_clock(2100.0);
             const unsigned before_real_ko = submits[1];
             recomp_hit_voice_state_restore(snap);
             recomp_hit_voice_set_rollback_frame(110u, true);
@@ -494,7 +496,9 @@ int main(void)
             recomp_hit_voice_set_rollback_frame(122u, true);
             recomp_hit_voice_set_rollback_frame(124u, false);
             expect("two-rewind displaced grunt resumes at elapsed offset",
-                submits[1] > before_resume2 && last_pcm >= grunt2 + 4800u * 2u && last_pcm < grunt2 + 24000u * 2u);
+                submits[1] > before_resume2 &&
+                (uintptr_t)last_pcm - (uintptr_t)grunt2 >= 4800u * 2u &&
+                (uintptr_t)last_pcm - (uintptr_t)grunt2 < 24000u * 2u);
 
             recomp_hit_voice_set_rollback_frame(UINT32_MAX, false);
             free(snap);
