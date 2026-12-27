@@ -490,6 +490,7 @@ struct RecompD3dPresenter {
     SDL_GPUFence *present_fences[2] = {};
     bool vrr_requested = false;
     bool vrr = false;           // IMMEDIATE only below the display ceiling
+    float refresh_hz = 0.0f;    // of the window's display, 0 when unknown
     long long next_refresh_check = 0;
     long long vrr_slot_ns = 0;  // steady_clock time of the last VRR present slot
     uint32_t target_fps = 60u;  // RECOMP_D3D_FPS: 60, 120, 180 or 240
@@ -758,10 +759,14 @@ long long steadyNs()
 
 // Use the configured rate, not the adaptive tier. Changing swapchain modes
 // every time a subframe is shed would introduce stalls of its own.
-bool vrrInRange(SDL_Window *window)
+bool vrrInRange(RecompD3dPresenter *presenter)
 {
-    const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
-    return !mode || recomp_d3d_vrr_in_range(recomp_interp_current().target_fps, mode->refresh_rate);
+    if (steadyNs() >= presenter->next_refresh_check) {
+        presenter->next_refresh_check = steadyNs() + 1000000000LL;
+        const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(presenter->window));
+        presenter->refresh_hz = mode != nullptr ? mode->refresh_rate : 0.0f;
+    }
+    return recomp_d3d_vrr_in_range(recomp_interp_current().target_fps, presenter->refresh_hz);
 }
 
 // Above the ceiling prefer MAILBOX so old frames can be dropped without tearing.
@@ -2706,10 +2711,7 @@ void applyPresentMode(RecompD3dPresenter *presenter)
     const bool want = immediate_present.load(std::memory_order_relaxed);
     if (!presenter->window) return;
     const bool previous = presenter->vrr;
-    if (presenter->vrr_requested && steadyNs() >= presenter->next_refresh_check) {
-        presenter->next_refresh_check = steadyNs() + 1000000000LL;
-        presenter->vrr = vrrInRange(presenter->window);
-    }
+    if (presenter->vrr_requested) presenter->vrr = vrrInRange(presenter);
     if (previous == presenter->vrr && (presenter->vrr_requested || want == presenter->immediate_present_applied)) return;
     if (!SDL_SetGPUSwapchainParameters(presenter->device, presenter->window, presenter->hdr.composition,
             presentMode(presenter, want))) {
@@ -3472,7 +3474,7 @@ RecompD3dPresenterError d3d_backend_create(const RecompD3dPresenterConfig *confi
     const bool want_vrr = recompD3dEnvFlag("RECOMP_D3D_VRR", false);
     created->vrr_requested = want_vrr && SDL_WindowSupportsGPUPresentMode(created->device, created->window,
         SDL_GPU_PRESENTMODE_IMMEDIATE);
-    created->vrr = created->vrr_requested && vrrInRange(created->window);
+    created->vrr = created->vrr_requested && vrrInRange(created);
     created->immediate_present_applied = immediate_present.load(std::memory_order_relaxed);
     if (!SDL_SetGPUSwapchainParameters(created->device, created->window, created->hdr.composition,
             presentMode(created)) && created->vrr_requested) {

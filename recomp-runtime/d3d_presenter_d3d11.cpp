@@ -4652,10 +4652,9 @@ UINT syncInterval(RecompD3dPresenter *presenter)
         monitor.cbSize = sizeof monitor;
         DEVMODEW mode{};
         mode.dmSize = sizeof mode;
-        if (GetMonitorInfoW(MonitorFromWindow(presenter->window, MONITOR_DEFAULTTONEAREST), &monitor) &&
-            EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode)) {
-            presenter->refresh_hz = mode.dmDisplayFrequency;
-        }
+        const bool known = GetMonitorInfoW(MonitorFromWindow(presenter->window, MONITOR_DEFAULTTONEAREST), &monitor) &&
+            EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode);
+        presenter->refresh_hz = known ? mode.dmDisplayFrequency : 0u;
     }
     presenter->sync_interval = fixedRefreshInterval(presenter->refresh_hz, presenter->target_fps);
     return presenter->sync_interval;
