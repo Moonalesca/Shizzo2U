@@ -207,8 +207,8 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   **DOA ONLINE** — keeping the roster on a clean 2×8 grid. Press **LT**
   (**L2** on PlayStation, **E** by default on keyboard; hidden if unbound or
   bound to menu Confirm/Cancel) on the fighter grid to pick Random immediately
-  in any mode that supports Random. Online, you meet only
-  players whose import of her matches yours. She speaks with her DOA3 voice,
+  in any mode that supports Random. Online, she is selectable only when both
+  players have the same import of her. She speaks with her DOA3 voice,
   the CPU can play her (including as a random opponent in Story, Time Attack,
   Survival, Tag Battle and as the Sparring dummy). **Bonus > Ranking** includes
   her single and tag Time Attack, Survival and usage records. Character Select
@@ -282,11 +282,11 @@ DOA2U's animated head, face, hair physics and live animated hands.
   back), **F** favorite (**Shift+F** for P2), **G** favorites-only. In Free
   Camera, **D-Pad Left** selects the next fighter and **LB + D-Pad Left/Right**
   browses that selected fighter's suit.
-- **Setup.** **Gameplay > DOAXBV Disc** in the Windows and macOS launchers; on
-  Linux and Steam Deck, put the ISO in `private/` or its path in
-  `private/doaxbv-path.txt`. `--swimsuits` / `--no-swimsuits` on
-  `tools/run_game.py`; `swimsuits` and `swimsuit_start_favorite` in
-  `private/launcher.json`.
+- **Setup.** **Gameplay > Import Costumes** in the Windows, macOS, and Linux
+  launchers (also imports DOA3 and DOA4 costumes); or put a DOAXBV ISO in
+  `private/` or its path in `private/doaxbv-path.txt`. `--swimsuits` /
+  `--no-swimsuits` on `tools/run_game.py`; `swimsuits` and
+  `swimsuit_start_favorite` in `private/launcher.json`.
 
 ---
 
@@ -382,15 +382,16 @@ in-game music.
   folder.
 - **Import later** using any of these options:
   - **Start** (Import Disc) inside the in-game Jukebox (imports in the background),
-  - **Jukebox > Import Disc** or drag and drop an image on the Windows launcher, or
+  - **Jukebox > Import Disc** or drag and drop an image on the Windows, macOS or
+    Linux launcher, or
   - `python tools/import_soundtrack.py <image or extracted folder>`.
   Build the game first so the importer can use `recomp_adx_encode` for
   Dimensions and match each album's volume to DOA2U. Windows fetches ffmpeg
   automatically when decoding DOA4.
 - **User music (`user_music/`):** Drop MP3, WAV or FLAC files in the
   `user_music` folder beside `jukebox/` (or set `RECOMP_USER_MUSIC` to another
-  folder). The launcher's **Music Folder** button (Windows Jukebox page; Audio
-  page on Linux and macOS) opens it. Files are read where they are, without
+  folder). The launcher's **Music Folder** button (Windows and Linux Jukebox
+  page; Audio page on macOS) opens it. Files are read where they are, without
   conversion or a cache, and appear as the **USER** album after a restart.
   Windows loads Media Foundation at runtime. Windows N editions without the
   Media Feature Pack skip user music. macOS and Linux use miniaudio.
@@ -437,10 +438,11 @@ in-game music.
 DOA2U's fighters are silent when struck. With your own copy of *Dead or Alive
 4*, you can import hit grunts and KO cries for all 16 fighters (including Christie):
 
-- **Import:** Drag your DOA4 ISO onto the Windows launcher, choose **Audio >
-  Import DOA4 Voices**, or run
+- **Import:** Drag your DOA4 ISO onto the Windows or Linux launcher, choose
+  **Audio > Import DOA4 Voices** (Linux and Windows), or run
   `python tools/import_doa4_voices.py <DOA4 ISO, folder or snd.afs>`. (Dropping
-  a DOA4 ISO on the launcher imports its Jukebox music first, then its voices.)
+  a DOA4 ISO on the Windows or Linux launcher imports its Jukebox music first,
+  then its voices.)
   Clips decode to `private/doa4-voice-all/<fighter>` and populate each
   fighter's `selections` folder from `tools/doa4_voice_selections.json` (which
   holds clip mappings only, never audio).
@@ -475,12 +477,16 @@ saved `private/launcher.json` settings.
   (Resolution, Display Mode, Aspect Ratio, Frame Rate, MSAA, SMAA, Sharpening,
   Ambient Occlusion, Lighting), **Audio** (Output, Hit Voices), **Gameplay**
   (Intro Movies, Unlocks, CPU Costumes, Dedication Card, Free Camera,
-  Swimsuits, Start In Favorite, Texture Dump, Keyboard Player), and **Updates** (Release Check, Check at Startup).
-- **Windows and macOS:** **Gameplay > DOAXBV Disc** picker (Linux and Steam Deck
-  read a DOAXBV `.iso` in `private/` or `private/doaxbv-path.txt`).
-- **Windows extras:** **Video > Advanced** (Renderer and VRR), **Audio**
-  (Import DOA4 Voices, Voice Editor), **Gameplay** (Key Bindings editor), and
-  the **Jukebox** page (Import Disc, Track Editor).
+  Swimsuits, Start In Favorite, Import Costumes, Texture Dump, Keyboard Player,
+  Import DOA3 Christie), and **Updates** (Release Check, Check at Startup).
+- **Linux and macOS parity:** both launchers mirror the Windows pages and add
+  **Video > VRR**, **Audio > Import DOA4 Voices**, **Gameplay > Key Bindings**,
+  and the **Jukebox** page (Import Disc, Music Folder); dropped Disc 2, DOA3,
+  DOA4, DOAXBV and Dimensions images are detected and sent to the build or
+  soundtrack/voice importer automatically.
+- **Windows extras:** **Video > Advanced** adds the graphics **Renderer**
+  choice (Direct3D 11, Vulkan or Direct3D 12), and the standalone **Voice
+  Editor** and **Jukebox > Track Editor** apps.
 
 ### In-game PC Settings and Quick Settings
 
@@ -536,59 +542,57 @@ profile).
 
 ### File and archive mods
 
-Place mods in `mods/<mod>/` beside the launcher without modifying your disc:
+Give each mod its own folder in `mods/`, beside the launcher, then restart the
+game. Your disc files are never changed.
 
-- **Whole files:** Mirror the disc path, e.g. `mods/<mod>/DOA2/<file>.sfd`.
-- **Single archive entries:** Use a folder named after the archive and match by
-  entry name (full name including `.xpr` or `.cat`) or index, e.g.
-  `mods/<mod>/DOA2/<archive>.afs/<entry>.adx` (or `<number>.adx`). If an entry
-  exists in multiple archives, provide it in each.
-- **Extra costumes:** `mods/<mod>/costumes/<fighter>/<slot>.xpr` with its
-  `<slot>.cat` adds one costume after the fighter's own instead of replacing
-  one. `<slot>` is `00`–`47`; standalone costumes, Left/Right color variants,
-  held-button hairstyles, and stock-attached (`s<group>_<col>`) variants share
-  a 48-pair limit per fighter, with stock-attached variants loaded first.
-  `<fighter>` is the game's fighter number: `00`
-  Zack, `01` Tina, `02` Jann Lee, `03` Ein, `04` Hayabusa, `05` Kasumi, `06`
-  Gen Fu, `07` Helena, `08` Leon, `09` Bass, `12` Lei Fang, `13` Ayane, `17`
-  Tengu, `20` Christie (when imported), `21` Hitomi, `24` Bayman. Extra costumes
-  work both offline and online, and two players need not have the same ones: a
-  costume the other player lacks shows to them as a stock one, and a message
-  says which you are missing (see [matchmaking](matchmaking.md)). Only an
-  `r<id>.cat` replacement with its own bone lengths still has to match. A costume model, added or
-  replaced, may carry up to 8 MB of vertex and texture data beyond the game's
-  2 MiB costume slot.
-- **DOA3 costume importer (`tools/import_doa3_costumes.py`):** Converts the
-  DOA3 Booster Pack costumes shipped on your built DOA2U disc
-  (`private/play-disc/DOA2/datadvd.afs`), the missing DOA3-exclusive costumes
-  and distinct variants from your own DOA3 ISO/extracted disc, or a local
-  folder of DOA3 `.xpr`/`.cat` pairs (`--folder`) into
-  `mods/<mod>/costumes/` additions (requires `numpy`). To import manually
-  after building, run
-  `python tools/import_doa3_costumes.py --doa3 <doa3-iso-or-disc>`. It imports
-  Kasumi C3 with all three held-button hairstyles, Tina C1 and its Left/Right
-  alt, Ayane C1 plus both DOA3 C2 butterfly variants, and Ein C1. Pass
-  `--include-duplicates` for optional stock-duplicate variants such as Kasumi
-  C1/C2 and Japan/PAL C4/C5. Run a full import from a complete disc to migrate
-  an older flat `mods/doa3-disc` layout. Do not run older importer versions
-  against a grouped `mods/doa3-disc` folder.
-- **DOA4 costume importer (`tools/import_doa4_costumes.py`):** Converts
-  costumes for the 15 DOA2U fighters (including Hayate on Ein) plus imported
-  Christie (`20`, when `private/christie/cos00.cat` is present) straight from
-  your own Dead or Alive 4 ISO or extracted disc folder into
-  `mods/<costume>/costumes/` additions, Left/Right variants (including DOA4
-  remakes of stock DOA2U outfits attached as `s<group>_<col>` alongside the
-  original DOA2U stock costumes), and native
-  `.mcl` hair/cloth physics sidecars (requires `numpy`, plus `Pillow>=11.2.1`
-  if any costume exceeds 8 MiB and needs compressed texture downscaling).
-- **Automatic WAV-to-ADX audio:** Plain PCM WAV files (8–32-bit, mono or
-  stereo, any sample rate) placed in an archive slot are encoded once to ADX
-  and cached in `mods/.cache`, preserving `smpl` loop points (or looping the
-  full track if the replaced track looped).
-- **Load order and online safety:** Mods load alphabetically or in the order
-  listed in `mods/order.txt` (later mods win). Prefix a folder name with `_` to
-  disable it. Every active file is logged in `private/play-logs`. Netplay only
-  pairs players whose active mod digests match.
+| To | Put the file at |
+| --- | --- |
+| Replace a disc file | `mods/<mod>/DOA2/<file>` |
+| Replace one file inside an archive | `mods/<mod>/DOA2/<archive>.afs/<entry>` |
+| Add a costume | `mods/<mod>/costumes/<fighter>/<slot>.xpr` and `<slot>.cat` |
+
+- **Archive entries:** Use the entry's full name (`<name>.adx`) or its number
+  (`10.adx`). If several archives hold the same entry, add it to each.
+- **Music and sound:** A plain PCM WAV can replace an ADX entry. The game
+  converts it once and keeps its loop points.
+- **Load order:** Mods load by name, and later mods win. To choose the order,
+  list folder names in `mods/order.txt`, one per line; unlisted mods load last.
+- **Turn a mod off:** Start its folder name with `_`.
+- **Check what loaded:** See the newest log in `private/play-logs`.
+- **Online:** You only pair with players whose active mods match yours, except
+  for added costumes ([below](#costumes)).
+
+#### Costumes
+
+`<slot>` is `00`–`47`, and `<fighter>` is one of these numbers:
+
+| No. | Fighter | No. | Fighter | No. | Fighter | No. | Fighter |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `00` | Zack | `04` | Hayabusa | `08` | Leon | `17` | Tengu |
+| `01` | Tina | `05` | Kasumi | `09` | Bass | `20` | Christie (imported) |
+| `02` | Jann Lee | `06` | Gen Fu | `12` | Lei Fang | `21` | Hitomi |
+| `03` | Ein | `07` | Helena | `13` | Ayane | `24` | Bayman |
+
+Each fighter can have up to 48 extra costumes, counting colour and hairstyle
+variants. A model can hold up to 8 MB of vertex and texture data beyond the
+game's 2 MiB costume slot.
+
+Online, two players need not have the same added costumes: one the other player
+lacks shows to them as a stock costume, and a message says what you are missing
+([matchmaking](matchmaking.md)). An `r<id>.cat` replacement with its own bone
+lengths still has to match.
+
+Setup imports the DOA3 Booster Pack costumes from your DOA2U disc, and more
+from your own DOA3 and DOA4 discs if you add them. To import them yourself
+(requires `numpy`; large DOA4 costumes also need `Pillow>=11.2.1`):
+
+```
+python tools/import_doa3_costumes.py --doa3 <DOA3 ISO or folder>
+python tools/import_doa4_costumes.py <DOA4 ISO or folder>
+```
+
+Run either script with `--help` for more options. If you have an older flat
+`mods/doa3-disc` folder, a full DOA3 import updates it to the current layout.
 
 ### Custom textures
 
@@ -662,8 +666,8 @@ applies outside fights.
   its menu **Confirm** and **Cancel** keys. Pick a row, press **A**, then press
   the new key or button (pressing the other device type cancels). **Default**
   resets the selected device.
-- **Launcher (Windows):** **Gameplay > Key Bindings** lets you view and edit
-  keyboard bindings before launching.
+- **Launcher (Windows and Linux):** **Gameplay > Key Bindings** lets you view
+  and edit keyboard bindings before launching.
 - **Fight-only controller scope:** Controller rebinds apply during active
   fights; menus, pause screens, photo mode and the quit prompt keep standard
   button navigation. Keyboard bindings apply everywhere, except that menus
