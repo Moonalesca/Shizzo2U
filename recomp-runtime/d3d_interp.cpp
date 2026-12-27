@@ -242,6 +242,7 @@ uint64_t D3dFrameInterpolator::drawKey(const RecompD3dPresenterDrawCommand &draw
     h = fnvMix(h, draw.fvf);
     h = fnvMix(h, draw.primitive_type);
     h = fnvMix(h, draw.vertex_count);
+    h = fnvMix(h, draw.interp_source.vertex_set);
     h = fnvMix(h, draw.index_count);
     h = fnvMix(h, draw.vertex_stride);
     h = fnvMix(h, draw.blend_weight_count);
