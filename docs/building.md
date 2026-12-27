@@ -48,9 +48,9 @@ then stops it.
 When it finishes, choose START GAME on the same page.
 
 The build looks for optional soundtracks near Disc 2 and in common game
-folders and lists what it found before it imports anything. Choose **Skip** to
-leave a found image out, **Add Disc** to supply a missing one or **Continue** to
-go on without it. On the command line, use `--doa3`, `--doa4` or `--doax` with an
+folders and lists what it found before it imports anything. Choose **Use All** to
+take every image found, **Skip** to leave one out, **Add Disc** to supply a missing
+one or **Continue** to go on without it. On the command line, use `--doa3`, `--doa4` or `--doax` with an
 Xbox or Xbox 360 image or extracted folder. Use `--doad` with a decrypted
 Dimensions `.cci`, `.3ds` or extracted RomFS. Pass `--no-optional-discs` to
 skip automatic discovery and prompts. Explicit paths still work. A disc left out

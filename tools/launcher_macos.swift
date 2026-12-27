@@ -747,18 +747,24 @@ final class LauncherView: NSView {
     }
 
     func promptMissingOptionalDiscs(_ items: inout [OptionalDiscPlan]) -> Bool {
+        var useAll = false
         for i in items.indices {
             if items[i].imported { continue }
             if let found = items[i].found {
+                if useAll { continue }
                 let alert = NSAlert()
                 alert.messageText = "Found \(items[i].title) disc"
-                alert.informativeText = "\(items[i].summary).\n\n\(found)\n\nUse it in this build, or skip it."
+                alert.informativeText = "\(items[i].summary).\n\n\(found)\n\nUse it in this build, use every disc found, or skip it."
                 alert.addButton(withTitle: "Use Disc")
+                alert.addButton(withTitle: "Use All")
                 alert.addButton(withTitle: "Skip")
                 alert.addButton(withTitle: "Cancel")
-                let choice = alert.runModal()
-                if choice == .alertThirdButtonReturn { return false }
-                if choice == .alertSecondButtonReturn { items[i].found = nil }
+                switch alert.runModal() {
+                case .alertFirstButtonReturn: break
+                case .alertSecondButtonReturn: useAll = true
+                case .alertThirdButtonReturn: items[i].found = nil
+                default: return false
+                }
                 continue
             }
             var lastError: String? = nil

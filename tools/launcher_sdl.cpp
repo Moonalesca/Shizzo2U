@@ -507,6 +507,7 @@ struct Launcher {
     SDL_Process *optional_plan = nullptr;
     std::vector<OptionalDisc> optional_discs;
     size_t optional_prompt_index = 0;
+    bool optional_use_all = false; // Use All was chosen: take every later found disc without asking
     bool waiting_optional_file = false;
     std::string voice_receipt_before_build;
     int hit_voices_at_build_start = 0;
@@ -993,6 +994,7 @@ struct Launcher {
             }
         }
         optional_prompt_index = 0;
+        optional_use_all = false;
         optional_last_error.clear();
         promptNextOptionalDisc();
     }
@@ -1001,7 +1003,7 @@ struct Launcher {
     {
         while (optional_prompt_index < optional_discs.size()) {
             OptionalDisc &disc = optional_discs[optional_prompt_index];
-            if (disc.imported) {
+            if (disc.imported || (optional_use_all && !disc.found.empty())) {
                 ++optional_prompt_index;
                 optional_last_error.clear();
                 continue;
@@ -1011,7 +1013,7 @@ struct Launcher {
             const bool found = !disc.found.empty();
             if (found)
                 message += "Found " + disc.title + " disc (" + disc.summary + "):\n" + disc.found + "\n\n"
-                    "Choose Use Disc to include it in this build, or Skip to leave it out.";
+                    "Choose Use Disc to include it in this build, Use All to include every disc found, or Skip to leave it out.";
             else
                 message += "Optional " + disc.title + " disc not found (" + disc.summary + ").\n\n"
                     "Choose Add Disc to include it in this build, or Continue without it.";
@@ -1020,13 +1022,14 @@ struct Launcher {
                 {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"},
                 {0, 2, found ? "Skip" : "Continue"},
                 {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, found ? "Use Disc" : "Add Disc"},
+                {0, 3, "Use All"}, // only for a found disc
             };
             SDL_MessageBoxData box{};
             box.flags = SDL_MESSAGEBOX_INFORMATION;
             box.window = window;
             box.title = title.c_str();
             box.message = message.c_str();
-            box.numbuttons = static_cast<int>(std::size(buttons));
+            box.numbuttons = static_cast<int>(std::size(buttons)) - (found ? 0 : 1);
             box.buttons = buttons;
             int chosen = 0;
             if (!SDL_ShowMessageBox(&box, &chosen) || chosen == 0) {
@@ -1037,6 +1040,7 @@ struct Launcher {
             }
             if (chosen == 2 || found) {
                 if (chosen == 2) disc.found.clear();
+                if (chosen == 3) optional_use_all = true;
                 ++optional_prompt_index;
                 optional_last_error.clear();
                 continue;

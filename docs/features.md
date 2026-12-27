@@ -381,8 +381,8 @@ in-game music.
 - **Albums** include DOA2U's 50 tracks, **DOA2U-MOVIES** and **DOA1U** from
   Disc 2, plus your own **USER** album. The build searches for **DOA3**,
   **DOA4**, **DOAX** (Xtreme Beach Volleyball) and **DOAD** (Dimensions).
-  Choose **Skip** to leave out a found image, **Add Disc** for a missing one or
-  **Continue** to go on without it.
+  Choose **Use All** to take every found image, **Skip** to leave one out,
+  **Add Disc** for a missing one or **Continue** to go on without it.
   Dimensions needs a decrypted `.cci` or `.3ds` image or an extracted RomFS
   folder.
 - **Import later** using any of these options:

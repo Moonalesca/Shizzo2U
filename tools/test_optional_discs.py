@@ -303,6 +303,14 @@ class PlanAndPromptTests(unittest.TestCase):
             self.assertEqual(optional_discs.prompt_missing_discs(
                 found, input_fn=Mock(side_effect=[answer]), output=io.StringIO()), expected)
 
+        # Use All takes every later found disc without asking, but not one already skipped, and still offers to add a missing one.
+        several = [dict(plan[0], id=disc_id, found=path, source="found" if path else None)
+                   for disc_id, path in (("doa3", str(doa3)), ("doa4", str(doa4)), ("doaxbv", None), ("doad", "doad.cci"))]
+        ask = Mock(side_effect=["s", "a", "c"])
+        self.assertEqual(optional_discs.prompt_missing_discs(several, input_fn=ask, output=io.StringIO()),
+                         {"doa4": doa4, "doad": Path("doad.cci")})
+        self.assertEqual(ask.call_count, 3)
+
     def test_forget_skipped_discs_keeps_selected_and_imported_sources(self):
         settings = self.root / "private" / "launcher.json"
         settings.parent.mkdir(parents=True, exist_ok=True)

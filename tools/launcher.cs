@@ -2899,10 +2899,21 @@ class OptionalDiscsDialog : Form
         };
         Controls.Add(hint);
 
-        var cancelBtn = MakeButton("Cancel", 316, height - 42, 96, Color.FromArgb(52, 42, 38), entries.Count);
+        string[] found = entries.Select(entry => entry.Path).ToArray();
+        var useAllBtn = MakeButton("Use All", 212, height - 42, 96, Color.FromArgb(52, 42, 38), entries.Count);
+        useAllBtn.Enabled = entries.Any(entry => !entry.Imported && !string.IsNullOrEmpty(entry.Path));
+        useAllBtn.Click += delegate
+        {
+            // Takes back any Skip; a disc the player picked in its place stays.
+            for (int i = 0; i < entries.Count; i++) entries[i].Path = entries[i].Path ?? found[i];
+            DialogResult = DialogResult.OK;
+            Close();
+        };
+        var cancelBtn = MakeButton("Cancel", 316, height - 42, 96, Color.FromArgb(52, 42, 38), entries.Count + 1);
         cancelBtn.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
-        continueBtn = MakeButton("Continue", 420, height - 42, 102, Color.FromArgb(164, 58, 36), entries.Count + 1);
+        continueBtn = MakeButton("Continue", 420, height - 42, 102, Color.FromArgb(164, 58, 36), entries.Count + 2);
         continueBtn.Click += delegate { DialogResult = DialogResult.OK; Close(); };
+        Controls.Add(useAllBtn);
         Controls.Add(cancelBtn);
         Controls.Add(continueBtn);
         AcceptButton = continueBtn;

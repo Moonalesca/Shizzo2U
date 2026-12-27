@@ -887,19 +887,21 @@ def prompt_missing_discs(plan, input_fn=input, output=None):
     """
     out = sys.stdout if output is None else output
     selected = {}
+    use_all = False
     for entry in plan:
         if entry["imported"]:
             continue
         if entry["found"]:
-            if entry["source"] == "found":
+            if entry["source"] == "found" and not use_all:
                 print(f"\nFound {entry['title']} disc: {entry['found']} ({entry['summary']}).", file=out, flush=True)
                 try:
-                    answer = input_fn("[U]se it or [S]kip it? [U]: ").strip().lower()
+                    answer = input_fn("[U]se it, use [A]ll found or [S]kip it? [U]: ").strip().lower()
                 except (EOFError, KeyboardInterrupt):
                     print(file=out, flush=True)
                     continue
                 if answer in ("s", "skip", "n", "no"):
                     continue
+                use_all = answer in ("a", "all")
             selected[entry["id"]] = Path(entry["found"])
             continue
 
