@@ -2386,6 +2386,7 @@ static void bridge_nt_set_information_file(void)
                 policy = "host-file-truncate-failed";
                 break;
             }
+            if (is_profile_path(file_handles[i].host_path)) ++profile_mutation_count;
             status = RECOMP_STATUS_SUCCESS;
             policy = "host-file-end-of-file-set";
             break;

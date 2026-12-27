@@ -209,10 +209,11 @@ static bool host_reads_restorable(const void *state, size_t size)
 static void d3d8_restore(const void *state)
 {
     recomp_d3d8_state_restore(state);
-    /* SyncTest replays frames on the same swap_counter; clear costume_inject's
-       per-present pass cache so the suit draws again and does not alter flare
-       visibility counts. Online rollback never enables SyncTest. */
-    if (recomp_synctest_enabled()) recomp_costume_inject_reset_present_cache();
+    /* Every rewind reuses swap_counter values that costume_inject's per-present
+       caches may already hold: SyncTest replays the same frame, and an online
+       rewind that stops early can draw a visible frame on an abandoned frame's
+       counter. Clear them so the suit is posed and drawn again. */
+    recomp_costume_inject_reset_present_cache();
 }
 
 static void append_module(RecompSyncTestModule *table, size_t *count, RecompSyncTestModule module)

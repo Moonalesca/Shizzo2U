@@ -438,17 +438,20 @@ static void *concurrent_writer(void *arg)
 
 typedef struct StressWriter {
     uint8_t *ram;
-    _Atomic int stop;
+    _Atomic int *stop;
+    uint32_t lane;
+    uint32_t seed;
 } StressWriter;
 
 static void *stress_writer(void *arg)
 {
     StressWriter *w = (StressWriter *)arg;
-    uint32_t rng = 0x12345678u;
-    while (atomic_load_explicit(&w->stop, memory_order_relaxed) == 0) {
+    uint32_t rng = w->seed;
+    const size_t lane_pages = PAGES / 3u;
+    while (atomic_load_explicit(w->stop, memory_order_relaxed) == 0) {
         rng = rng * 1664525u + 1013904223u;
-        const size_t page = (rng >> 16) % PAGES;
-        w->ram[page * PAGE + (rng & 0xfffu)] = (uint8_t)rng;
+        const size_t page = w->lane + ((rng >> 16) % lane_pages) * 3u;
+        w->ram[page * PAGE + (rng & 0xfffu)] = (uint8_t)(rng ^ (rng >> 8));
     }
     return NULL;
 }
@@ -464,27 +467,36 @@ static int test_mprotect_stress(void)
         recomp_guest_ram_free(ram);
         return fail("mprotect", "stress init");
     }
-    StressWriter sw = {ram, 0};
-    pthread_t writer;
-    if (pthread_create(&writer, NULL, stress_writer, &sw) != 0) {
-        recomp_snapshots_free(&s);
-        recomp_guest_ram_free(ram);
-        return fail("mprotect", "stress pthread_create");
-    }
-    for (unsigned round = 0u; round < 2000u; ++round) {
+    for (unsigned batch = 0u; result == 0 && batch < 50u; ++batch) {
+        /* Writers are stopped around reset/save (guest_snapshot.h); odd batches exercise
+           concurrent disarm/drain via pause() while three disjoint-lane writers fault. */
         recomp_snapshots_reset(&s);
-        if ((round & 3u) == 0u) (void)recomp_snapshots_save(&s);
-        if ((round & 3u) == 1u) recomp_snapshots_pause(&s);
+        _Atomic int stop = 0;
+        StressWriter sw[3];
+        pthread_t writers[3];
+        unsigned started = 0u;
+        for (unsigned i = 0u; i < 3u; ++i) {
+            sw[i] = (StressWriter){ram, &stop, i, 0x12345678u ^ (i * 0x9e3779b9u) ^ (batch * 0x85ebca6bu)};
+            if (pthread_create(&writers[i], NULL, stress_writer, &sw[i]) == 0) ++started;
+            else break;
+        }
+        if (started < 3u) result = fail("mprotect", "stress pthread_create");
+        struct timespec brief = {0, 200000}; /* 0.2 ms for concurrent faults */
+        nanosleep(&brief, NULL);
+        if ((batch & 1u) != 0u) recomp_snapshots_pause(&s);
+        atomic_store_explicit(&stop, 1, memory_order_release);
+        while (started > 0u) pthread_join(writers[--started], NULL);
+        if (result == 0 && (!recomp_snapshots_save(&s) || memcmp(s.shadow, ram, RAM_SIZE) != 0)) {
+            result = fail("mprotect", "a concurrent write was never tracked");
+        }
     }
-    atomic_store_explicit(&sw.stop, 1, memory_order_release);
-    pthread_join(writer, NULL);
 
-    /* After stopping the writer: reset, write, save, and load must give the right bytes. */
+    /* After stopping the writers: reset, write, save, and load must give the right bytes. */
     memset(ram, 0x22, RAM_SIZE);
     recomp_snapshots_reset(&s);
     ram[10 * PAGE + 3] = 0x99u;
     ram[200 * PAGE + 7] = 0x88u;
-    if (!recomp_snapshots_save(&s)) result = fail("mprotect", "stress post-save");
+    if (result == 0 && !recomp_snapshots_save(&s)) result = fail("mprotect", "stress post-save");
     ram[10 * PAGE + 3] = 0x11u;
     ram[200 * PAGE + 7] = 0x22u;
     ram[50 * PAGE] = 0x33u;
