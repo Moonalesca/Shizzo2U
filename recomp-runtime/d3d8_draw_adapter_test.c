@@ -2223,6 +2223,13 @@ static int interp_snapshot_tests(void)
     invoke(0x348450u, 5u, 6u, INDICES, 0u);
     CHECK(memcmp(captured_indices, packed, sizeof packed) == 0 &&
         submitted.data.draw.interp_source.vertex_set != kept_set);
+    const uint16_t low[6] = {73u, 3u, 34u, 34u, 3u, 9u}, high[6] = {73u, 3u, 66u, 66u, 3u, 9u};
+    recomp_guest_store(INDICES, low, sizeof low);
+    invoke(0x348450u, 5u, 6u, INDICES, 0u);
+    const uint32_t low_set = submitted.data.draw.interp_source.vertex_set;
+    recomp_guest_store(INDICES, high, sizeof high);
+    invoke(0x348450u, 5u, 6u, INDICES, 0u);
+    CHECK(submitted.data.draw.interp_source.vertex_set != low_set);
     /* A range that is mostly used is sent as it is. */
     const uint16_t dense[6] = {4u, 3u, 14u, 14u, 3u, 9u};
     recomp_guest_store(INDICES, dense, sizeof dense);

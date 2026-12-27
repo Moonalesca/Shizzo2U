@@ -2049,7 +2049,9 @@ static void compact_vertices(RecompD3dPresenterDrawCommand *draw)
     uint32_t count = 0u, set = 2166136261u;
     for (uint32_t w = 0u; w < words; ++w) {
         set = (set ^ (uint32_t)used[w]) * 16777619u;
+        set ^= set >> 15u;  // or the top bits of neighbouring halves cancel out
         set = (set ^ (uint32_t)(used[w] >> 32u)) * 16777619u;
+        set ^= set >> 15u;
         uint32_t v = w * 64u;
         for (uint64_t bits = used[w]; bits != 0u; bits >>= 1u, ++v) {
             if ((bits & 1u) == 0u) continue;
