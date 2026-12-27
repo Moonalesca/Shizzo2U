@@ -2337,6 +2337,10 @@ static void bridge_nt_set_information_file(void)
 
         required_save_io = file_handles[i].save_write ||
             file_information_class == FILE_END_OF_FILE_INFORMATION;
+        if (file_information_class == FILE_END_OF_FILE_INFORMATION &&
+            is_profile_path(file_handles[i].host_path)) {
+            ++profile_mutation_count; /* attempts count, even rejected or failed ones */
+        }
         if (required_save_io &&
             !save_write_allowed(&file_handles[i], current_save_owner())) {
             status = 0xc0000001u;
@@ -2386,7 +2390,6 @@ static void bridge_nt_set_information_file(void)
                 policy = "host-file-truncate-failed";
                 break;
             }
-            if (is_profile_path(file_handles[i].host_path)) ++profile_mutation_count;
             status = RECOMP_STATUS_SUCCESS;
             policy = "host-file-end-of-file-set";
             break;

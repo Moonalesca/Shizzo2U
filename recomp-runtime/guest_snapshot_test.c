@@ -439,6 +439,7 @@ static void *concurrent_writer(void *arg)
 typedef struct StressWriter {
     uint8_t *ram;
     _Atomic int *stop;
+    _Atomic unsigned *ready;
     uint32_t lane;
     uint32_t seed;
 } StressWriter;
@@ -448,10 +449,15 @@ static void *stress_writer(void *arg)
     StressWriter *w = (StressWriter *)arg;
     uint32_t rng = w->seed;
     const size_t lane_pages = PAGES / 3u;
+    bool signaled = false;
     while (atomic_load_explicit(w->stop, memory_order_relaxed) == 0) {
         rng = rng * 1664525u + 1013904223u;
         const size_t page = w->lane + ((rng >> 16) % lane_pages) * 3u;
         w->ram[page * PAGE + (rng & 0xfffu)] = (uint8_t)(rng ^ (rng >> 8));
+        if (!signaled) {
+            atomic_fetch_add_explicit(w->ready, 1u, memory_order_release);
+            signaled = true;
+        }
     }
     return NULL;
 }
@@ -471,19 +477,27 @@ static int test_mprotect_stress(void)
         /* Writers are stopped around reset/save (guest_snapshot.h); odd batches exercise
            concurrent disarm/drain via pause() while three disjoint-lane writers fault. */
         recomp_snapshots_reset(&s);
+        if (!s.mprotect_armed) {
+            result = fail("mprotect", "stress reset left tracking unarmed");
+            break;
+        }
         _Atomic int stop = 0;
+        _Atomic unsigned ready = 0u;
         StressWriter sw[3];
         pthread_t writers[3];
         unsigned started = 0u;
         for (unsigned i = 0u; i < 3u; ++i) {
-            sw[i] = (StressWriter){ram, &stop, i, 0x12345678u ^ (i * 0x9e3779b9u) ^ (batch * 0x85ebca6bu)};
+            sw[i] = (StressWriter){ram, &stop, &ready, i, 0x12345678u ^ (i * 0x9e3779b9u) ^ (batch * 0x85ebca6bu)};
             if (pthread_create(&writers[i], NULL, stress_writer, &sw[i]) == 0) ++started;
             else break;
         }
         if (started < 3u) result = fail("mprotect", "stress pthread_create");
-        struct timespec brief = {0, 200000}; /* 0.2 ms for concurrent faults */
-        nanosleep(&brief, NULL);
-        if ((batch & 1u) != 0u) recomp_snapshots_pause(&s);
+        else {
+            while (atomic_load_explicit(&ready, memory_order_acquire) < 3u) {}
+            struct timespec brief = {0, 200000}; /* 0.2 ms for concurrent faults */
+            nanosleep(&brief, NULL);
+            if ((batch & 1u) != 0u) recomp_snapshots_pause(&s);
+        }
         atomic_store_explicit(&stop, 1, memory_order_release);
         while (started > 0u) pthread_join(writers[--started], NULL);
         if (result == 0 && (!recomp_snapshots_save(&s) || memcmp(s.shadow, ram, RAM_SIZE) != 0)) {
