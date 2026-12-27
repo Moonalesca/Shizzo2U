@@ -319,12 +319,17 @@ int main(void)
         check("unset budget sends default 2", packet[38] == RECOMP_NETPLAY_DEFAULT_BUDGET &&
             recomp_netplay_decode(&dst_net, &dst, packet, def_sz) && dst_net.peer_budget == 2u);
 
-        // Out-of-order older packet does not overwrite newer peer_budget.
+        // Out-of-order older or equal-frame packet does not overwrite peer_budget.
         src_net.local_budget = 1u;
         src.frame = 2u;
         const size_t newer_sz = recomp_netplay_encode(&src_net, &src, 0, packet);
         check("newer frame updates budget",
             recomp_netplay_decode(&dst_net, &dst, packet, newer_sz) && dst_net.peer_budget == 1u);
+        src_net.local_budget = 4u;
+        src.frame = 2u;
+        const size_t same_sz = recomp_netplay_encode(&src_net, &src, 0, packet);
+        check("equal-frame packet keeps existing budget",
+            recomp_netplay_decode(&dst_net, &dst, packet, same_sz) && dst_net.peer_budget == 1u);
         src_net.local_budget = 4u;
         src.frame = 1u;
         const size_t older_sz = recomp_netplay_encode(&src_net, &src, 0, packet);
