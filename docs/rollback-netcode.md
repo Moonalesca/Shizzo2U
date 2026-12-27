@@ -709,7 +709,7 @@ side's active fighter into slot `active ^ 2` (2 or 3). The game unloads idle
 slots only where it wants their memory (`0xaadd0` on the way to the lobby,
 `0xc5d40` in `battle_start_fight` for the stage), so an idle bank could stay
 loaded into that player's next fight and `0xc5080` runs on every flagged slot.
-At the round start of every non-Tag, non-mode-6 fight the runner unloads each
+At round start in Single Battle and 1v1 Team Battle, the runner unloads each
 side's idle slot (`active ^ 2`, as `0xc5d40` does) with `fighter_bank_unload`
 (`0xd3ac0`), leaving any unflagged slot alone and restoring registers and stack
 below ESP. Because each runner's bank slot choice (`0x87ae51`, `0x87aee5`) and
