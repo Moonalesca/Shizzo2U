@@ -490,8 +490,7 @@ struct RecompD3dPresenter {
     SDL_GPUFence *present_fences[2] = {};
     bool vrr_requested = false;
     bool vrr = false;           // IMMEDIATE only below the display ceiling
-    float refresh_hz = 0.0f;    // of the window's display, 0 when unknown
-    long long next_refresh_check = 0;
+    RecompD3dRefreshCache refresh{};
     long long vrr_slot_ns = 0;  // steady_clock time of the last VRR present slot
     uint32_t target_fps = 60u;  // RECOMP_D3D_FPS: 60, 120, 180 or 240
     bool widescreen = false;
@@ -761,12 +760,12 @@ long long steadyNs()
 // every time a subframe is shed would introduce stalls of its own.
 bool vrrInRange(RecompD3dPresenter *presenter)
 {
-    if (steadyNs() >= presenter->next_refresh_check) {
-        presenter->next_refresh_check = steadyNs() + 1000000000LL;
-        const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(presenter->window));
-        presenter->refresh_hz = mode != nullptr ? mode->refresh_rate : 0.0f;
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(presenter->window);
+    if (recomp_d3d_refresh_cache_start(&presenter->refresh, steadyNs(), static_cast<uintptr_t>(display))) {
+        const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(display);
+        presenter->refresh.refresh_hz = mode != nullptr ? mode->refresh_rate : 0.0f;
     }
-    return recomp_d3d_vrr_in_range(recomp_interp_current().target_fps, presenter->refresh_hz);
+    return recomp_d3d_vrr_in_range(recomp_interp_current().target_fps, presenter->refresh.refresh_hz);
 }
 
 // Above the ceiling prefer MAILBOX so old frames can be dropped without tearing.
@@ -2358,6 +2357,9 @@ void pumpEvents(RecompD3dPresenter *presenter)
             recomp_input_keyboard_reset();
         } else if (event.type == SDL_EVENT_WINDOW_HDR_STATE_CHANGED || event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) {
             presenter->hdr.changed = true;
+            if (event.type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) presenter->refresh.next_check_ns = 0;
+        } else if (event.type == SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED) {
+            presenter->refresh.next_check_ns = 0;
         } else if (event.type == SDL_EVENT_QUIT) {
             presenter->close_requested = true;
         } else if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&

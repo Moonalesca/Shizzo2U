@@ -27,6 +27,8 @@ extern double recomp_d3d_vblank_wait_ms;
 extern void (*recomp_d3d_frame_breakdown)(char *out, size_t size);
 extern unsigned recomp_d3d_submit_count;
 extern double recomp_d3d_submit_mb;
+// Monotonic clock in nanoseconds since steady_clock's epoch.
+int64_t recomp_d3d_steady_ns(void);
 // Sleeps the calling thread until a steady_clock time, in nanoseconds since its epoch.
 void recomp_d3d_sleep_until(long long steady_ns);
 // Returns and resets microseconds this thread has slept in recomp_d3d_sleep_until.
@@ -48,6 +50,22 @@ void recomp_d3d_pace_present(void (*flush)(struct RecompD3dPresenter *), struct 
 static inline bool recomp_d3d_vrr_in_range(uint32_t fps, float refresh_hz)
 {
     return !(refresh_hz > 1.0f) || (float)fps < refresh_hz;
+}
+// Recheck a monitor's refresh rate after the 1 s interval or when the window
+// moves to another monitor.
+typedef struct RecompD3dRefreshCache {
+    uintptr_t display;
+    int64_t next_check_ns;
+    float refresh_hz;
+} RecompD3dRefreshCache;
+
+static inline bool recomp_d3d_refresh_cache_start(
+    RecompD3dRefreshCache *cache, int64_t now_ns, uintptr_t display)
+{
+    if (now_ns < cache->next_check_ns && display == cache->display) return false;
+    cache->next_check_ns = now_ns + 1000000000LL;
+    cache->display = display;
+    return true;
 }
 
 // RECOMP_D3D_VRR: the present slot after previous_ns on the guest's exact 1/fps s
