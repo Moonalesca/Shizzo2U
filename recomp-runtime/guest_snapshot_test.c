@@ -493,10 +493,20 @@ static int test_mprotect_stress(void)
         }
         if (started < 3u) result = fail("mprotect", "stress pthread_create");
         else {
-            while (atomic_load_explicit(&ready, memory_order_acquire) < 3u) {}
-            struct timespec brief = {0, 200000}; /* 0.2 ms for concurrent faults */
-            nanosleep(&brief, NULL);
-            if ((batch & 1u) != 0u) recomp_snapshots_pause(&s);
+            struct timespec poll = {0, 100000}; /* 0.1 ms */
+            unsigned waited = 0u;
+            while (atomic_load_explicit(&ready, memory_order_acquire) < 3u && waited < 20000u) {
+                nanosleep(&poll, NULL);
+                ++waited;
+            }
+            if (atomic_load_explicit(&ready, memory_order_acquire) < 3u) {
+                recomp_snapshots_pause(&s);
+                result = fail("mprotect", "stress writers did not fault in time");
+            } else {
+                struct timespec brief = {0, 200000}; /* 0.2 ms for concurrent faults */
+                nanosleep(&brief, NULL);
+                if ((batch & 1u) != 0u) recomp_snapshots_pause(&s);
+            }
         }
         atomic_store_explicit(&stop, 1, memory_order_release);
         while (started > 0u) pthread_join(writers[--started], NULL);
