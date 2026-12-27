@@ -482,7 +482,10 @@ most 4. A side's budget is how many frames it can run again in 9 ms of a frame:
 2 until it has timed 16 rerun frames, then 1 to 4 from its moving averages of a
 rewind's load and of one hidden frame. If at least 6 rewinds in one second still
 take longer than that, the side sends one frame less (`asking the other side for
-more input delay` in the log) and takes it back after ten easy seconds. A later
+more input delay` in the log) and takes it back after ten easy seconds. A rewind
+whose load, or average frame, takes over 50 ms counts as a stall and is not
+measured, but from the third second in a row with stalls and no normal rewind,
+each such second also takes a frame off. A later
 round lowers the delay only with 16 round-trip samples or more, and only if the
 round trip is 8 ms clear of the step. At zero jitter
 and the default 2-frame budget, that gives 0 up to 33 ms, 1 from 34 to 66 ms,

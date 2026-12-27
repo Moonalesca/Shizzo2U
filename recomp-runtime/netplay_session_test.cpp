@@ -2432,8 +2432,7 @@ static void testSlowRerunsLowerSentBudget()
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     while (runFrame().hidden) {}
     CHECK(sentBudget() == 4u);
-    // Nor are several within a second.
-    for (unsigned i = 0u; i < 7u; ++i) {
+    const auto stalledRewind = [&known](unsigned ms) {
         runFrames(1u);
         remoteChanges[known] = 0x8u;
         peer.acks = sentPads();
@@ -2441,9 +2440,11 @@ static void testSlowRerunsLowerSentBudget()
         peer.know(known);
         peer.send();
         CHECK(runFrame().hidden);
-        std::this_thread::sleep_for(std::chrono::milliseconds(110));
+        std::this_thread::sleep_for(std::chrono::milliseconds(ms));
         while (runFrame().hidden) {}
-    }
+    };
+    // Nor are several within a second.
+    for (unsigned i = 0u; i < 7u; ++i) stalledRewind(110u);
     std::this_thread::sleep_for(std::chrono::seconds(1));
     peer.know(recomp_live_rollback_frame() + 2u);
     peer.send();
@@ -2451,6 +2452,25 @@ static void testSlowRerunsLowerSentBudget()
     runFrame();
     known = recomp_live_rollback_frame();
     CHECK(sentBudget() == 4u);
+    // With no normal rewind for seconds, they are.
+    const std::string stallLog = captureStderr([&] {
+        const auto began = std::chrono::steady_clock::now();
+        while (sentBudget() == 4u && std::chrono::steady_clock::now() - began < std::chrono::seconds(10))
+            stalledRewind(200u);
+    });
+    CHECK(stallLog.find("asking the other side for more input delay") != std::string::npos);
+    CHECK(sentBudget() == 3u);
+    // Ten easy seconds give the frame back.
+    const auto eased = std::chrono::steady_clock::now();
+    while (sentBudget() != 4u && std::chrono::steady_clock::now() - eased < std::chrono::seconds(20)) {
+        peer.acks = sentPads();
+        peer.know(recomp_live_rollback_frame() + 2u);
+        peer.send();
+        runFrame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(sentBudget() == 4u);
+    known = recomp_live_rollback_frame();
     const std::string log = captureStderr([&] {
         const auto began = std::chrono::steady_clock::now();
         // At least one whole second; a busy PC needs longer to rewind often enough.

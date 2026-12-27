@@ -146,6 +146,8 @@ struct RollbackSession {
     std::chrono::steady_clock::time_point rerunFrom{}, rerunSimFrom{};
     std::uint32_t rerunDepth = 0u, rerunFrames = 0u;
     std::uint32_t rerunsOver = 0u; // this second's rewinds that ran past their share of the frame
+    // This second's stalled rewinds, and the seconds in a row that had them, since the last normal rewind.
+    std::uint32_t rerunsStalled = 0u, stalledSeconds = 0u;
     double rerunMs = 0.0;
     double rerunTotalMs = 0.0, saveMs = 0.0, loadMs = 0.0; // the session's totals for the summary
     // The last frontier wait: how late this side first saw its frame due, and how long it then lacked pads.
@@ -863,8 +865,12 @@ static std::uint32_t hiddenBudget()
 // One rewind's cost: its load, then the frames run again. Averages over about 16 rewinds, so an early spike fades.
 static void noteRerunCost(double loadMs, double simMs, std::uint32_t frames)
 {
-    // A stall (the PC slept, a debugger held it) says nothing about this PC's speed.
-    if (loadMs > 50.0 || simMs / frames > 50.0) return;
+    // A stall (the PC slept, a debugger held it) says nothing about this PC's speed, unless every rewind is one.
+    if (loadMs > 50.0 || simMs / frames > 50.0) {
+        ++rollback.cur.rerunsStalled;
+        return;
+    }
+    rollback.cur.rerunsStalled = rollback.cur.stalledSeconds = 0u;
     rollback.measuredRerunFrames += frames;
     if (rollback.measuredRewinds < 16u) ++rollback.measuredRewinds;
     rollback.rerunLoadMs += (loadMs - rollback.rerunLoadMs) / rollback.measuredRewinds;
@@ -874,15 +880,17 @@ static void noteRerunCost(double loadMs, double simMs, std::uint32_t frames)
 
 /* After each live second: rewinds that keep running over their share take a frame off the budget
    this side sends, so the other side adds input delay at the next round start; ten easy seconds
-   give it back. This side's own delay would not help it. */
-static void easeBudget(std::uint32_t over)
+   give it back. This side's own delay would not help it. Stalled rewinds count from the third
+   second in a row without a normal one: a PC that slow may not fit six in a second. */
+static void easeBudget(std::uint32_t over, std::uint32_t stalled)
 {
-    if (over >= 6u) {
+    rollback.cur.stalledSeconds = stalled != 0u ? rollback.cur.stalledSeconds + 1u : 0u;
+    if (over >= 6u || rollback.cur.stalledSeconds >= 3u) {
         rollback.easySeconds = 0u;
         if (hiddenBudget() == 1u) return;
         ++rollback.budgetEase;
         std::fprintf(stderr, "recomp netplay: %u rewinds ran over in a second; asking the other side "
-            "for more input delay (budget %u)\n", over, hiddenBudget());
+            "for more input delay (budget %u)\n", over + stalled, hiddenBudget());
     } else if (rollback.budgetEase != 0u && ++rollback.easySeconds >= 10u) {
         rollback.easySeconds = 0u;
         --rollback.budgetEase;
@@ -957,8 +965,8 @@ static void measureHitch(std::chrono::steady_clock::time_point entered)
     // A round's end flushes its last part second.
     const bool measuring = r.hitchSince != steady_clock::time_point{};
     if (measuring && live && left - r.hitchSince < seconds(1)) return;
-    if (measuring) easeBudget(r.rerunsOver);
-    r.rerunsOver = 0u;
+    if (measuring) easeBudget(r.rerunsOver, r.rerunsStalled);
+    r.rerunsOver = r.rerunsStalled = 0u;
     if (measuring && (r.peerWaitMs >= 50.0 || r.slowestFrameMs >= 33.0 || r.heldBack >= 2u))
         std::fprintf(stderr, "recomp netplay: hitch in frames %u-%u: waited %.0f ms for the other player "
             "(longest %.0f ms), slowest frame here %.0f ms, ran %u frames again in %.0f ms, "
