@@ -704,18 +704,19 @@ they failed the frame-30 check on `g_stage_slot` (`0x8783a9`) and
 so both played the same stage; those three bytes stay out of the hash.
 
 A spectator who joins mid-fight loads the two fighters it watches into fighter
-slots 2 and 3. The game unloads those slots only where it wants their memory
-(`0xaadd0` on the way to the lobby, `0xc5d40` in `battle_start_fight` for the
-stage), so one bank could stay loaded into that player's own next fight. Its
-flag in `g_fighter_bank_loaded` (`0x87ad74`, one byte per slot) then failed
-the first check against an opponent who had not watched, as an earlier Tag
-match's partners could, and the round reset (`0xc5080`) works on every
-flagged slot. At the round start of a plain fight (not Tag, mode 6 or Team
-Battle, which use those slots) the runner unloads a bank still flagged in
-slot 2 or 3 with the game's `fighter_bank_unload` (`0xd3ac0`), as `0xc5d40`
-does. A slot whose flag is clear may hold the stage and is left alone. Only
-one side makes the call, so the runner puts the registers and the stack
-below ESP back afterwards.
+slots 2 and 3, and a cache miss in Single Battle or 1v1 Team Battle can load a
+side's active fighter into slot `active ^ 2` (2 or 3). The game unloads idle
+slots only where it wants their memory (`0xaadd0` on the way to the lobby,
+`0xc5d40` in `battle_start_fight` for the stage), so an idle bank could stay
+loaded into that player's next fight and `0xc5080` runs on every flagged slot.
+At the round start of every non-Tag, non-mode-6 fight the runner unloads each
+side's idle slot (`active ^ 2`, as `0xc5d40` does) with `fighter_bank_unload`
+(`0xd3ac0`), leaving any unflagged slot alone and restoring registers and stack
+below ESP. Because each runner's bank slot choice (`0x87ae51`, `0x87aee5`) and
+loaded flags (`0x87ad74..0x87ad77`) still depend on earlier fights while gameplay
+reads through the slot, those six bytes stay out of the hash, and Single Battle
+writes each side's active fighter into both indices 0 and 1 of the fighter lists
+(`0x87ae0c`, `0x87d24c`).
 
 A fighter's model has two slots per side, like the stage:
 `fighter_model_slot_select` (`0xd54d0`) takes the side's other slot when
