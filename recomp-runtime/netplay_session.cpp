@@ -1247,18 +1247,6 @@ static void compareChecks()
     writeDump();
 }
 
-// The session stops at this frame: a rewind still running does not go on to the old frontier.
-static void cutRewindHere()
-{
-    RollbackSession &r = rollback.cur;
-    if (r.session.frame >= r.frontier) return;
-    const std::uint32_t skipped = r.frontier - r.session.frame;
-    if (r.rerunDepth >= skipped) r.rerunDepth -= skipped;
-    if (r.replayed >= skipped) r.replayed -= skipped;
-    if (rollback.mode == RollbackMode::Live) recomp_live_transport_restore_after(r.session.frame);
-    r.frontier = r.session.frame;
-}
-
 static void onRollbackFrame(std::uint32_t swap)
 {
     RecompRollbackSession &s = rollback.cur.session;
@@ -1288,25 +1276,29 @@ static void onRollbackFrame(std::uint32_t swap)
     }
     // Live: the start failed, or a save's wait ended the session, perhaps during a rewind.
     if (liveSessionEnded()) return;
-    // The other side stops where the fight was left, so a rewind that leaves it stops there too.
-    if (rollback.mode == RollbackMode::Live && !recomp_game_in_fight()) cutRewindHere();
+    // Live: a stop learned during a rewind (lockstep stop bit or leaving the fight) pauses here
+    // provisionally until awaitFrontier confirms it; if undone by a rewind, frontier and replay log stay intact.
+    const bool earlyStop = rollback.mode == RollbackMode::Live && s.frame < rollback.cur.frontier &&
+        (rollback.cur.lockstepStopped || !recomp_game_in_fight());
     bool saved = true;
-    if (s.frame == rollback.cur.frontier) {
+    if (s.frame == rollback.cur.frontier || earlyStop) {
         if (rollback.mode == RollbackMode::Live) {
-            // The fight holds still until lockstep batch 10 (game_mode_match_update), and a
-            // rematch saves meanwhile. The match ends where the game stops its lockstep, on the
-            // same frame on both sides; what follows (results, the return to the lobby) runs on
-            // the game's own Live messages, unsynced.
-            // An open profile file is a save in progress: a rewind would close it, so the window shuts at once.
-            const bool saving = recomp_game_live_overlay_saves() || recomp_kernel_profile_files_open();
-            const std::uint32_t window = recomp_live_window(recomp_game_round_live(), saving, s.frame);
-            const bool reopens = window != 0u && (s.window == 0u || rollback.cur.closing);
-            setWindow(window != 0u || saving || s.window == 0u ? window : closingWindow());
-            if (window != 0u) {
-                rollback.cur.roundOver = UINT32_MAX;
-                rollback.cur.closing = false;
+            if (!earlyStop) {
+                // The fight holds still until lockstep batch 10 (game_mode_match_update), and a
+                // rematch saves meanwhile. The match ends where the game stops its lockstep, on the
+                // same frame on both sides; what follows (results, the return to the lobby) runs on
+                // the game's own Live messages, unsynced.
+                // An open profile file is a save in progress: a rewind would close it, so the window shuts at once.
+                const bool saving = recomp_game_live_overlay_saves() || recomp_kernel_profile_files_open();
+                const std::uint32_t window = recomp_live_window(recomp_game_round_live(), saving, s.frame);
+                const bool reopens = window != 0u && (s.window == 0u || rollback.cur.closing);
+                setWindow(window != 0u || saving || s.window == 0u ? window : closingWindow());
+                if (window != 0u) {
+                    rollback.cur.roundOver = UINT32_MAX;
+                    rollback.cur.closing = false;
+                }
+                if (reopens) chooseDelay();
             }
-            if (reopens) chooseDelay();
             if (rollback.cur.lockstepStopped && rollback.cur.stop > s.frame) {
                 std::fprintf(stderr, "recomp live: lockstep stopped, session ends at frame %u\n", s.frame);
                 rollback.cur.stop = s.frame;
@@ -1322,7 +1314,7 @@ static void onRollbackFrame(std::uint32_t swap)
                 rollback.cur.liveStop = LiveStop::FightLeft;
             }
         }
-        if (networked() && rollback.cur.paced != s.frame) {
+        if (!earlyStop && networked() && rollback.cur.paced != s.frame) {
             scheduleFrame();
             rollback.cur.paced = s.frame;
         }
@@ -1338,6 +1330,8 @@ static void onRollbackFrame(std::uint32_t swap)
             }
             rollback.cur.rerunSimFrom = {};
         }
+        // Record where guest RAM sits before awaitFrontier rewinds s.frame to the target.
+        const std::uint32_t ramFrame = s.frame;
         const std::uint32_t target = awaitFrontier(s.frame == rollback.cur.stop);
         if (networked()) measureHitch(entered);
         else rollback.cur.rerunFrom = {};
@@ -1350,8 +1344,8 @@ static void onRollbackFrame(std::uint32_t swap)
             // shortcut: a save that cannot be rewound ends the run; netplay must drop to lockstep before the game saves.
             const bool loaded = recomp_rollback_ring_load(target);
             if (!loaded || recomp_kernel_file_state_lost()) {
-                // Guest RAM stayed at the frontier when load refused; keep s.frame aligned with RAM.
-                if (!loaded) s.frame = rollback.cur.frontier;
+                // Guest RAM stayed at ramFrame when load refused; keep s.frame aligned with RAM.
+                if (!loaded) s.frame = ramFrame;
                 // The ring logs why it refused; this names the frame.
                 std::fprintf(stderr, "recomp rollback: cannot rewind to frame %u\n", target);
                 failSession(RECOMP_LIVE_END_REWIND);
@@ -1372,14 +1366,13 @@ static void onRollbackFrame(std::uint32_t swap)
                 rollback.cur.liveStop = LiveStop::None;
             }
             rollback.cur.rerunFrom = loadBegan;
-            rollback.cur.rerunDepth = rollback.cur.frontier - target;
-            rollback.cur.lastRewind = rollback.cur.rerunDepth;
+            rollback.cur.rerunDepth = 0u;
+            rollback.cur.lastRewind = rollback.cur.frontier - target;
             if (rollback.mode == RollbackMode::Live) recomp_live_xapi_rollback_rewind(target + 1u);
             const auto loadedAt = std::chrono::steady_clock::now();
             rollback.cur.loadMs += std::chrono::duration<double, std::milli>(loadedAt - loadBegan).count();
             rollback.cur.rerunSimFrom = loadedAt;
             ++rollback.cur.rollbacks;
-            rollback.cur.replayed += rollback.cur.frontier - target;
         } else if (s.frame == rollback.cur.stop) {
             if (networked()) {
                 confirmCheck();
@@ -1422,6 +1415,10 @@ static void onRollbackFrame(std::uint32_t swap)
     hashCheckFrame();
     // Frames run again were already shown and heard with the predicted pads.
     rollback.cur.hidden = s.frame < rollback.cur.frontier;
+    if (rollback.cur.hidden) {
+        ++rollback.cur.replayed;
+        ++rollback.cur.rerunDepth;
+    }
     if (!rollback.cur.hidden) flushRumble();
     recomp_d3d8_set_present_suppressed(rollback.cur.hidden);
     recomp_d3d8_set_gpu_work_suppressed(rollback.cur.hidden);
@@ -1441,8 +1438,6 @@ static void onRollbackFrame(std::uint32_t swap)
         const std::uint32_t ranFrame = s.frame > 0u ? s.frame - 1u : 0u;
         if (ranFrame < rollback.cur.lockstepStopFrame) rollback.cur.lockstepStopFrame = ranFrame;
         rollback.cur.stopAppliedFrame = ranFrame;
-        // A stop learned during a rewind ends right after this frame instead of running to the old frontier.
-        cutRewindHere();
     }
     if (s.frame > rollback.cur.frontier) rollback.cur.frontier = s.frame;
 }

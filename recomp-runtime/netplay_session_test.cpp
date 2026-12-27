@@ -1079,6 +1079,9 @@ static void testSaveRefusedWhenFinishedPeerProvesFrameWrong()
     ends();
 }
 
+template <typename Fn>
+static std::string captureStderr(Fn &&fn);
+
 // A save's wait that ends the session while frames run again ends it at the next frame boundary.
 static void testSaveEndsSessionDuringRewind()
 {
@@ -1094,7 +1097,10 @@ static void testSaveEndsSessionDuringRewind()
     CHECK(recomp_live_rollback_hidden() && recomp_live_rollback_frame() == 14u);
     peer.goodbye(ENDED_MAGIC, 1u + RECOMP_LIVE_END_REWIND);
     CHECK(recomp_kernel_profile_mutation_hook());
-    CHECK(!runFrame().ran && recomp_live_rollback_frame() == 14u);
+    const std::string endLog = captureStderr([] {
+        CHECK(!runFrame().ran && recomp_live_rollback_frame() == 14u);
+    });
+    CHECK(endLog.find("(2 frames run again,") != std::string::npos);
     CHECK(sessionEnds == 1u && stops == 0u);
     CHECK(restoredAfter.size() == 1u && restoredAfter[0] == 14u);
     ends();
@@ -1979,8 +1985,15 @@ static void testFightLeftLearnedByRewind()
     peer.send();
     const Frame undone = runFrame();
     CHECK(undone.ran && undone.hidden && undone.number == 13u && ram[modeAddress] == 5u);
-    runFrames(4u);
+    // Undoing a provisional fight exit keeps the old frontier and replay log intact.
+    CHECK(restoredAfter.empty());
+    const Frame f14 = runFrame();
+    CHECK(f14.ran && f14.hidden && f14.number == 14u);
+    const Frame f15 = runFrame();
+    CHECK(f15.ran && f15.hidden && f15.number == 15u);
+    runFrames(2u);
     CHECK(recomp_live_rollback_frame() == 18u && acc() == expectedAcc(18u));
+    CHECK(restoredAfter.empty());
     peer.goodbye();
     runFrame();
     ends();
@@ -2155,11 +2168,14 @@ static void testGridStartsAfresh()
         const long long began = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
         frameLate = true;
         runFrame();
+        const long long afterFirst = duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count();
         CHECK(!frameLate);
         runFrame();
-        CHECK(sleptUntil >= began + slot.count());
+        CHECK(sleptUntil >= began + slot.count() && sleptUntil <= afterFirst + 2 * slot.count());
     };
     resetWorld();
+    frameClock = false;
+    runFrame(); // clear any anchor left ahead by an earlier test
     frameClock = true;
     startsAfresh();
     // Offline for a while, then online again.
