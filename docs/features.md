@@ -597,17 +597,28 @@ that stock costume's can be picked only when both players have the same files,
 and an `r<id>.cat` replacement with its own bone lengths has to match before you
 can pair at all.
 
-Setup imports the DOA3 Booster Pack costumes from your DOA2U disc, and more
-from your own DOA3 and DOA4 discs if you add them. To import them yourself
-(requires `numpy`; large DOA4 costumes also need `Pillow>=11.2.1`):
+Setup imports the DOA3 Booster Pack and *Dead or Alive 1 Ultimate* (DOA1U)
+costumes from your DOA2U disc, and more from your own DOA3 and DOA4 discs if
+you add them. To import them yourself (requires `numpy`; large DOA4 costumes
+also need `Pillow>=11.2.1`):
 
 ```
+python tools/import_doa1_costumes.py
 python tools/import_doa3_costumes.py --doa3 <DOA3 ISO or folder>
 python tools/import_doa4_costumes.py <DOA4 ISO or folder>
 ```
 
-Run either script with `--help` for more options. If you have an older flat
+Run any of these with `--help` for more options. If you have an older flat
 `mods/doa3-disc` folder, a full DOA3 import updates it to the current layout.
+
+The DOA1U import adds the 35 costumes DOA2U has no version of, in
+`mods/doa1u-costumes`. Setup runs it once, unless a mod folder, active or
+turned off, already has them; an active folder left empty is retried. Raidou's costumes are on Hayabusa and the
+helmeted test character's on Kasumi, who keep their own moves and voices.
+Hands and faces switch between DOA1U's few poses. Add `--include-duplicates`
+for the DOA1U versions of the 18 outfits DOA2U already has, or
+`--only kas06 rai00` for single costumes with their colours. Costumes a
+fighter has no room for are skipped.
 
 ### Custom textures
 
