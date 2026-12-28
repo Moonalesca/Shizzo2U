@@ -339,6 +339,11 @@ static void test_share(void)
 {
     enum { STATE = 0x700u, KEEP = 0x8a3facu, BANK = 0x8a3f92u, LIST = 64u };
     const uint32_t own_ids = WORD(IDS_AT);
+    char own_stems[RECOMP_EXTRA_COSTUME_SLOTS][20] = {{0}};
+    for (unsigned i = 0u; i < RECOMP_EXTRA_COSTUME_SLOTS; ++i) {
+        const char *stem = recomp_extra_costume_stem(CHARACTER, RECOMP_EXTRA_COSTUME_FIRST + i);
+        if (stem != NULL) snprintf(own_stems[i], sizeof own_stems[i], "%s", stem);
+    }
     const RecompCostumeUnit *mine;
     const unsigned count = recomp_extra_costumes_units(&mine);
     CHECK(count == 3u);
@@ -479,6 +484,11 @@ static void test_share(void)
     CHECK(ram[0x00df5d04u] < 80u);
     recomp_extra_costumes_unshare(false);
     CHECK(WORD(IDS_AT) == own_ids && ram[COUNT_AT] == 29u && !taken(STATE, 1u, 20u));
+    /* Every ID is the outfit it was: costume_picture.cpp keeps pictures by ID for the whole run. */
+    for (unsigned i = 0u; i < RECOMP_EXTRA_COSTUME_SLOTS; ++i) {
+        const char *stem = recomp_extra_costume_stem(CHARACTER, RECOMP_EXTRA_COSTUME_FIRST + i);
+        CHECK(strcmp(stem != NULL ? stem : "", own_stems[i]) == 0);
+    }
 }
 
 int main(void)

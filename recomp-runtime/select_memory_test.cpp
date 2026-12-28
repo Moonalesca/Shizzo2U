@@ -1491,12 +1491,16 @@ bool test_browser_filters()
     failMask = 0u;
     std::memset(starred, 0, sizeof starred);
 
-    /* Online / Live still disables the browser completely. */
+    /* Online / Live still disables the browser completely. Pictures are kept by
+       costume ID, and an online match's shared list gives the IDs to other costumes. */
     setupNewMatch();
-    recomp_select_memory_set_online(true);
     record(0)[0] = 0u;
-    check(!stepList(1).suits[1].visible && record(0)[0] == 3u,
-        "online mode preserves native costume list without browser filters");
+    check(stepList(1).suits[1].browsing && wantedCount[1] != 0u, "the browser asks for pictures offline");
+    recomp_select_memory_set_online(true);
+    check(wantedCount[0] == 0u && wantedCount[1] == 0u, "going online asks for no more pictures");
+    record(0)[0] = 0u;
+    check(!stepList(1).suits[1].visible && record(0)[0] == 3u && wantedCount[1] == 0u,
+        "online mode preserves native costume list without browser filters or pictures");
     recomp_select_memory_set_online(false);
 
     costume_select::setOutfitProvider(nullptr);
