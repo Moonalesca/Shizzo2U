@@ -99,13 +99,13 @@ def refuse_if_running(root=ROOT):
 
 @contextmanager
 def christie_install_lock(root=ROOT):
-    """Serialize private/christie publication against runner launch."""
+    """Serialize private/christie and costume publication against runner launch."""
     private_dir = Path(root) / "private"
     private_dir.mkdir(parents=True, exist_ok=True)
     lock_path = private_dir / ".christie.lock"
     with open(lock_path, "a+b") as handle:
         fd = handle.fileno()
-        if sys.platform == "win32":
+        if os.name == "nt":  # not sys.platform, which tests patch
             import msvcrt
             os.lseek(fd, 0, os.SEEK_SET)
             while True:
@@ -127,3 +127,13 @@ def christie_install_lock(root=ROOT):
                 yield
             finally:
                 fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextmanager
+def costume_publish_guard(root=ROOT):
+    """Hold off runner launch while mods/ is written; yields False when the game already runs.
+
+    Never start import_christie.py inside: it takes the same lock and would wait forever.
+    """
+    with christie_install_lock(root):
+        yield not game_running(root)

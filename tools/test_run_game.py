@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Synthetic checks for the disc view used by boot probes."""
+import contextlib
 from pathlib import Path
 import gzip
+import io
+import queue
 import sys
 import tempfile
+import threading
 import unittest
 import json
 import os
@@ -963,9 +967,17 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 sync_pending_doa4_extras(disc)
                 call.assert_not_called()
 
-    def test_run_waits_for_christie_install_lock_before_spawning_runner(self):
-        import threading
-        from game_process import christie_install_lock
+    @contextlib.contextmanager
+    def play_root(self):
+        """A built game whose runner is a double; yields (root, lock attempts, patched Popen)."""
+        import game_process
+
+        real_lock = game_process.christie_install_lock
+        attempts = queue.Queue()
+
+        def signalled_lock(root):
+            attempts.put(threading.current_thread().name)
+            return real_lock(root)
 
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -976,38 +988,95 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
             receipt = dict(recipe=dict(xbe_sha256="hash"), manifest_sha256="hash",
                            ebp_count=0, runner_sha256="hash")
             (root / "private/program/receipt.json").write_text(json.dumps(receipt))
-
-            locked = threading.Event()
-            release = threading.Event()
-            events = []
-
-            def hold_install_lock():
-                with christie_install_lock(root):
-                    events.append("install_start")
-                    locked.set()
-                    release.wait(timeout=5.0)
-                    events.append("install_end")
-
-            def start_runner(*_args, **_kwargs):
-                events.append("runner_spawn")
-                return runner(0)
-
-            holder = threading.Thread(target=hold_install_lock)
-            holder.start()
-            self.assertTrue(locked.wait(timeout=5.0))
-            done = []
             with patch("run_game.ROOT", root), patch("run_game.selected_xbe", return_value=selected), \
                     patch("run_game.program_manifest", return_value=("hash", 0)), \
                     patch("run_game.sha256", return_value="hash"), \
-                    patch("run_game.subprocess.Popen", side_effect=start_runner):
-                launcher = threading.Thread(target=lambda: done.append(run(1, isolated=True)))
+                    patch("game_process.christie_install_lock", signalled_lock), \
+                    patch("run_game.subprocess.Popen", side_effect=lambda *_a, **_k: runner(0)) as popen:
+                yield root, attempts, popen
+
+    def test_run_waits_for_christie_install_lock_before_spawning_runner(self):
+        from game_process import christie_install_lock
+
+        with self.play_root() as (root, attempts, popen):
+            spawned = threading.Event()
+            popen.side_effect = lambda *_a, **_k: spawned.set() or runner(0)
+            done = []
+            launcher = threading.Thread(target=lambda: done.append(run(1, isolated=True)))
+            with christie_install_lock(root):  # the unpatched lock, held as import_christie.py does
                 launcher.start()
-                self.assertEqual(events, ["install_start"])
-                release.set()
-                holder.join(timeout=5.0)
-                launcher.join(timeout=5.0)
+                try:
+                    attempts.get(timeout=10)
+                except queue.Empty:
+                    self.fail("run() never tried to take the install lock")
+                self.assertFalse(spawned.wait(timeout=0.5), "the runner started under a held install lock")
+            launcher.join(timeout=15)
             self.assertEqual(done, [0])
-            self.assertEqual(events, ["install_start", "install_end", "runner_spawn"])
+            self.assertTrue(spawned.is_set())
+
+    def test_run_starts_without_an_install_lock_it_cannot_take(self):
+        @contextlib.contextmanager
+        def unavailable(_root):
+            raise PermissionError("read-only folder")
+            yield
+
+        with self.play_root() as (_root, _attempts, popen), \
+                patch("game_process.christie_install_lock", unavailable), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(run(1, isolated=True), 0)
+            popen.assert_called_once()
+        self.assertIn("Import lock skipped: read-only folder", err.getvalue())
+
+        # Only the lock may fail quietly: a runner that cannot start still stops Play.
+        with self.play_root() as (root, _attempts, popen), contextlib.redirect_stderr(io.StringIO()) as err:
+            popen.side_effect = PermissionError("runner blocked")
+            with self.assertRaisesRegex(PermissionError, "runner blocked"):
+                run(1, isolated=True)
+            popen.side_effect = lambda *_a, **_k: runner(0)
+            self.assertEqual(run(1, isolated=True), 0)  # the failed start released the lock
+        self.assertEqual(err.getvalue(), "")
+
+    def test_overlapping_play_waits_for_the_first_ones_costumes(self):
+        from test_optional_discs import fake_doa4_costume_import, make_doa4_iso
+
+        with self.play_root() as (root, attempts, popen):
+            (root / "tools").mkdir()
+            (root / "tools/import_doa4_costumes.py").write_text("# stub\n", encoding="utf-8")
+            disc = root / "private/play-disc"
+            (disc / "DOA2").mkdir(parents=True)
+            (disc / "DOA2/datahdd2.afs").write_bytes(b"AFS\0")
+            (disc / "game.input").write_bytes(b"synthetic input")
+            make_doa4_iso(root / "doa4.iso")
+            (root / "private/launcher.json").write_text(json.dumps({"doa4_source": str(root / "doa4.iso")}))
+            publishing, release = threading.Event(), threading.Event()
+            events, codes = [], []
+
+            def publish(cmd):
+                events.append("publish")
+                publishing.set()
+                release.wait(timeout=30)
+                events.append("published")
+                return fake_doa4_costume_import(cmd)
+
+            popen.side_effect = lambda *_a, **_k: events.append("spawn") or runner(0)
+            plays = [threading.Thread(target=lambda: codes.append(run(1)), name=name) for name in ("first", "second")]
+            with patch("run_game.subprocess.call", side_effect=publish):
+                try:
+                    plays[0].start()
+                    self.assertTrue(publishing.wait(timeout=10))
+                    plays[1].start()
+                    while attempts.get(timeout=10) != "second":
+                        pass
+                    plays[1].join(timeout=0.5)
+                    self.assertEqual(events, ["publish"])
+                finally:
+                    release.set()
+                    for play in plays:
+                        if play.ident is not None:
+                            play.join(timeout=30)
+            self.assertEqual(codes, [0, 0])
+            # The second start finds the finished set, so it does not write mods/ again.
+            self.assertEqual(events, ["publish", "published", "spawn", "spawn"])
 
     def test_launcher_without_a_build_asks_for_the_iso(self):
         with tempfile.TemporaryDirectory() as folder:

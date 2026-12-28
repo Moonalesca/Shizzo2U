@@ -752,19 +752,17 @@ class ImportAndCliTests(unittest.TestCase):
                     [str(self.root / "tools" / "import_doa3_costumes.py"), "--doa3", "doa3.iso"])
             doa3_run.assert_called_once()
 
-    def test_import_optional_assets_preserves_hit_voice_settings_after_soundtrack(self):
+    def test_import_optional_assets_keeps_hit_voices_saved_during_the_import(self):
         doa4 = self.base / "doa4.iso"
         make_doa4_iso(doa4)
         settings_path = self.root / "private" / "launcher.json"
-        settings_path.write_text(
-            json.dumps({"hitVoices": False, "hitVoiceVolume": "quiet"}) + "\n", encoding="utf-8"
-        )
+        settings_path.write_text(json.dumps({"hitVoices": True, "hitVoiceVolume": "quiet"}) + "\n", encoding="utf-8")
 
-        def run(_cmd):
-            # import_soundtrack now imports DOA4 voices and may turn Hit Voices on itself.
-            settings = json.loads(settings_path.read_text(encoding="utf-8"))
-            settings["hitVoices"] = True
-            settings_path.write_text(json.dumps(settings) + "\n", encoding="utf-8")
+        def run(cmd):
+            # The player saves a new choice while the voices import.
+            if Path(cmd[1]).name == "import_doa4_voices.py":
+                settings_path.write_text(json.dumps({"hitVoices": False, "hitVoiceVolume": "loud"}) + "\n",
+                                         encoding="utf-8")
             return 0
 
         optional_discs.import_optional_assets(
@@ -772,22 +770,23 @@ class ImportAndCliTests(unittest.TestCase):
         )
         settings = json.loads(settings_path.read_text(encoding="utf-8"))
         self.assertFalse(settings["hitVoices"])
-        self.assertEqual(settings["hitVoiceVolume"], "quiet")
+        self.assertEqual(settings["hitVoiceVolume"], "loud")
 
-        # KeyboardInterrupt during a later step still restores voice preferences via finally.
-        def interrupted(_cmd):
-            settings = json.loads(settings_path.read_text(encoding="utf-8"))
-            settings["hitVoices"] = True
-            settings_path.write_text(json.dumps(settings) + "\n", encoding="utf-8")
-            raise KeyboardInterrupt
-
-        with self.assertRaises(KeyboardInterrupt):
-            optional_discs.import_optional_assets(
-                self.root, {"doa4": doa4}, run=interrupted, output=io.StringIO(), enable_voices=False,
-            )
-        settings = json.loads(settings_path.read_text(encoding="utf-8"))
-        self.assertFalse(settings["hitVoices"])
-        self.assertEqual(settings["hitVoiceVolume"], "quiet")
+    def test_costumes_are_not_published_over_a_running_game(self):
+        (self.root / "tools").mkdir(exist_ok=True)
+        (self.root / "tools" / "import_doa3_costumes.py").write_text("# stub\n", encoding="utf-8")
+        (self.root / "tools" / "import_doa4_costumes.py").write_text("# stub\n", encoding="utf-8")
+        receipt = self.root / "mods" / optional_discs.DOA4_COSTUMES_RECEIPT
+        receipt.parent.mkdir()
+        receipt.write_bytes(b"earlier import")
+        run = Mock(return_value=0)
+        err = io.StringIO()
+        with patch("game_process.game_running", return_value=True), contextlib.redirect_stderr(err):
+            self.assertEqual(optional_discs._import_doa3_costumes(self.root, "doa3.iso", run), 1)
+            self.assertEqual(optional_discs._import_doa4_costumes(self.root, "doa4.iso", run), 1)
+        run.assert_not_called()
+        self.assertEqual(receipt.read_bytes(), b"earlier import")
+        self.assertIn("Close DOA2U", err.getvalue())
 
     def test_costume_import_never_installs_into_unrelated_python(self):
         with patch.dict("sys.modules", {"numpy": None}), patch("sys.prefix", str(self.base / "other")):

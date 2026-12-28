@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Play the game or run a bounded probe, preserving saves and private logs."""
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -531,7 +532,12 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
                     sync_pending_doa3_costumes(disc)
                     sync_pending_doa4_extras(disc)
                 from game_process import christie_install_lock
-                with christie_install_lock(ROOT):
+                with contextlib.ExitStack() as launch_lock:
+                    try:
+                        launch_lock.enter_context(christie_install_lock(ROOT))
+                    except OSError as error:
+                        print(f"Import lock skipped: {error}; the game still plays.",
+                              file=sys.stderr, flush=True)
                     child = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                              env=settings_env(env, cli, saved, swimsuits), encoding="utf-8", errors="surrogateescape")
                 with child:

@@ -18,6 +18,7 @@ import sys
 import tempfile
 
 from disc_source import detect, open_source, resolve_disc_file
+from game_process import RUNNING_MESSAGE, costume_publish_guard
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -387,9 +388,24 @@ def run_costume_import(root, run, args):
     return run([sys.executable, *args])
 
 
+def _publish_costumes(root, present, publish):
+    """publish() with runner launches held off, unless another import finished it while this one waited."""
+    missing = not present(root)
+    with costume_publish_guard(root) as game_closed:
+        if not game_closed:
+            print(RUNNING_MESSAGE, file=sys.stderr, flush=True)
+            return 1
+        return 0 if missing and present(root) else publish()
+
+
 def _import_doa3_costumes(root, disc_path, run, _all_discs=None, *, disc_dir=None):
     if not _doa3_costumes_available(root):
         return 0
+    return _publish_costumes(root, _has_doa3_costumes,
+                             lambda: _import_doa3_costumes_locked(root, disc_path, run, disc_dir))
+
+
+def _import_doa3_costumes_locked(root, disc_path, run, disc_dir):
     mods = Path(root) / "mods"
     args = [
         str(Path(root) / "tools" / "import_doa3_costumes.py"),
@@ -412,6 +428,11 @@ def _import_doa3_costumes(root, disc_path, run, _all_discs=None, *, disc_dir=Non
 def _import_doa4_costumes(root, disc_path, run, _all_discs=None, *, disc_dir=None):
     if not _doa4_costumes_available(root):
         return 0
+    return _publish_costumes(root, _has_doa4_costumes,
+                             lambda: _import_doa4_costumes_locked(root, disc_path, run, disc_dir))
+
+
+def _import_doa4_costumes_locked(root, disc_path, run, disc_dir):
     mods = Path(root) / "mods"
     receipt = mods / DOA4_COSTUMES_RECEIPT
     previous = None
@@ -1071,13 +1092,6 @@ def import_optional_assets(root, discs, *, run=subprocess.call, output=None, ena
     """Import missing assets for each selected optional disc. Failures warn and never abort the build."""
     root = Path(root)
     out = sys.stdout if output is None else output
-    preserved_voices = None
-    if not enable_voices:
-        settings, readable = _read_settings(root)
-        if readable:
-            preserved_voices = {
-                key: (key in settings, settings.get(key)) for key in ("hitVoices", "hitVoiceVolume")
-            }
     valid_discs = {}
     for spec in OPTIONAL_DISCS:
         disc_id = spec["id"]
@@ -1093,51 +1107,35 @@ def import_optional_assets(root, discs, *, run=subprocess.call, output=None, ena
             continue
         valid_discs[disc_id] = disc_path
 
-    try:
-        for spec in OPTIONAL_DISCS:
-            disc_id = spec["id"]
-            disc_path = valid_discs.get(disc_id)
-            if not disc_path:
+    for spec in OPTIONAL_DISCS:
+        disc_id = spec["id"]
+        disc_path = valid_discs.get(disc_id)
+        if not disc_path:
+            continue
+        for key, label, present, importer in spec["assets"]:
+            if present(root):
                 continue
-            for key, label, present, importer in spec["assets"]:
-                if present(root):
-                    continue
-                if disc_id == "doa3" and key == "christie" and not _doa3_supports_christie(disc_path):
-                    print(
-                        f"Skipping playable Christie for {disc_path.name}: playable Christie requires a Dead or Alive 3 "
-                        "Japan (3.1) or Europe (3.2) disc (USA 3.0 still supplies the DOA3 soundtrack and costumes).",
-                        file=out, flush=True,
-                    )
-                    continue
-                print(f"Importing {label} from {disc_path.name}...", file=out, flush=True)
-                try:
-                    if key == "voices":
-                        code = importer(root, disc_path, run, valid_discs, enable_voices=enable_voices)
-                    else:
-                        code = importer(root, disc_path, run, valid_discs)
-                except OSError as error:
-                    print(f"Warning: could not import {label} ({error}); the game still plays.", file=out, flush=True)
-                    continue
-                if code:
-                    print(
-                        f"Warning: {label} import exited with {code}; the game still plays.",
-                        file=out, flush=True,
-                    )
-    finally:
-        if preserved_voices is not None:
-            def restore_voices(settings):
-                changed = False
-                for key, (present, value) in preserved_voices.items():
-                    if present:
-                        if settings.get(key) != value:
-                            settings[key] = value
-                            changed = True
-                    elif key in settings:
-                        settings.pop(key, None)
-                        changed = True
-                return changed
-
-            _update_settings(root, restore_voices)
+            if disc_id == "doa3" and key == "christie" and not _doa3_supports_christie(disc_path):
+                print(
+                    f"Skipping playable Christie for {disc_path.name}: playable Christie requires a Dead or Alive 3 "
+                    "Japan (3.1) or Europe (3.2) disc (USA 3.0 still supplies the DOA3 soundtrack and costumes).",
+                    file=out, flush=True,
+                )
+                continue
+            print(f"Importing {label} from {disc_path.name}...", file=out, flush=True)
+            try:
+                if key == "voices":
+                    code = importer(root, disc_path, run, valid_discs, enable_voices=enable_voices)
+                else:
+                    code = importer(root, disc_path, run, valid_discs)
+            except OSError as error:
+                print(f"Warning: could not import {label} ({error}); the game still plays.", file=out, flush=True)
+                continue
+            if code:
+                print(
+                    f"Warning: {label} import exited with {code}; the game still plays.",
+                    file=out, flush=True,
+                )
     if valid_discs:
         remember_discs(root, valid_discs)
 
