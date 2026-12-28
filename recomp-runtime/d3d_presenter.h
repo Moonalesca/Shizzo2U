@@ -151,6 +151,8 @@ typedef struct RecompD3dVertexProgram {
 typedef struct RecompD3dInterpSource {
     uint32_t vertex_address;
     uint32_t index_address;
+    /* Tells apart draws compact_vertices left with alike indices; 0 when it left the draw alone. */
+    uint32_t vertex_set;
 } RecompD3dInterpSource;
 
 typedef struct RecompD3dPresenterDrawCommand {
