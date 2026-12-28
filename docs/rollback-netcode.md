@@ -483,9 +483,10 @@ this side's, so each side sizes it to the budget the other side sends. The locks
 round trip, from a pad's first send until the other side says it holds it;
 pads first sent before the other side was heard are not counted, so a slow
 start-up does not inflate it. If no such sample has arrived when the window opens, the adaptive delay is 0.
-Otherwise the adaptive delay uses an effective round trip of `rtt_ms + 2 * rtt_jitter_ms`:
+Otherwise the adaptive delay uses an effective round trip of `rtt_ms + 2 * rtt_jitter_ms`,
+where the jitter part adds at most 66 ms (2 frames) so one spike cannot slow a whole round:
 half that in frames, rounded up, plus one, less the other side's budget, at
-most 4. A side's budget is how many frames it can run again in 9 ms of a frame:
+most 8. A side's budget is how many frames it can run again in 9 ms of a frame:
 2 until it has timed 16 rerun frames, then 1 to 4 from its moving averages of a
 rewind's load and of one hidden frame. If at least 6 rewinds in one second still
 take longer than that, the side sends one frame less (`asking the other side for
@@ -496,7 +497,8 @@ each such second also takes a frame off. A later
 round lowers the delay only with 16 round-trip samples or more, and only if the
 round trip is 8 ms clear of the step. At zero jitter
 and the default 2-frame budget, that gives 0 up to 33 ms, 1 from 34 to 66 ms,
-2 from 67 to 100 ms, 3 from 101 to 133 ms, and 4 from 134 ms on. One pad is
+2 from 67 to 100 ms, 3 from 101 to 133 ms, 4 from 134 to 166 ms, and so on up
+to 8 from 267 ms. One pad is
 read per frame and queued for the frame that many frames on; the slots the
 chosen delay opens at that frame are neutral pads. While queued pads drain
 after a delay falls, the pad is still read once a frame, and a press in a
