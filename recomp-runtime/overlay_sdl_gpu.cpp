@@ -126,14 +126,14 @@ struct SdlGpuInit {
 };
 
 /* Runs while the panel is built, before its render pass begins. */
-void uploadPicture(void *user, uint32_t x, uint32_t y, const uint8_t *rgba)
+bool uploadPicture(void *user, uint32_t x, uint32_t y, const uint8_t *rgba)
 {
     void *mapped = SDL_MapGPUTransferBuffer(owner, picture_transfer, true);
-    if (mapped == nullptr) return;
+    if (mapped == nullptr) return false;
     std::memcpy(mapped, rgba, kPictureBytes);
     SDL_UnmapGPUTransferBuffer(owner, picture_transfer);
     SDL_GPUCopyPass *pass = SDL_BeginGPUCopyPass(static_cast<SDL_GPUCommandBuffer *>(user));
-    if (pass == nullptr) return;
+    if (pass == nullptr) return false;
     const SDL_GPUTextureTransferInfo source{picture_transfer, 0u, RECOMP_OVERLAY_PICTURE_WIDTH,
         RECOMP_OVERLAY_PICTURE_HEIGHT};
     SDL_GPUTextureRegion region{};
@@ -145,6 +145,7 @@ void uploadPicture(void *user, uint32_t x, uint32_t y, const uint8_t *rgba)
     region.d = 1u;
     SDL_UploadToGPUTexture(pass, &source, &region, false);
     SDL_EndGPUCopyPass(pass);
+    return true;
 }
 
 void createPictures(SDL_GPUDevice *device)

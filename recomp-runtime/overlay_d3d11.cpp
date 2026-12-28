@@ -114,11 +114,12 @@ struct D3D11Init {
     ID3D11DeviceContext *context;
 };
 
-void uploadPicture(void *user, uint32_t x, uint32_t y, const uint8_t *rgba)
+bool uploadPicture(void *user, uint32_t x, uint32_t y, const uint8_t *rgba)
 {
     const D3D11_BOX box = {x, y, 0u, x + RECOMP_OVERLAY_PICTURE_WIDTH, y + RECOMP_OVERLAY_PICTURE_HEIGHT, 1u};
     static_cast<ID3D11DeviceContext *>(user)->UpdateSubresource(
         pictures, 0u, &box, rgba, RECOMP_OVERLAY_PICTURE_WIDTH * 4u, 0u);
+    return true;
 }
 
 bool initBackend(void *user)

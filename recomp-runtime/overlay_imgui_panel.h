@@ -27,7 +27,7 @@ struct RecompOverlayImgui {
     /* Costume pictures: one texture of cells, kept in step with the tiles on
        screen. A backend without one leaves upload_picture null. */
     uint64_t picture_texture = 0u; /* ImTextureID */
-    void (*upload_picture)(void *user, uint32_t x, uint32_t y, const uint8_t *rgba) = nullptr;
+    bool (*upload_picture)(void *user, uint32_t x, uint32_t y, const uint8_t *rgba) = nullptr;
     void *upload_user = nullptr;
     uint32_t picture_cells[2 * RECOMP_SUIT_TILES] = {};
     uint64_t stage_atlas = 0u;     /* backend ImTextureID of the Stage Select thumbnails */

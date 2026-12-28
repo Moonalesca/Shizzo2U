@@ -487,8 +487,8 @@ bool pictureReady(RecompOverlayImgui &state, unsigned cell, uint32_t picture)
     if (state.picture_cells[cell] == picture) return true;
     static uint8_t pixels[RECOMP_OVERLAY_PICTURE_WIDTH * RECOMP_OVERLAY_PICTURE_HEIGHT * 4];
     if (!recomp_overlay_picture(picture, pixels)) return false;
-    state.upload_picture(state.upload_user, cell % RECOMP_OVERLAY_PICTURE_COLUMNS * RECOMP_OVERLAY_PICTURE_WIDTH,
-        cell / RECOMP_OVERLAY_PICTURE_COLUMNS * RECOMP_OVERLAY_PICTURE_HEIGHT, pixels);
+    if (!state.upload_picture(state.upload_user, cell % RECOMP_OVERLAY_PICTURE_COLUMNS * RECOMP_OVERLAY_PICTURE_WIDTH,
+            cell / RECOMP_OVERLAY_PICTURE_COLUMNS * RECOMP_OVERLAY_PICTURE_HEIGHT, pixels)) return false;
     state.picture_cells[cell] = picture;
     return true;
 }

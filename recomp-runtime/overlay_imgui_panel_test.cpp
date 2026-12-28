@@ -350,7 +350,7 @@ int main()
 
     /* Each ready picture is copied into its own cell once, and drawn from it. */
     {
-        struct Upload { unsigned count; uint32_t x, y; uint8_t first; } upload{};
+        struct Upload { unsigned count; uint32_t x, y; uint8_t first; bool fails; } upload{};
         recomp_overlay_set_picture_source([](uint32_t picture, uint8_t *rgba) {
             rgba[0] = static_cast<uint8_t>(picture);
             return picture != 9u;
@@ -359,7 +359,8 @@ int main()
         state.upload_user = &upload;
         state.upload_picture = [](void *user, uint32_t x, uint32_t y, const uint8_t *rgba) {
             auto &u = *static_cast<Upload *>(user);
-            u = {u.count + 1u, x, y, rgba[0]};
+            u = {u.count + 1u, x, y, rgba[0], u.fails};
+            return !u.fails;
         };
         RecompOverlayText pictures{};
         pictures.suits[1].visible = pictures.suits[1].active = pictures.suits[1].browsing = true;
@@ -381,7 +382,10 @@ int main()
             upload.y == RECOMP_OVERLAY_PICTURE_HEIGHT && upload.first == 5u);
         expect("a picture is copied once", images() == 1u && upload.count == 1u);
         pictures.suits[1].tiles[1].picture = 6u;
-        expect("a new page replaces it", images() == 1u && upload.count == 2u && upload.first == 6u);
+        upload.fails = true;
+        expect("a failed copy draws no picture", images() == 0u && upload.count == 2u);
+        upload.fails = false;
+        expect("a new page replaces it", images() == 1u && upload.count == 3u && upload.first == 6u);
         state.upload_picture = nullptr;
         recomp_overlay_set_picture_source(nullptr);
     }
@@ -628,7 +632,7 @@ int main()
     {
         ss.preview_live = true;
         state.stage_atlas = 0x5678u;
-        state.upload_picture = [](void *, uint32_t, uint32_t, const uint8_t *) {};
+        state.upload_picture = [](void *, uint32_t, uint32_t, const uint8_t *) { return true; };
         RecompOverlayText browser{};
         browser.suits[1].visible = browser.suits[1].active = browser.suits[1].browsing = true;
         browser.suits[1].columns = RECOMP_SUIT_TILE_COLUMNS;
