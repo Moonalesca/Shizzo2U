@@ -1022,12 +1022,26 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
             raise PermissionError("read-only folder")
             yield
 
-        with self.play_root() as (_root, _attempts, popen), \
-                patch("game_process.christie_install_lock", unavailable), \
-                contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(run(1, isolated=True), 0)
-            popen.assert_called_once()
-        self.assertIn("Import lock skipped: read-only folder", err.getvalue())
+        def play(importing):
+            with self.play_root() as (_root, _attempts, popen), \
+                    patch("game_process.christie_install_lock", unavailable), \
+                    patch("game_process.import_running", return_value=importing), \
+                    patch("run_game.time.sleep") as sleep, \
+                    patch("run_game.sync_pending_doa3_costumes") as doa3, \
+                    patch("run_game.sync_pending_doa4_extras") as doa4, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                try:
+                    self.assertEqual(run(1), 0)
+                finally:
+                    self.assertEqual(popen.call_count, 0 if importing else 1)
+                    doa3.assert_not_called()  # nothing is published without the lock
+                    doa4.assert_not_called()
+                    self.assertLessEqual(sum(call.args[0] for call in sleep.call_args_list), 5)
+            return err.getvalue()
+
+        self.assertIn("Import lock skipped: read-only folder", play(importing=False))
+        with self.assertRaisesRegex(ValueError, "disc import or build is still running.*try again"):
+            play(importing=True)
 
         # Only the lock may fail quietly: a runner that cannot start still stops Play.
         with self.play_root() as (root, _attempts, popen), contextlib.redirect_stderr(io.StringIO()) as err:
@@ -1036,6 +1050,33 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 run(1, isolated=True)
             popen.side_effect = lambda *_a, **_k: runner(0)
             self.assertEqual(run(1, isolated=True), 0)  # the failed start released the lock
+        self.assertEqual(err.getvalue(), "")
+
+    def test_run_retries_a_lock_an_antivirus_holds_for_a_moment(self):
+        from game_process import christie_install_lock
+
+        failures, held, events = [PermissionError("scanning")] * 3, [], []
+
+        @contextlib.contextmanager
+        def scanned(root):
+            if failures:
+                raise failures.pop()
+            with christie_install_lock(root):
+                held.append(True)
+                try:
+                    yield
+                finally:
+                    held.pop()
+
+        with self.play_root() as (_root, _attempts, popen), \
+                patch("game_process.christie_install_lock", scanned), patch("run_game.time.sleep"), \
+                patch("run_game.sync_pending_doa3_costumes"), \
+                patch("run_game.sync_pending_doa4_extras", side_effect=lambda _disc: events.append(("import", bool(held)))), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            popen.side_effect = lambda *_a, **_k: events.append(("spawn", bool(held))) or runner(0)
+            self.assertEqual(run(1), 0)
+        # The imports take the lock themselves, so Play must not hold it around them.
+        self.assertEqual(events, [("import", False), ("spawn", True)])
         self.assertEqual(err.getvalue(), "")
 
     def test_overlapping_play_waits_for_the_first_ones_costumes(self):

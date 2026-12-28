@@ -1,4 +1,4 @@
-"""Tell whether this checkout's game runner is running.
+"""Tell whether this checkout's game runner or a disc import is running.
 
 The runner indexes mods/ once at boot, so tools that rewrite costumes or the runner must
 wait until the game is closed.
@@ -24,8 +24,8 @@ def runner_paths(root=ROOT):
     return [root / "build" / "recomp-program" / "recomp_program_runner"]
 
 
-def _windows_game_running(paths):
-    # A read-only image denies write access even when idle. Check the actual process image.
+def _windows_processes():
+    """(kernel32, query handle) of each process this user may look at."""
     import ctypes
     from ctypes import wintypes
 
@@ -44,19 +44,46 @@ def _windows_game_running(paths):
             break
         capacity *= 2
 
-    image = ctypes.create_unicode_buffer(32768)
     for pid in pids[:used.value // ctypes.sizeof(wintypes.DWORD)]:
         handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not handle:
             continue
         try:
-            size = wintypes.DWORD(len(image))
-            if kernel.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(size)):
-                if Path(image.value) in paths:
-                    return True
+            yield kernel, handle
         finally:
             kernel.CloseHandle(handle)
+
+
+def _windows_game_running(paths):
+    # A read-only image denies write access even when idle. Check the actual process image.
+    import ctypes
+    from ctypes import wintypes
+
+    image = ctypes.create_unicode_buffer(32768)
+    for kernel, handle in _windows_processes():
+        size = wintypes.DWORD(len(image))
+        if kernel.QueryFullProcessImageNameW(handle, 0, image, ctypes.byref(size)):
+            if Path(image.value) in paths:
+                return True
     return False
+
+
+def _windows_command_lines():
+    import ctypes
+    from ctypes import wintypes
+
+    class UnicodeString(ctypes.Structure):
+        _fields_ = [("length", wintypes.USHORT), ("capacity", wintypes.USHORT), ("text", ctypes.c_void_p)]
+
+    query = ctypes.WinDLL("ntdll").NtQueryInformationProcess
+    query.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG))
+    buffer = ctypes.create_string_buffer(ctypes.sizeof(UnicodeString) + 65536)
+    for _kernel, handle in _windows_processes():
+        # 60 is ProcessCommandLineInformation: the string's header, then its text in the same buffer.
+        if query(handle, 60, buffer, len(buffer), ctypes.byref(wintypes.ULONG())) == 0:
+            line = UnicodeString.from_buffer(buffer)
+            if line.text:
+                yield ctypes.wstring_at(line.text, line.length // 2)
 
 
 def _linux_image_in_use(path):
@@ -86,6 +113,23 @@ def game_running(root=ROOT):
                                 stderr=subprocess.DEVNULL, check=False)
     except OSError:
         return False
+    return result.returncode == 0
+
+
+def import_running(root=ROOT):
+    """True while a Python process runs one of root's disc importers, or the build that starts them.
+
+    A relative script path counts as root's: other processes' folders cannot be read everywhere."""
+    roots = "|".join(re.sub(r"([][\\.^$*+?(){}|])", r"\\\1", path.replace("\\", "/") if sys.platform == "win32" else path)
+                     for path in {str(root), os.path.realpath(root)})
+    # Python's re and pgrep's extended syntax both read this.
+    importer = f"[Pp]ython.*[ \"'](({roots})/|[.]/)?(tools/)?(import_[a-z0-9_]+|optional_discs|build_game)[.]py([ \"']|$)"
+    if sys.platform == "win32":
+        return any(re.search(importer, line.replace("\\", "/"), re.IGNORECASE) for line in _windows_command_lines())
+    result = subprocess.run(["pgrep", "-f", importer], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, check=False)
+    if result.returncode > 1:
+        raise OSError(f"pgrep could not list the running programs (exit {result.returncode})")
     return result.returncode == 0
 
 
