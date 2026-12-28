@@ -7,6 +7,7 @@
 #include "adx_decoder.h"
 #include "atomic_file.h"
 #include "big_xpr.h"
+#include "costume_pair.h"
 #include "host_spinlock.h"
 #include "xbe_file.h"
 
@@ -998,7 +999,7 @@ static void unscramble_cat(uint8_t *cat, uint32_t size)
    entry of each file. False when the disc has no such outfit. */
 static bool disc_cat_blends(const char *disc_root, unsigned character, unsigned id, uint32_t *blends)
 {
-    enum { FILE_PAIRS = 0x00693b54, FILE_TABLE = 0x0069f120, CAT_MAX_BYTES = 0x000c0000, HEAD = 0x14, MAX_TAGS = 64 };
+    enum { FILE_PAIRS = 0x00693b54, FILE_TABLE = 0x0069f120, HEAD = 0x14, MAX_TAGS = 64 };
     static const char *const ARCHIVES[] = {"doa2/datadvd.afs", "doa2/datahdd.afs", "doa2/datahdd2.afs"};
     char path[PATH_SIZE];
     uint8_t row[4], pair[4], file[4], entry[8];
@@ -1018,7 +1019,7 @@ static bool disc_cat_blends(const char *disc_root, unsigned character, unsigned 
         memcmp(entry, "AFS", 3u) == 0 && index < le32(entry + 4u) &&
         host_read(&archive, 8u + 8u * (uint64_t)index, entry, sizeof entry, &got) && got == sizeof entry;
     const uint32_t size = ok ? le32(entry + 4u) : 0u;
-    ok = size >= HEAD && size <= CAT_MAX_BYTES && (cat = malloc(size)) != NULL &&
+    ok = size >= HEAD && size <= COSTUME_CAT_MAX_BYTES && (cat = malloc(size)) != NULL &&
         host_read(&archive, le32(entry), cat, size, &got) && got == size;
     host_close(&archive);
     if (ok) {
@@ -1039,17 +1040,20 @@ static bool disc_cat_blends(const char *disc_root, unsigned character, unsigned 
    who has which, so they do not split players. The exception replaces a stock
    outfit (r<id>.cat) and changes what the fight reads: its bone lengths (the
    disc's outfits set none, but each of Christie's does), or its joint blending
-   when that is not the disc's own. */
+   when that is not the disc's own. Only a pair that installs changes anything. */
 static bool pairs_players(const char *disc_root, const char *key, const char *path)
 {
     if (strncmp(key, "costumes/", 9u) != 0) return true;
-    const char *name = strrchr(key, '/') + 1;
-    const char *dot = strrchr(name, '.');
-    if (name[0] != 'r' || dot == NULL || strcmp(dot, ".cat") != 0) return false;
-    if (recomp_mod_cat_bones(path) != 0u || strncmp(key, "costumes/20/", 12u) == 0) return true;
+    enum { CHARACTERS = 25u, CHRISTIE = 20u };
     unsigned character, id;
     uint32_t stock;
-    if (sscanf(key, "costumes/%2u/r%2u.cat", &character, &id) != 2 || character >= 25u) return false; /* never loaded */
+    char stem[8], cat[32];
+    CostumeFile pair[2];
+    if (sscanf(key, "costumes/%2u/r%2u", &character, &id) != 2 || character >= CHARACTERS) return false;
+    snprintf(stem, sizeof stem, "r%02u", id % 100u);
+    snprintf(cat, sizeof cat, "costumes/%02u/%s.cat", character, stem);
+    if (strcmp(key, cat) != 0 || !costume_pair_inspect(character, stem, NULL, pair)) return false;
+    if (recomp_mod_cat_bones(path) != 0u || character == CHRISTIE) return true;
     return !disc_cat_blends(disc_root, character, id, &stock) || recomp_mod_cat_blends(path) != stock;
 }
 
@@ -1128,14 +1132,20 @@ bool recomp_mod_loader_install(const char *mods_root, const char *disc_root)
            costume file, and offers each outfit online by its hash. */
         const bool costume_file = strncmp(replacements[r].key, "costumes/", 9u) == 0;
         if (costume_file) replacements[r].hash = digest_file(basis, "", "", &file);
-        if (pairs_players(disc_root, replacements[r].key, replacements[r].path))
-            digest = digest_file(digest, replacements[r].key, "", &file);
         host_close(&file);
         if (mod_applied != NULL) mod_applied[replacements[r].mod_index] = true;
         if (!costume_file) fprintf(stderr, "recomp mods: %s replaced\n", replacements[r].key);
         else if (getenv("RECOMP_MOD_VERBOSE") != NULL)
             fprintf(stderr, "recomp mods: %s hashed\n", replacements[r].key);
         ++r;
+    }
+    /* Once the list is final: a costume counts by whether its other file stayed. */
+    for (unsigned r = 0u; r < replacement_count; ++r) {
+        HostFile file;
+        if (!pairs_players(disc_root, replacements[r].key, replacements[r].path) ||
+            !host_open(&file, replacements[r].path)) continue;
+        digest = digest_file(digest, replacements[r].key, "", &file);
+        host_close(&file);
     }
     /* Archives, each once. */
     for (unsigned c = 0u; c < change_count; ++c) {

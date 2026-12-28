@@ -955,6 +955,12 @@ static void test_costume_bones(const char *root)
     put32(cat + 0x14u, 0x40u); put32(cat + 0x18u, 3u);
     put32(cat + 0x1cu, 0x20u); put32(cat + 0x20u, 8u);
     cat[0x34u] = 7u; /* the block's first byte */
+    uint8_t xpr[64] = "XPR0";
+    put32(xpr + 4u, sizeof xpr);
+    put32(xpr + 8u, 32u);
+    char model[600];
+    snprintf(model, sizeof model, "%s/m1/costumes/05/r02.xpr", mods);
+    write_file(model, xpr, sizeof xpr);
     static const char *const NAMES[] = {"00.cat", "r02.cat"};
     for (unsigned i = 0u; i < 2u; ++i) {
         snprintf(path, sizeof path, "%s/m1/costumes/05/%s", mods, NAMES[i]);
@@ -966,6 +972,28 @@ static void test_costume_bones(const char *root)
         cat[0x34u] ^= 1u;
         write_file(path, cat, sizeof cat);
         CHECK(recomp_mod_cat_bones(path) != bones);
+    }
+    /* Only a pair that installs counts: without a valid XPR the disc's outfit stays, as if no mod were on. */
+    CHECK(recomp_mod_loader_install(mods, disc));
+    const uint64_t whole = recomp_mod_loader_digest();
+    CHECK(whole != 0u);
+    CHECK(remove(model) == 0 && recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == 0u);
+    xpr[0] = 'Y';
+    write_file(model, xpr, sizeof xpr);
+    CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == 0u);
+    xpr[0] = 'X';
+    /* Another model, or its file in another mod whatever the load order, changes no bones. */
+    static const char *const OTHERS[] = {"m0", "m2"};
+    for (unsigned i = 0u; i < 2u; ++i) {
+        char other[600];
+        CHECK(remove(model) == 0);
+        snprintf(other, sizeof other, "%s/%s", mods, OTHERS[i]); make_dir(other);
+        snprintf(other, sizeof other, "%s/%s/costumes", mods, OTHERS[i]); make_dir(other);
+        snprintf(other, sizeof other, "%s/%s/costumes/05", mods, OTHERS[i]); make_dir(other);
+        snprintf(model, sizeof model, "%s/%s/costumes/05/r02.xpr", mods, OTHERS[i]);
+        ++xpr[40];
+        write_file(model, xpr, sizeof xpr);
+        CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == whole);
     }
     /* No tag 8: only a blending that is not the disc's splits players. */
     static const struct { uint32_t value, tag; bool splits; } BLENDS[] = {
@@ -985,6 +1013,9 @@ static void test_costume_bones(const char *root)
     snprintf(path, sizeof path, "%s/m1/costumes/20", mods); make_dir(path);
     snprintf(path, sizeof path, "%s/m1/costumes/20/r00.cat", mods);
     write_file(path, cat, sizeof cat);
+    CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == 0u);
+    snprintf(path, sizeof path, "%s/m1/costumes/20/r00.xpr", mods);
+    write_file(path, xpr, sizeof xpr);
     CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() != 0u);
     /* Only a costume has a hash to compare. */
     snprintf(path, sizeof path, "%s/m1/doa2", mods); make_dir(path);

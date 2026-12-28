@@ -2,6 +2,7 @@
 #include "extra_costumes.h"
 #include "big_xpr.h"
 #include "christie.h"
+#include "costume_pair.h"
 #include "multi_cloth.h"
 #include "kernel_abi.h"
 #include "mod_loader.h"
@@ -54,7 +55,6 @@ enum {
     MAX_HAIRS = 4u, /* Held-button hairstyles per color variant (h0..h3) */
     MAX_VARIANTS = 56u, /* Max Left/Right color variants per visible Cos. row (<= 5 merged stock + 48 extra) */
     MAX_GROUPS = MAX_STOCK_GROUPS + SLOTS,
-    CAT_MAX_BYTES = 0x000c0000u,
     COMPLETE = 3u, /* outside the three async slots */
 };
 
@@ -84,11 +84,6 @@ extern void sub_00293E50(void);
 extern void sub_00298F70(void);
 extern void sub_00299FA0(void);
 extern void sub_000D6F60(void);
-
-typedef struct CostumeFile {
-    const char *path;
-    uint32_t size;
-} CostumeFile;
 
 typedef struct VariantSpan {
     uint8_t base;
@@ -379,54 +374,6 @@ static uint8_t read_group(uint32_t state)
 {
     const int8_t slot = (int8_t)*recomp_memory(state + 0x14u, 1u);
     return *recomp_memory((uint32_t)((int32_t)state + slot), 1u);
-}
-
-static uint32_t le32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
-}
-
-static const char *inspect_costume(const char *key, bool model, uint32_t *bytes)
-{
-    const char *path = recomp_mod_replacement(key);
-    if (path == NULL) return NULL;
-    FILE *f = fopen(path, "rb");
-    if (f == NULL) return NULL;
-    uint8_t head[12];
-    const bool ok = fseek(f, 0, SEEK_END) == 0;
-    const long end = ok ? ftell(f) : -1;
-    const bool read_ok = end >= 12 && fseek(f, 0, SEEK_SET) == 0 && fread(head, 1u, sizeof head, f) == sizeof head;
-    fclose(f);
-    if (!read_ok || (unsigned long)end > UINT32_MAX) return NULL;
-    uint32_t size = (uint32_t)end;
-    if (model) {
-        const uint32_t header = le32(head + 8u);
-        if (memcmp(head, "XPR0", 4u) != 0 || le32(head + 4u) != size || header < 20u || header > size) return NULL;
-        if (size > RECOMP_BIG_XPR_SLOT_BYTES) {
-            if (header > RECOMP_BIG_XPR_SLOT_BYTES || size - header > RECOMP_BIG_XPR_MAX_DATA) return NULL;
-            size = header; /* big_xpr.c loads the data section when the model opens */
-        }
-    } else if (size < 32u || size > CAT_MAX_BYTES || le32(head) != 32u) {
-        return NULL;
-    }
-    *bytes = size;
-    return path;
-}
-
-static bool inspect_pair(unsigned c, const char *stem, const char *kind_label, CostumeFile pair[2])
-{
-    char key[48];
-    snprintf(key, sizeof key, "costumes/%02u/%s.xpr", c, stem);
-    pair[0].path = inspect_costume(key, true, &pair[0].size);
-    snprintf(key, sizeof key, "costumes/%02u/%s.cat", c, stem);
-    pair[1].path = inspect_costume(key, false, &pair[1].size);
-    if (pair[0].path == NULL || pair[1].path == NULL) {
-        if (pair[0].path != NULL || pair[1].path != NULL)
-            fprintf(stderr, "recomp mods: incomplete %s %02u/%s skipped\n", kind_label, c, stem);
-        pair[0].path = pair[1].path = NULL;
-        return false;
-    }
-    return true;
 }
 
 static void append_variant(CostumeRow *row, unsigned out_g, unsigned *vc, unsigned *w,
@@ -877,7 +824,7 @@ static bool load_costume_pair(unsigned c, CostumeRow *row, const char *stem, Rec
 {
     const unsigned raw_idx = row->added;
     CostumeFile *pair = &files[(c * SLOTS + raw_idx) * 2u];
-    if (!inspect_pair(c, stem, "costume", pair)) return false;
+    if (!costume_pair_inspect(c, stem, "costume", pair)) return false;
     snprintf(row->extra_stem[raw_idx], sizeof row->extra_stem[raw_idx], "%s", stem);
     row->extra_source[raw_idx] = (uint8_t)detect_manifest_source(pair[0].path, pair[1].path, c, stem,
         row->extra_orig_stem[raw_idx], sizeof row->extra_orig_stem[raw_idx]);
@@ -995,7 +942,7 @@ static void install_row(unsigned c)
         char stem[20];
         snprintf(stem, sizeof stem, "r%02u", raw_id);
         CostumeFile pair[2];
-        if (!inspect_pair(c, stem, "stock replacement", pair)) continue;
+        if (!costume_pair_inspect(c, stem, "stock replacement", pair)) continue;
         const unsigned file = FIRST_STOCK_FILE + stock_file_count;
         stock_files[stock_file_count++] = pair[0];
         stock_files[stock_file_count++] = pair[1];

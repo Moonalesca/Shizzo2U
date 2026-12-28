@@ -45,8 +45,8 @@ bool recomp_mod_loader_install(const char *mods_root, const char *disc_root);
 void recomp_mod_loader_shutdown(void);
 /* How many mods are on, and a digest of what they change (0 with none):
    netplay pairs only games that load the same changes. Costumes stay out of
-   it (live_costumes.h), but for a stock outfit replaced with new bones or
-   another joint blending. */
+   it (live_costumes.h), but for a stock outfit that a complete pair of files
+   replaces with new bones or another joint blending. */
 unsigned recomp_mod_loader_count(void);
 /* Anything to serve: a mod's file or an overlay (the Jukebox's slots count). */
 bool recomp_mod_loader_active(void);
