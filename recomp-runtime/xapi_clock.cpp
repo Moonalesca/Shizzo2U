@@ -188,6 +188,7 @@ void recomp_xapi_frame_clock_set_enabled(bool enabled)
     const uint64_t host_utc = host_utc_100ns() + host_utc_skip.load(std::memory_order_relaxed);
     if (frame_utc > host_utc) host_utc_skip.fetch_add(frame_utc - host_utc, std::memory_order_relaxed);
     frame_clock_enabled.store(false, std::memory_order_relaxed);
+    frame_clock_is_late.store(false, std::memory_order_relaxed);
     frame_clock_utc_offset.store(0u, std::memory_order_relaxed);
 }
 
