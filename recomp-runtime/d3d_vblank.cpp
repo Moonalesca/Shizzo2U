@@ -263,6 +263,12 @@ void recomp_d3d_note_block(uint32_t return_address)
    tell slot headroom from GPU-bound work. */
 static thread_local int64_t thread_sleep_ns = 0;
 
+int64_t recomp_d3d_steady_ns(void)
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        Clock::now().time_since_epoch()).count();
+}
+
 void recomp_d3d_sleep_until(long long steady_ns)
 {
     const auto start = Clock::now();
