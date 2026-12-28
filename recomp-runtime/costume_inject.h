@@ -26,6 +26,9 @@ extern "C" {
    writes), so it remains safe in rollback netplay and SyncTest. */
 void recomp_costume_inject_install(void);
 bool recomp_costume_inject_enabled(void);
+/* Clears per-present pass caches after a rewind so a replayed or post-stop
+   frame redraws the suit on the same swap_counter. */
+void recomp_costume_inject_reset_present_cache(void);
 
 /* Draw intercept registered with d3d8_draw_adapter.c. Returns true when the
    draw belongs to a replaced fighter's body and must be skipped. */

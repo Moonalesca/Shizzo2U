@@ -6,11 +6,19 @@
 static void test_ladders_and_stats(const char *folder)
 {
     /* Her CPU AI reads entry 15 of its per-stat tables, which holds her moves. */
-    call(0x00013df0u, 0u, 0u, 0u, 0u);
+    /* 0x13df0 and 0x149a0 are reached by tail jumps from 0x140d0 and 0x18c50, which skip the lookup: hook the callers. */
+    call(0x000140d0u, 0u, 0u, 0u, 0u);
     expect("ai reply", ai_index == 15u && *(uint16_t *)(void *)b(AI_REPLY_MOVES + 30u) == 0xdfu);
     call(0x000149a0u, 0u, 0u, 0u, 0u);
     expect("ai comeback", ai_index == 0x1fu && *(uint16_t *)(void *)b(AI_COMEBACK_MOVES + 30u) == 0x185u &&
         *b(STAT_INDEX + CHRISTIE) == 0u);
+    *(uint32_t *)(void *)b(0x007ca9d4u) = SIDE_CHARACTER - 1u;
+    *b(SIDE_CHARACTER - 1u + 0x37u) = 12u;
+    call(0x00018c50u, 0u, 0u, 0u, 0u);
+    expect("ai comeback from neutral on a downed opponent", ai_index == 0x2fu && *b(STAT_INDEX + CHRISTIE) == 0u);
+    *b(SIDE_CHARACTER - 1u + 0x37u) = 0u;
+    call(0x00018c50u, 0u, 0u, 0u, 0u);
+    expect("ai neutral keeps the disc index otherwise", ai_index == 0x20u);
 
     /* Her fights change no profile record; awards still run when she is only the CPU opponent. */
     call(0x00025450u, 0u, 0u, 0u, 0u);
@@ -50,7 +58,11 @@ static void test_ladders_and_stats(const char *folder)
     for (unsigned i = 0u; i < 14u; ++i) *b(0x00692b94u + i) = (uint8_t)i;
     *b(0x00692b94u + 14u) = 0xffu;
     *b(0x00692b94u + 15u) = 0u;
-    call(0x000ca010u, 0u, 0u, 0u, 0u);
+    *b(BATTLE_MODE) = 6u;
+    recomp_christie_select_opponent();
+    expect("other modes keep the time attack pool", ta_calls == 0u && *b(0x00692b94u + 14u) == 0xffu);
+    *b(BATTLE_MODE) = 4u;
+    recomp_christie_select_opponent();
     expect("time attack pool includes her", ta_calls == 1u &&
         *b(0x00692b94u + 14u) == CHRISTIE && *b(0x00692b94u + 15u) == 0xffu);
 
@@ -98,7 +110,8 @@ static void test_ladders_and_stats(const char *folder)
     *b(0x008783ecu) = 0u;
     *b(0x008a3924u) = 1u;
     rand_seq = 0u;
-    call(0x000c7770u, 0u, 0u, 0u, 0u);
+    *b(TAG_MATCH) = 1u;
+    recomp_christie_select_opponent();
     uint8_t tag_c = 0xffu;
     expect("time attack tag places her and avoids mirror costume",
         ta_tag_calls == 1u && *b(0x008a3a24u) == CHRISTIE &&
@@ -108,13 +121,16 @@ static void test_ladders_and_stats(const char *folder)
     *b(0x008a3acdu) = 0u;
     *b(0x008a3924u) = 1u;
     rand_seq = 1u;
-    call(0x000c7410u, 0u, 0u, 0u, 0u);
+    *b(BATTLE_MODE) = 7u;
+    recomp_christie_select_opponent();
     expect("tag battle preset skips player mirror", tag_battle_calls == 1u && *b(0x008a3a24u + 1u) == 1u);
     *b(0x008a3acdu) = 1u;
     *b(0x008a3924u) = 1u;
     rand_seq = 3u;
-    call(0x000c7410u, 0u, 0u, 0u, 0u);
+    recomp_christie_select_opponent();
     expect("tag battle random pairs places her", tag_battle_calls == 2u && *b(0x008a3a24u + 3u) == CHRISTIE);
+    *b(BATTLE_MODE) = 0u;
+    *b(TAG_MATCH) = 0u;
     *b(0x0087ae0cu) = 0u;
     *b(0x0087ae0cu + 7u) = 0u;
     *b(0x0087d24cu + 7u) = 0u;
@@ -319,7 +335,12 @@ void test_combat_and_subtitles(const char *folder)
     *b(her + 0x37u) = 13u;
     *(uint16_t *)(void *)b(her + 0x32u) = 0x116u;
     call(0x0010eff0u, 1u, 0u, 0u, 0u);
-    expect("her charge ends in its strike", *(uint16_t *)(void *)b(her + 0x32u) == 0x117u);
+    expect("an older import's charge ends in its strike", *(uint16_t *)(void *)b(her + 0x32u) == 0x117u);
+    *(uint16_t *)(void *)b(her + 0x32u) = 0x116u;
+    end_entry_move = 0u;
+    call(0x0010eff0u, 1u, 0u, 0u, 0u);
+    end_entry_move = 0x16au;
+    expect("a current import's charge ends standing", *(uint16_t *)(void *)b(her + 0x32u) == 0u);
     *b(her + 0x37u) = 9u;
     *(uint16_t *)(void *)b(her + 0x32u) = 0x116u;
     call(0x0010eff0u, 1u, 0u, 0u, 0u);
@@ -623,7 +644,9 @@ void test_combat_and_subtitles(const char *folder)
     expect("off: tag panel and intro delegate", call(0x000bd120u, 1u, CHRISTIE, 0u, 0u) == 0x2a0018u &&
         call(0x00110b70u, 1u, 0u, 0u, 0u) == 0xa7u && *b(FEMALE_TABLE + CHRISTIE) == 0u);
     uint8_t tag_c = 0xffu;
-    call(0x000ca010u, 0u, 0u, 0u, 0u);
+    *b(BATTLE_MODE) = 4u;
+    recomp_christie_select_opponent();
+    *b(BATTLE_MODE) = 0u;
     call(0x000c3f70u, 0u, 0u, 0u, 0u);
     expect("off: opponent pools restored", *b(0x00692b94u + 14u) == 0xffu && *b(0x00692b94u + 15u) == 0u &&
         shuffle_calls == 1u && !recomp_christie_tag_costume(CHRISTIE, &tag_c));

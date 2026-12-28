@@ -128,6 +128,17 @@ static bool native_hands_enabled(uint8_t ch)
     return !stock_hands_have_gear(ch);
 }
 
+void recomp_costume_inject_reset_present_cache(void)
+{
+    inject.last_lookup_present = UINT32_MAX;
+    for (unsigned f = 0u; f < FIGHTERS; ++f) {
+        inject.posed_present[f] = UINT32_MAX;
+        inject.pass_present[f] = UINT32_MAX;
+        inject.pass_count[f] = 0u;
+        inject.slot_map_present[f] = UINT32_MAX;
+    }
+}
+
 void recomp_costume_inject_install(void)
 {
     if (inject.initialized) {
