@@ -1341,6 +1341,10 @@ def import_queued_extras(root, run=subprocess.call):
             if code == RUNNING_EXIT:
                 print(waits, flush=True)
                 return
+            # Killed by a signal, or Windows' STATUS_CONTROL_C_EXIT.
+            if isinstance(code, int) and (code < 0 or code == 0xC000013A):
+                print(f"The {label} import was interrupted; it runs again at the next start.", flush=True)
+                return
             if code:
                 print(f"Warning: {label} import failed ({code}); the game still plays.", flush=True)
                 if disc_id == "doa3" and key == "costumes":

@@ -1013,6 +1013,13 @@ class ImportAndCliTests(unittest.TestCase):
         with self.assertRaises(KeyboardInterrupt):
             start(Mock(side_effect=KeyboardInterrupt))
         self.assertEqual(queued(), {"doa3", "doa4"})
+        # The importer alone was killed by a signal, or by Ctrl+C on Windows: the same.
+        for code in (-9, -2, 0xC000013A):
+            run = Mock(return_value=code)
+            self.assertIn("interrupted", start(run))
+            run.assert_called_once()
+            self.assertEqual(queued(), {"doa3", "doa4"})
+            self.assertFalse(optional_discs.doa3_costumes_failed(self.root, doa3.resolve()))
         # DOA3 ends, DOA4 is refused: only DOA4 stays.
         start(Mock(side_effect=[1, optional_discs.RUNNING_EXIT]))
         self.assertEqual(queued(), {"doa4"})
