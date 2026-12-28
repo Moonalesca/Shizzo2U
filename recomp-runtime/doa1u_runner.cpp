@@ -148,6 +148,13 @@ static int precompileBootShaders()
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    // As in runner.cpp: without this Windows scales a 4K window down to the virtual size.
+    using SetDpiContext = BOOL(WINAPI *)(DPI_AWARENESS_CONTEXT);
+    const auto setDpiContext = reinterpret_cast<SetDpiContext>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
+    if (!setDpiContext || !setDpiContext(reinterpret_cast<DPI_AWARENESS_CONTEXT>(-4))) SetProcessDPIAware();
+#endif
     recomp_xdk5849_set_config(&recomp_xdk5849_doa1u);
     recomp_kernel_hide_doa2_flag = true;
     recomp_install_host_diagnostics();

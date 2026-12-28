@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -539,6 +540,53 @@ class PrecompileTests(unittest.TestCase):
                 precompile.assert_not_called()
                 build()
                 precompile.assert_called_once()
+
+    def test_a_doa1u_failure_leaves_doa2u_built(self):
+        for failing in ("lift", "compile", "doa2u compile"):
+            with self.subTest(failing), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                runners, xbes = {}, {}
+                for game, program in (("doa2u", "program"), ("doa1u", "program-doa1u")):
+                    (root / "private" / program / "generated").mkdir(parents=True)
+                    (root / "private" / program / "functions.json").write_text("[]")
+                    runners[game] = root / f"build/recomp-program/{game}"
+                    runners[game].parent.mkdir(parents=True, exist_ok=True)
+                    runners[game].write_bytes(b"runner")
+                    xbes[game] = root / f"private/{game}.xbe"
+                    xbes[game].write_bytes(game.encode())
+                compiled = []
+
+                def run_logged(args, log_path, cwd=None, on_line=None):
+                    args = [str(arg) for arg in args]
+                    if "--build" in args:
+                        compiled.append(args)
+                    if (failing == "lift" and str(xbes["doa1u"]) in args
+                            or failing == "compile" and "recomp_doa1u_runner" in args
+                            or failing == "doa2u compile" and "--build" in args):
+                        raise subprocess.CalledProcessError(1, args)
+
+                with patch("build_game.ROOT", root), patch("build_game.sys.platform", "darwin"), \
+                        patch("build_game.run_logged", side_effect=run_logged), \
+                        patch("build_game.selected_xbe", side_effect=lambda game="doa2u": xbes[game]), \
+                        patch("build_game.runner_path", side_effect=lambda game="doa2u", **_: runners[game]), \
+                        patch("build_game.lifter_revision", return_value="a" * 40), \
+                        patch("build_game.merge_functions"), \
+                        patch("build_game.program_manifest", return_value=("0" * 64, 0)), \
+                        patch.dict("sys.modules", {"capstone": types.SimpleNamespace(__version__="5.0.7")}), \
+                        patch("build_game.precompile_shaders"), \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    if failing == "doa2u compile":
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            build()
+                        continue
+                    build()
+                self.assertIn("Warning: Dead or Alive 1 Ultimate failed", output.getvalue())
+                self.assertNotIn("recomp_doa1u_runner", compiled[-1])
+                receipt = json.loads((root / "private/program/receipt.json").read_text())
+                self.assertIn("runner_sha256", receipt)
+                doa1u_receipt = root / "private/program-doa1u/receipt.json"
+                if doa1u_receipt.is_file():
+                    self.assertNotIn("runner_sha256", json.loads(doa1u_receipt.read_text()))
 
 
 class SoundtrackTests(unittest.TestCase):
