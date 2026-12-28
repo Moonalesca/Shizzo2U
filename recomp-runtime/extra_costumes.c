@@ -1513,7 +1513,7 @@ static void select_column(void)
     }
     sub_001235E0();
     if (!has_hair) return;
-    const unsigned hairs = recomp_extra_costumes_hairs(c, group, 0u);
+    const unsigned hairs = recomp_extra_costumes_hairs(c, side, group, 0u);
     const uint8_t final_col = (uint8_t)(hair < hairs ? hair : 0u);
     recomp_runtime.registers.eax = (recomp_runtime.registers.eax & ~0xffu) | final_col;
     confirm_preview_col = final_col;
@@ -1895,9 +1895,9 @@ uint8_t recomp_extra_costumes_selected_variant(unsigned side)
     return side < MAX_SIDES ? selected_var[side] : 0u;
 }
 
-unsigned recomp_extra_costumes_hairs(unsigned character, unsigned group, unsigned variant)
+unsigned recomp_extra_costumes_hairs(unsigned character, unsigned side, unsigned group, unsigned variant)
 {
-    const CostumeRow *row = active_row(character);
+    const CostumeRow *row = side < MAX_SIDES ? sync_row_for_side(character, side) : active_row(character);
     if (row != NULL)
         return group < row->total_groups && variant < row->vis_var_count[group]
             ? row->vis_vars[group][variant].hairs : 0u;
@@ -1964,7 +1964,7 @@ bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
         unlocked_base_fn != NULL ? unlocked_base_fn : sub_0011E410, uargs, 2u) & 0xffu;
     const unsigned stock_groups = *recomp_memory(GROUP_COUNT + c, 1u);
     const unsigned limit = unlocked < stock_groups ? unlocked : stock_groups;
-    if (group >= limit || hair_col >= recomp_extra_costumes_hairs(c, group, variant)) {
+    if (group >= limit || hair_col >= recomp_extra_costumes_hairs(c, side, group, variant)) {
         recomp_runtime.registers = saved;
         return false;
     }

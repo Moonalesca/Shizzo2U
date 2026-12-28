@@ -186,7 +186,7 @@ bool restoreBaseCostume(Picker &p)
 
 unsigned hairCount(const Picker &p)
 {
-    return outfitProvider.hairs != nullptr ? outfitProvider.hairs(p.character, p.baseGroup, p.baseVariant) : 1u;
+    return outfitProvider.hairs != nullptr ? outfitProvider.hairs(p.character, p.side, p.baseGroup, p.baseVariant) : 1u;
 }
 
 /* The suit keeps the head of the stock costume under it, so its hairstyle is that costume's. */

@@ -96,9 +96,9 @@ unsigned recomp_extra_costumes_list_entries(unsigned character, unsigned side,
     RecompCostumeEntry *out, unsigned cap);
 /* Returns the active color variant index tracked for side (0 when none). */
 uint8_t recomp_extra_costumes_selected_variant(unsigned side);
-/* How many hairstyles the variant has: DOA2U confirms the first with A and the
-   others with X, Y and RB. */
-unsigned recomp_extra_costumes_hairs(unsigned character, unsigned group, unsigned variant);
+/* How many hairstyles the variant has on side's current menu layout: DOA2U
+   confirms the first with A and the others with X, Y and RB. */
+unsigned recomp_extra_costumes_hairs(unsigned character, unsigned side, unsigned group, unsigned variant);
 /* Pass as hair to preview the first hairstyle and leave confirmation to
    DOA2U's native confirm buttons (A/X/Y/RB). */
 enum { RECOMP_EXTRA_COSTUME_HAIR_NATIVE = -1 };

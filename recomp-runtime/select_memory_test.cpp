@@ -89,7 +89,7 @@ uint8_t stubGetSelectedVariant(unsigned side)
     return side < 4u ? stubSelectedVariant[side] : 0u;
 }
 
-unsigned stubCountHairs(unsigned, unsigned, unsigned) { return stubHairs; }
+unsigned stubCountHairs(unsigned, unsigned, unsigned, unsigned) { return stubHairs; }
 
 void stubSetHairOverride(unsigned side, int hair)
 {
@@ -149,9 +149,9 @@ bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
     return stubPreviewOutfit(menu, state, group, variant, hair, check_taken, play_sfx);
 }
 
-unsigned recomp_extra_costumes_hairs(unsigned character, unsigned group, unsigned variant)
+unsigned recomp_extra_costumes_hairs(unsigned character, unsigned side, unsigned group, unsigned variant)
 {
-    return stubCountHairs(character, group, variant);
+    return stubCountHairs(character, side, group, variant);
 }
 
 void recomp_extra_costumes_set_hair_override(unsigned side, int hair)

@@ -35,7 +35,7 @@ struct OutfitProvider {
     uint8_t (*selectedVariant)(unsigned side) = nullptr;
     bool (*preview)(uint32_t menu, uint32_t state, unsigned group, unsigned variant, int hair,
         bool checkTaken, bool playSfx) = nullptr;
-    unsigned (*hairs)(unsigned character, unsigned group, unsigned variant) = nullptr;
+    unsigned (*hairs)(unsigned character, unsigned side, unsigned group, unsigned variant) = nullptr;
     void (*setHairOverride)(unsigned side, int hair) = nullptr;
 };
 

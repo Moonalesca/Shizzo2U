@@ -1170,7 +1170,7 @@ int main(void)
         /* A previewed hairstyle (including 0) is what confirm uses for both fight
            and confirm pose, once, even with a native modifier held; native preview
            or a subsequent confirm leaves selection to the pad buttons. */
-        CHECK(recomp_extra_costumes_hairs(5u, 0u, 0u) == 2u && recomp_extra_costumes_hairs(5u, 1u, 0u) == 1u);
+        CHECK(recomp_extra_costumes_hairs(5u, 0u, 0u, 0u) == 2u && recomp_extra_costumes_hairs(5u, 0u, 1u, 0u) == 1u);
         CHECK(!recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, 2, false, false));
         CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, 1, false, false));
         CHECK(stub_last_resolve_col == 1u && ram[st + 0x13u] == 79u);
@@ -1238,6 +1238,11 @@ int main(void)
         ram[st + 0x18u] = 0u;
         CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 1u, 1u, RECOMP_EXTRA_COSTUME_HAIR_NATIVE, true, false));
         CHECK(recomp_extra_costumes_selected_variant(0u) == 1u);
+        /* Hair count syncs per side: side 1 with fewer unlocks must not hide side 0's variant. */
+        unlocked_side1 = 3u;
+        CHECK(recomp_extra_costumes_hairs(0u, 1u, 1u, 1u) == 0u);
+        CHECK(recomp_extra_costumes_hairs(0u, 0u, 1u, 1u) == 1u);
+        unlocked_side1 = 0u;
         ram[st + 0x12u] = 20u; /* Christie (stock-only with christie_mods=false) */
         CHECK(!recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, RECOMP_EXTRA_COSTUME_HAIR_NATIVE, true, false));
         CHECK(recomp_extra_costumes_selected_variant(0u) == 1u);
@@ -1246,7 +1251,7 @@ int main(void)
 
         /* The same for a fighter without added costumes, including a nonzero stock group
            and explicit hairstyle 0 overriding a held native modifier. */
-        CHECK(recomp_extra_costumes_hairs(20u, 0u, 0u) == 1u && recomp_extra_costumes_hairs(20u, 0u, 1u) == 0u);
+        CHECK(recomp_extra_costumes_hairs(20u, 0u, 0u, 0u) == 1u && recomp_extra_costumes_hairs(20u, 0u, 0u, 1u) == 0u);
         CHECK(!recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, 1, false, false));
         ram[WORD(0x6e0fa0u + 20u * 4u)] = 2u;
         ram[WORD(0x6e0fa0u + 20u * 4u) + 1u] = 2u;
