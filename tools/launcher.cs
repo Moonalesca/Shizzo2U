@@ -536,7 +536,6 @@ class LauncherForm : Form
     int planToken;
     string startupDisc;
     string voiceReceiptBeforeBuild;
-    int hitVoicesAtBuildStart;
     bool hitVoicesEditedDuringTask;
     static readonly string VoiceReceiptPath = Path.Combine(Game.Private("doa4-voice-all"), ".import-complete");
     static string ReadVoiceReceiptStamp()
@@ -1592,7 +1591,6 @@ class LauncherForm : Form
         }
         if (!TrySaveSettings(false, extra)) return;
         voiceReceiptBeforeBuild = ReadVoiceReceiptStamp();
-        hitVoicesAtBuildStart = voiceSetting.Index;
         lock (buildLines) buildLines.Clear();
         hitVoicesEditedDuringTask = false;
         buildStart = DateTime.Now;
@@ -1610,7 +1608,6 @@ class LauncherForm : Form
         if (build != null || planningOptional || installing || detecting) return;
         if (Game.Python == null) { MessageBox.Show(this, Game.PythonMessage, Game.Title); return; }
         voiceReceiptBeforeBuild = ReadVoiceReceiptStamp();
-        hitVoicesAtBuildStart = voiceSetting.Index;
         lock (buildLines) buildLines.Clear();
         hitVoicesEditedDuringTask = false;
         buildStart = DateTime.Now;
@@ -1960,7 +1957,7 @@ class LauncherForm : Form
             if (readable)
             {
                 string voiceReceiptAfter = ReadVoiceReceiptStamp();
-                if (voiceReceiptAfter != null && voiceReceiptAfter != voiceReceiptBeforeBuild && hitVoicesAtBuildStart == 0 && voiceSetting.Index == 0 && Game.Bool(latest, "hitVoices", false))
+                if (voiceReceiptAfter != null && voiceReceiptAfter != voiceReceiptBeforeBuild && voiceSetting.Index == 0 && Game.Bool(latest, "hitVoices", false))
                 {
                     if (!hitVoicesEditedDuringTask)
                     {

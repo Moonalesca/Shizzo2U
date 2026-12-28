@@ -56,6 +56,7 @@ const char *const kSharpenLabels[] = {"Off", "Low", "Medium", "High"};
 const char *const kDumpLabels[] = {"Off", "PNG", "DDS"};
 const char *const kDisplayLabels[] = {"Windowed", "Borderless", "Fullscreen"};
 const char *const kHitVoiceLabels[] = {"Off", "Quiet", "Normal", "Loud"};
+const char *const kHitVoicesOffUnsaved = "Voices imported, but Hit Voices Off could not be saved to private/launcher.json";
 const char *const kKeyboardPortLabels[] = {"P1", "P2", "P3", "P4"};
 
 enum Item {
@@ -494,11 +495,12 @@ Settings loadSettings(const std::string &path)
     return settings;
 }
 
-bool saveSettings(const std::string &path, const Settings &settings)
+using SettingEntries = std::vector<std::pair<std::string, std::string>>;
+
+// The file is shared: the Windows launcher, the in-game PC SETTINGS page
+// and run_game.py read keys this launcher does not write, so keep every entry it does not own.
+bool readEntries(const std::string &path, SettingEntries &entries)
 {
-    // The file is shared: the Windows launcher, the in-game PC SETTINGS page
-    // and run_game.py read keys this launcher does not write, so keep every entry it does not own.
-    std::vector<std::pair<std::string, std::string>> entries;
     std::ifstream existing(path, std::ios::binary);
     if (existing.is_open()) {
         const std::string text{std::istreambuf_iterator<char>(existing), std::istreambuf_iterator<char>()};
@@ -509,11 +511,32 @@ bool saveSettings(const std::string &path, const Settings &settings)
         std::error_code error;
         if (std::filesystem::exists(path, error) || error) return false;
     }
-    const auto put = [&entries](const char *key, const std::string &value) {
-        for (auto &entry : entries)
-            if (entry.first == key) { entry.second = value; return; }
-        entries.emplace_back(key, value);
-    };
+    return true;
+}
+
+void putEntry(SettingEntries &entries, const char *key, const std::string &value)
+{
+    for (auto &entry : entries)
+        if (entry.first == key) { entry.second = value; return; }
+    entries.emplace_back(key, value);
+}
+
+bool writeEntries(const std::string &path, const SettingEntries &entries);
+
+// Saves only Hit Voices Off, keeping what an import or the game wrote meanwhile.
+bool saveHitVoicesOff(const std::string &path)
+{
+    SettingEntries entries;
+    if (!readEntries(path, entries)) return false;
+    putEntry(entries, "hitVoices", "false");
+    return writeEntries(path, entries);
+}
+
+bool saveSettings(const std::string &path, const Settings &settings)
+{
+    SettingEntries entries;
+    if (!readEntries(path, entries)) return false;
+    const auto put = [&entries](const char *key, const std::string &value) { putEntry(entries, key, value); };
     put("height", std::to_string(settings.height));
     put("displayMode", std::string("\"") + settings.display_mode + "\"");
     put("msaa", std::to_string(settings.msaa));
@@ -542,6 +565,11 @@ bool saveSettings(const std::string &path, const Settings &settings)
     put("textureDump", std::string("\"") + settings.texture_dump + "\"");
     put("keyboardPort", std::to_string(settings.keyboard_port & 3));
     if (!settings.game_source.empty()) put("game_source", "\"" + jsonEscape(settings.game_source) + "\"");
+    return writeEntries(path, entries);
+}
+
+bool writeEntries(const std::string &path, const SettingEntries &entries)
+{
     const std::string temp = path + ".tmp";
     {
         std::ofstream file(temp, std::ios::trunc);
@@ -783,7 +811,7 @@ struct Launcher {
     size_t optional_prompt_index = 0;
     bool waiting_optional_file = false;
     std::string voice_receipt_before_build;
-    int hit_voices_at_start = 0;
+    bool hit_voices_edited_during_task = false;
     std::string optional_last_error;
     // Disc detection via tools/import_soundtrack.py --detect.
     SDL_Process *detect = nullptr;
@@ -954,9 +982,15 @@ struct Launcher {
         return "";
     }
 
+    void setChoice(int item, int value)
+    {
+        choice[item] = value;
+        if (item == HIT_VOICES && build != nullptr) hit_voices_edited_during_task = true;
+    }
+
     void change(int item, int step)
     {
-        choice[item] = wrapIndex(choice[item] + step, kRows[item].count);
+        setChoice(item, wrapIndex(choice[item] + step, kRows[item].count));
     }
 
     std::string updateStatus() const
@@ -1515,7 +1549,7 @@ struct Launcher {
         if (!kPages[menu].has_defaults) return;
         const Uint64 now = SDL_GetTicks();
         if (reset_armed_page == menu && now < reset_armed_until) {
-            for (int r : rows()) if (!isButton(r)) choice[r] = defaults[r];
+            for (int r : rows()) if (!isButton(r)) setChoice(r, defaults[r]);
             reset_armed_page = -1;
             notice = std::string("Defaults restored on ") + kPages[menu].name;
         } else {
@@ -2059,7 +2093,7 @@ struct Launcher {
             return;
         }
         if (kind == TaskKind::Build) voice_receipt_before_build = readVoiceReceiptStamp();
-        hit_voices_at_start = choice[HIT_VOICES];
+        hit_voices_edited_during_task = false;
         build_pid = static_cast<int>(SDL_GetNumberProperty(SDL_GetProcessProperties(build), SDL_PROP_PROCESS_PID_NUMBER, 0));
         build_start = SDL_GetTicks();
         next_log = 0;
@@ -2095,6 +2129,16 @@ struct Launcher {
         if (!file) return false;
         std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         return text.find(needle) != std::string::npos;
+    }
+
+    // After a voice import, Hit Voices turns on unless the player switched it off mid-task.
+    // Returns false when that Off could not be saved over the importer's On.
+    bool settleHitVoices(int imported)
+    {
+        if (choice[HIT_VOICES] != 0) return true;
+        if (hit_voices_edited_during_task) return saveHitVoicesOff(root + "/private/launcher.json");
+        choice[HIT_VOICES] = imported;
+        return true;
     }
 
     void pollBuild()
@@ -2145,8 +2189,7 @@ struct Launcher {
             if (code == 0) {
                 const std::string tail = logTail("/private/import.log");
                 const bool voices = logged("DOA4 hit voices imported.");
-                // Turn Hit Voices on after import unless the player switched it off mid-task.
-                if (voices && hit_voices_at_start == 0 && choice[HIT_VOICES] == 0) choice[HIT_VOICES] = defaults[HIT_VOICES];
+                const bool voices_saved = !voices || settleHitVoices(defaults[HIT_VOICES]);
                 const auto join = [](std::string &list, const char *separator, const char *name) {
                     list += (list.empty() ? "" : separator) + std::string(name);
                 };
@@ -2180,6 +2223,7 @@ struct Launcher {
                     notice = extras.empty() ? "Imported. Open JUKEBOX in the game's main menu"
                                             : "DOA4 soundtrack imported with " + extras + ". Open JUKEBOX in the game's main menu";
                 }
+                if (!voices_saved) notice = kHitVoicesOffUnsaved;
             } else {
                 const std::string tail = logTail("/private/import.log");
                 const std::string head = tail.empty() ? "Import failed" : "Import failed: " + tail;
@@ -2190,13 +2234,11 @@ struct Launcher {
         if (finished == TaskKind::Voices) {
             const std::string tail = logTail("/private/voice-import.log");
             if (code == 0) {
-                bool enabled = false;
-                if (hit_voices_at_start == 0 && choice[HIT_VOICES] == 0) {
-                    choice[HIT_VOICES] = defaults[HIT_VOICES];
-                    enabled = true;
-                }
-                notice = enabled ? "Voices imported. Hit Voices is on; adjust its volume on the Audio page"
-                                 : "Voices imported. Existing clip selections are kept";
+                const bool was_off = choice[HIT_VOICES] == 0;
+                const bool saved = settleHitVoices(defaults[HIT_VOICES]);
+                notice = !saved ? kHitVoicesOffUnsaved
+                    : was_off && choice[HIT_VOICES] != 0 ? "Voices imported. Hit Voices is on; adjust its volume on the Audio page"
+                    : "Voices imported. Existing clip selections are kept";
             } else {
                 const std::string head = tail.empty() ? "Voice import failed" : "Voice import failed: " + tail;
                 notice = utf8Truncate(head, 140) + " (see private/voice-import.log)";
@@ -2208,14 +2250,14 @@ struct Launcher {
         needs_rebuild = built && (code == 0 ? needsUpdateRebuild(root) : needs_rebuild || needsUpdateRebuild(root));
         if (code == 0) {
             const std::string voice_receipt_after = readVoiceReceiptStamp();
-            if (!voice_receipt_after.empty() && voice_receipt_after != voice_receipt_before_build
-                && hit_voices_at_start == 0 && choice[HIT_VOICES] == 0) {
+            bool voices_saved = true;
+            if (!voice_receipt_after.empty() && voice_receipt_after != voice_receipt_before_build) {
                 const Settings latest = loadSettings(root + "/private/launcher.json");
-                if (latest.hit_voices) {
-                    choice[HIT_VOICES] = latest.hit_voice_volume == "quiet" ? 1 : latest.hit_voice_volume == "loud" ? 3 : 2;
-                }
+                if (latest.hit_voices)
+                    voices_saved = settleHitVoices(latest.hit_voice_volume == "quiet" ? 1 : latest.hit_voice_volume == "loud" ? 3 : 2);
             }
-            notice = logContains("/private/build.log", "Skipping playable Christie")
+            notice = !voices_saved ? kHitVoicesOffUnsaved
+                : logContains("/private/build.log", "Skipping playable Christie")
                 ? "Build complete. Christie skipped (needs DOA3 Japan 3.1/Europe 3.2)"
                 : "Build complete. Choose Play (or press F5) to start";
             if (menu == kGamePage) { in_page = true; row = kPlayRow; scroll_px = 0; }
@@ -2658,7 +2700,7 @@ struct Launcher {
             change(item, 1);
         } else {
             const int seg = hitSeg(i, x, y);
-            if (seg >= 0 && seg < kRows[item].count) choice[item] = seg;
+            if (seg >= 0 && seg < kRows[item].count) setChoice(item, seg);
             else change(item, 1);
         }
         return -1;

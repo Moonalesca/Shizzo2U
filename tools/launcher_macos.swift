@@ -356,7 +356,6 @@ final class LauncherView: NSView {
     var pending: String?
     var updating = false, installing = false, planningOptional = false
     var voiceReceiptBeforeBuild: String?
-    var hitVoicesAtBuildStart = 0
     var hitVoicesEditedDuringTask = false
     let voiceReceiptURL = root.appendingPathComponent("private/doa4-voice-all/.import-complete")
 
@@ -504,6 +503,20 @@ final class LauncherView: NSView {
         latest.merge(chosen(over: latest, forPlay: false)) { $1 }
         try? FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONSerialization.data(withJSONObject: latest, options: [.prettyPrinted, .sortedKeys]).write(to: settingsURL, options: .atomic)
+    }
+
+    // Saves only Hit Voices Off over a fresh read, as an import may have turned it on; returns the error, if any.
+    func saveHitVoicesOff() -> String? {
+        guard var latest = readSettings() else { return "could not read private/launcher.json to save Hit Voices Off" }
+        latest["hitVoices"] = false
+        do {
+            try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONSerialization.data(withJSONObject: latest, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: settingsURL, options: .atomic)
+            return nil
+        } catch {
+            return "could not save Hit Voices Off: \(error.localizedDescription)"
+        }
     }
 
     func showCostumes() {
@@ -910,7 +923,6 @@ final class LauncherView: NSView {
         hitVoicesEditedDuringTask = false
         if kind == .build {
             voiceReceiptBeforeBuild = readVoiceReceiptStamp()
-            hitVoicesAtBuildStart = hitVoices.index
         }
         buildProcess = process
         stopDeadline = .distantPast
@@ -991,17 +1003,8 @@ final class LauncherView: NSView {
                 if voicesImported && hitVoices.index == 0 {
                     if !hitVoicesEditedDuringTask {
                         hitVoices.index = hitVoices.defaultIndex
-                    } else if var latest = readSettings() {
-                        latest["hitVoices"] = false
-                        do {
-                            try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                            let data = try JSONSerialization.data(withJSONObject: latest, options: [.prettyPrinted, .sortedKeys])
-                            try data.write(to: settingsURL, options: .atomic)
-                        } catch {
-                            voiceSaveNotice = "Could not save Hit Voices Off: \(error.localizedDescription)"
-                        }
-                    } else {
-                        voiceSaveNotice = "Could not read private/launcher.json to save Hit Voices Off"
+                    } else if let error = saveHitVoicesOff() {
+                        voiceSaveNotice = "Voices imported, but " + error
                     }
                 }
                 let doa4Status = lines.last(where: {
@@ -1051,6 +1054,8 @@ final class LauncherView: NSView {
                     hitVoices.index = hitVoices.defaultIndex
                     saveSettings()
                     notice = "Voices imported. Hit Voices is on; adjust its volume on the Audio page"
+                } else if hitVoices.index == 0, let error = saveHitVoicesOff() {
+                    notice = "Voices imported, but " + error
                 } else {
                     notice = "Voices imported. Existing clip selections are kept"
                 }
@@ -1070,28 +1075,20 @@ final class LauncherView: NSView {
         var buildNotice: String?
         if exited && status == 0 {
             if let data = try? Data(contentsOf: settingsURL),
-               var latest = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+               let latest = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
                 for key in ["doa3_source", "doa4_source", "doaxbv_source", "doad_source"] {
                     if let val = latest[key] { settings[key] = val }
                 }
                 let voiceReceiptAfter = readVoiceReceiptStamp()
                 if let after = voiceReceiptAfter,
                     after != voiceReceiptBeforeBuild,
-                    hitVoicesAtBuildStart == 0,
                     hitVoices.index == 0,
                     (latest["hitVoices"] as? Bool) == true {
                     if !hitVoicesEditedDuringTask {
                         let vol = latest["hitVoiceVolume"] as? String ?? "normal"
                         hitVoices.index = vol == "quiet" ? 1 : vol == "loud" ? 3 : hitVoices.defaultIndex
-                    } else {
-                        latest["hitVoices"] = false
-                        do {
-                            try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-                            let outData = try JSONSerialization.data(withJSONObject: latest, options: [.prettyPrinted, .sortedKeys])
-                            try outData.write(to: settingsURL, options: .atomic)
-                        } catch {
-                            buildNotice = "Build complete, but could not save Hit Voices Off: \(error.localizedDescription)"
-                        }
+                    } else if let error = saveHitVoicesOff() {
+                        buildNotice = "Build complete, but " + error
                     }
                 }
             }
