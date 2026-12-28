@@ -2077,6 +2077,8 @@ class Matchmaker:
                     flags |= FRIEND_RECEIVED_INVITE
         if same_build and other.state & PRESENCE_SESSION:
             kid = other.kid
+        elif flags & FRIEND_RECEIVED_INVITE:
+            kid = invite.kid  # the host may have another build now, but the session keeps its own
         elif (same_build and online(other, now) and other.spectating_kid in self.sessions
               and self.sessions[other.spectating_kid].digest == me.digest):
             kid = other.spectating_kid
@@ -2522,6 +2524,14 @@ LIVE_CHECKS = {CHALLENGE: _fixed_body(CHALLENGE_BODY.size),
                CHAT: live_chat_ok, **TV_CHECKS}
 
 
+def wire_target(target, dual_stack):
+    """The sendto address for a (host, port) on the server's socket."""
+    if not dual_stack:
+        return target
+    # Windows' proactor drops a 2-tuple to an IPv6 socket's peer.
+    return (target[0] if ipv6(target) else "::ffff:" + target[0], target[1], 0, 0)
+
+
 class Server(asyncio.DatagramProtocol):
     def __init__(self, matchmaker, dual_stack=False):
         self.matchmaker = matchmaker
@@ -2536,10 +2546,7 @@ class Server(asyncio.DatagramProtocol):
         if (len(sender) >= 4 and sender[3] != 0) or "%" in sender[0]:
             return
         for packet, target in self.matchmaker.handle(data, normalize_sender(sender), self.loop.time()):
-            if self.dual_stack:
-                # Windows' proactor drops a 2-tuple to an IPv6 socket's peer.
-                target = (target[0] if ipv6(target) else "::ffff:" + target[0], target[1], 0, 0)
-            self.transport.sendto(packet, target)
+            self.transport.sendto(packet, wire_target(target, self.dual_stack))
 
 
 def bind_udp(address, port, dual_stack=False):
@@ -2575,7 +2582,7 @@ async def save_store(matchmaker, lock, now):
             matchmaker.dirty = True
 
 
-async def save_loop(matchmaker, lock, stop, transport=None):
+async def save_loop(matchmaker, lock, stop, transport=None, dual_stack=False):
     """Saves a changed store every STORE_SECONDS and runs 1 s sweeps for DOA TV timers, until stop is set."""
     loop = asyncio.get_running_loop()
     while True:
@@ -2587,7 +2594,7 @@ async def save_loop(matchmaker, lock, stop, transport=None):
         now = loop.time()
         if transport is not None and now - matchmaker.swept >= 1.0:
             for packet, target in matchmaker.sweep(now):
-                transport.sendto(packet, target)
+                transport.sendto(packet, wire_target(target, dual_stack))
         if matchmaker.dirty and now - matchmaker.stored >= STORE_SECONDS:
             await save_store(matchmaker, lock, now)
 
@@ -2626,7 +2633,7 @@ async def serve(address, port, relay_only, status_seconds, store=None, log_level
             signals.append(signum)
         except (NotImplementedError, RuntimeError):
             pass  # Windows' loop has none; Ctrl+C still cancels asyncio.run's task
-    saver = asyncio.create_task(save_loop(matchmaker, lock, stop, transport))
+    saver = asyncio.create_task(save_loop(matchmaker, lock, stop, transport, dual_stack))
     try:
         while True:
             try:

@@ -87,6 +87,18 @@ bool recomp_live_transport_peer_opus(uint32_t virtual_ina);
 bool recomp_live_transport_voice_send(uint32_t virtual_ina, const uint8_t *data, size_t size);
 int recomp_live_transport_voice_receive(uint32_t *virtual_ina, uint8_t *data, size_t capacity);
 
+/* What runners tell each other about installed content (live_costumes.c). It
+   travels as kind 4 too, told from voice by its first byte, since the
+   matchmaker relays no later kind. The handler gets the bytes after it, in
+   the pump. Send drops what a peer without a path would not get. */
+enum { RECOMP_LIVE_CONTENT_BYTES = 1184u };
+typedef void (*RecompLiveContentHandler)(uint32_t virtual_ina, const uint8_t *data, size_t size);
+void recomp_live_transport_set_content_handler(RecompLiveContentHandler handler);
+bool recomp_live_transport_content_send(uint32_t virtual_ina, const uint8_t *data, size_t size);
+/* The players introduced to this one; returns how many. */
+unsigned recomp_live_transport_peers(uint32_t *virtual_inas, unsigned capacity);
+uint32_t recomp_live_transport_local(void);
+
 /* QoS: the game's XNetQosLookup on the same socket. live_xapi.c starts one
    request per guest handle (slot 0..RECOMP_LIVE_QOS_SLOTS-1); the transport
    probes each address's peer on the route its game datagrams use, so a
@@ -120,6 +132,10 @@ void recomp_live_transport_qos_stop(unsigned slot);
 /* Whether a datagram is shaped as the game's own senders build it; the
    guest's recvfrom drops any other, since the game's handlers trust them. */
 bool recomp_live_game_datagram_ok(const uint8_t *datagram, size_t size);
+/* Replaces the player names in a datagram that passed the check above when
+   they are not allowed online, and clears such a profile comment: other
+   players send theirs directly, so no server has checked them. */
+void recomp_live_game_datagram_clean_names(uint8_t *datagram, size_t size);
 /* Whether a dropped datagram is one of the game's own empty type-15 replies
    (not chosen yet, handlers 0-3; not ready, handler 5), which it resends
    every second; recvfrom drops these without a log line. */
@@ -144,6 +160,11 @@ void recomp_live_transport_session_end(void);
 /* Each run of a session frame starts here, so a frame run again replays all
    it first received, however many rewinds have reached it. */
 void recomp_live_transport_frame_begin(void);
+/* A rewind was cut short or ended before reaching the old frontier: put every
+   logged datagram from frames after `frame` back at the front of the guest
+   queue in order (dropping oldest first if the queue is full) so the game does
+   not lose messages already popped without evicting newer unread packets. */
+void recomp_live_transport_restore_after(uint32_t frame);
 /* The other player left or went quiet and this console owns the session (host
    or migrating slot-0 successor): queue the game's type-6 player-left datagram
    locally with their XUID so this side removes them from g_session_players,
@@ -161,6 +182,9 @@ void recomp_live_transport_notify_host_player_left(uint32_t target_ina, uint64_t
 typedef bool (*RecompLiveGuestSendInterceptor)(uint32_t virtual_ina, const uint8_t *data, size_t size);
 void recomp_live_transport_set_guest_send_interceptor(RecompLiveGuestSendInterceptor interceptor);
 void recomp_live_transport_inject_guest(uint32_t virtual_ina, const uint8_t *data, size_t size);
+/* Sees each well-formed game datagram before the game; false drops it. */
+typedef bool (*RecompLiveGuestFilter)(uint32_t virtual_ina, const uint8_t *data, size_t size);
+void recomp_live_transport_set_guest_filter(RecompLiveGuestFilter filter);
 
 #ifdef __cplusplus
 }

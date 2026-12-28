@@ -10,6 +10,7 @@
 #include "input_adapter.h"
 #include "jukebox.h"
 #include "kernel_abi.h"
+#include "live_costumes.h"
 #include "live_fight.h"
 #include "live_session.h"
 #include "live_tv.h"
@@ -29,6 +30,7 @@
 bool recomp_scene_freeze_overlay_hidden(void) { return false; }
 void recomp_hit_voice_set_rollback_frame(uint32_t frame, bool replaying) { (void)frame; (void)replaying; }
 void recomp_jukebox_set_rollback_replaying(bool replaying) { (void)replaying; }
+void recomp_live_costumes_tick(uint64_t now_ms) { (void)now_ms; }
 void recomp_live_tv_on_logoff(void) {}
 void recomp_live_tv_reset(void) {}
 bool recomp_live_tv_spectating(void) { return false; }

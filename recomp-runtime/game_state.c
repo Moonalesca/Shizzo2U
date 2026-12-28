@@ -275,6 +275,17 @@ bool recomp_game_live_is_host(void)
     return addr != 0u && *recomp_memory_u32(addr) != 0u;
 }
 
+bool recomp_game_live_host_awaits_fight(void)
+{
+    enum { MATCH_ROLE_FIGHT = 4u, MSG10_AWAITS_HEADER = 2u, BATTLE_MODE_SURVIVAL = 6u, BATTLE_MODE_TEAM = 8u };
+    const RecompGameRollbackConfig *cfg = recomp_game_rollback_config();
+    if (cfg->state.msg10_state == 0u || !recomp_game_live_is_host()) return false;
+    const uint8_t mode = *recomp_memory(cfg->state.battle_game_mode_addr, 1u);
+    return *recomp_memory_u32(cfg->state.match_role_addr) == MATCH_ROLE_FIGHT &&
+        *recomp_memory_u32(cfg->state.msg10_state) == MSG10_AWAITS_HEADER &&
+        mode != BATTLE_MODE_SURVIVAL && mode != BATTLE_MODE_TEAM;
+}
+
 static bool session_slot_is_host(uint32_t slot)
 {
     const RecompGameRollbackConfig *cfg = recomp_game_rollback_config();
@@ -334,6 +345,29 @@ RecompGameLiveLeave recomp_game_live_leave_action(uint32_t opponent_ina)
         action.target_ina = successor_ina;
     }
     return action;
+}
+
+bool recomp_game_live_fighters(uint32_t pair[2])
+{
+    const RecompGameRollbackConfig *cfg = recomp_game_rollback_config();
+    if (cfg->state.session_players == 0u || cfg->state.session_player_count == 0u) return false;
+    uint32_t at[2] = {0u, 0u};
+    if (cfg->state.lockstep_flags != 0u && (*recomp_memory(cfg->state.lockstep_flags, 1u) & 1u) != 0u) {
+        const uint64_t first = read_xuid(cfg->state.lockstep_player0), second = read_xuid(cfg->state.lockstep_player1);
+        if (first == 0u || second == 0u) return false;
+        at[0] = session_player_address(first);
+        at[1] = session_player_address(second);
+    } else {
+        if (*recomp_memory_u32(cfg->state.session_player_count) < FIGHTER_SLOTS) return false;
+        for (uint32_t slot = 0u; slot < FIGHTER_SLOTS; ++slot) {
+            const uint32_t member = *recomp_memory_u32(cfg->state.session_players + 4u * slot);
+            if (member != 0u) at[slot] = *recomp_memory_u32(member + SESSION_PLAYER_SOCKADDR_INA);
+        }
+    }
+    if (at[0] == 0u || at[1] == 0u || at[0] == at[1]) return false;
+    pair[0] = at[0] < at[1] ? at[0] : at[1];
+    pair[1] = at[0] < at[1] ? at[1] : at[0];
+    return true;
 }
 
 bool recomp_game_live_fight_pair(uint32_t *local, uint32_t *opponent)

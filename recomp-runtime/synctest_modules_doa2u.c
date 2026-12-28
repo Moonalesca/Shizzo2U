@@ -10,13 +10,14 @@
 
 static void costume_cache_save(void *state) { (void)state; }
 
-/* SyncTest replays frames on the same swap_counter; clear costume_inject's
-   per-present pass cache so the suit draws again and does not alter flare
-   visibility counts. Online rollback never enables SyncTest. */
+/* Every rewind reuses swap_counter values that costume_inject's per-present
+   caches may already hold: SyncTest replays the same frame, and an online
+   rewind that stops early can draw a visible frame on an abandoned frame's
+   counter. Clear them so the suit is posed and drawn again. */
 static void costume_cache_restore(const void *state)
 {
     (void)state;
-    if (recomp_synctest_enabled()) recomp_costume_inject_reset_present_cache();
+    recomp_costume_inject_reset_present_cache();
 }
 
 void recomp_synctest_install_default_modules(void)

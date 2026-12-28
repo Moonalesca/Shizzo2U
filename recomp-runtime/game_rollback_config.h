@@ -77,6 +77,7 @@ typedef struct RecompGameRollbackConfig {
            stack pops the page, so the write lands while the page is on top. */
         uint64_t live_page_save_mask;
         uint32_t match_role_addr;
+        uint32_t msg10_state; /* 2: a spectator waits for the fight's header */
     } state;
 
     struct {

@@ -381,6 +381,10 @@ int main(int argc, char **argv)
                 std::cerr << "recomp runner: invalid live chat schedule\n";
                 return 64;
             }
+            if (recomp_netplay_chat_banned(text.c_str())) {
+                std::cerr << "recomp runner: the chat filter blocks --live-chat-at's text\n";
+                return 64;
+            }
             scriptedChats.push_back({at, text, false});
             continue;
         }

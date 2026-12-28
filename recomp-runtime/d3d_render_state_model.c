@@ -598,10 +598,14 @@ bool recomp_d3d_reflection_material(const uint32_t stages[4][32])
         const bool color_only = stage == 1u &&
             stages[1][RECOMP_D3D_TSS_ALPHAOP] == 2u &&
             stages[1][RECOMP_D3D_TSS_ALPHAARG1] == 1u;
+        /* Modded costumes also give stage 0 the diffuse alpha alone, SELECTARG1(DIFFUSE). */
+        const bool diffuse_alpha = stage == 0u &&
+            stages[0][RECOMP_D3D_TSS_ALPHAOP] == 2u &&
+            stages[0][RECOMP_D3D_TSS_ALPHAARG1] == 0u;
         for (uint32_t i = 0u; i < 6u; ++i) {
             if (stage == 2u && stages[stage][offsets[i]] != texture_final[i]) texture_match = false;
         }
-        for (uint32_t i = 0u; i < (color_only ? 3u : 6u) && !texture_match; ++i) {
+        for (uint32_t i = 0u; i < (color_only || diffuse_alpha ? 3u : 6u) && !texture_match; ++i) {
             if (stages[stage][offsets[i]] != arguments[third && stage == 2u ? 1u : stage][i]) return false;
         }
         if (stages[stage][RECOMP_D3D_TSS_RESULTARG] != 0u) return false;

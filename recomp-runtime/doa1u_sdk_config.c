@@ -265,6 +265,7 @@ const RecompXdk5849Config recomp_xdk5849_doa1u = {
         .xonline_task_continue = 0x001e3e00u,
         .xonline_task_close = 0x001e3e0bu,
         .xonline_string_verify = 0x001e9c8cu,
+        .xonline_string_verify_results = 0x001e9989u,
 
         .xonline_mutelist_get = 0x001e42a0u,
         .xonline_mutelist_startup = 0x001e42afu,

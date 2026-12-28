@@ -71,7 +71,10 @@ static const RecompRamRange doa2u_hash_kept[] = {
    the character and costume, so the slot each side's model is in (the side
    record's +0x22, 0x87ae52 and 0x87aee6) follows each runner's earlier
    matches. The fight reads the model's sections through the slot
-   (char_data_section 0xd3360), and their pointers already stay out.
+   (char_data_section 0xd3360), and their pointers already stay out. The
+   fighter's bank slot (+0x21, 0x87ae51 and 0x87aee5) follows them too
+   (0xd4fe0 -> 0xd4f30 takes the side's other slot for a bank not loaded yet),
+   and with it which of g_fighter_bank_loaded's four flags (0x87ad74) are set.
    Offline 2P Versus's stage rotation (0x8783b5) and its Tag (0x87d3ec) and
    Team (0x87d48c) siblings in FUN_000c7c80 are never read in Live (DAT_00877c9b
    is 1 online).
@@ -116,9 +119,11 @@ static const RecompRamRange doa2u_hash_own[] = {
     {0x00879c58u, 0x00879c59u}, /* g_continue_countdown */
     {0x00879cf0u, 0x0087a8f0u}, /* g_launch_data: XAPI LAUNCH_DATA (boot/relaunch/Live UI only) */
     {0x0087a900u, 0x0087a940u}, /* a view-projection matrix */
-    {0x0087ad6cu, 0x0087ad70u}, {0x0087ae02u, 0x0087ae03u}, /* g_pause_menu_open */
+    {0x0087ad6cu, 0x0087ad70u},
+    {0x0087ad74u, 0x0087ad78u}, /* g_fighter_bank_loaded */
+    {0x0087ae02u, 0x0087ae03u}, /* g_pause_menu_open */
     {0x0087ae1cu, 0x0087ae2cu},
-    {0x0087ae52u, 0x0087ae53u}, {0x0087aee6u, 0x0087aee7u}, /* each side's model slot */
+    {0x0087ae51u, 0x0087ae53u}, {0x0087aee5u, 0x0087aee7u}, /* each side's bank and model slots */
     {0x0087af88u, 0x0087af90u}, /* fighter slots 2 and 3 scale floats (leftovers outside Tag) */
     {0x0087bfa0u, 0x0087c7a0u}, /* fighter slot 2 second bone bank */
     {0x0087cfa4u, 0x0087cfa6u}, /* g_stage_ids */
@@ -253,6 +258,7 @@ const RecompGameRollbackConfig recomp_game_rollback_doa2u = {
         .live_page_name_count = sizeof doa2u_live_page_names / sizeof *doa2u_live_page_names,
         .live_page_save_mask = (UINT64_C(1) << 16) | (UINT64_C(1) << 17),
         .match_role_addr = 0x00f09a44u,
+        .msg10_state = 0x00f1ac04u,
     },
     .fight = {
         .hash_kept = doa2u_hash_kept,

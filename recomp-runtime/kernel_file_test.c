@@ -385,6 +385,25 @@ static int test_refused_profile_mutation(void)
         recomp_runtime.registers.eax == 0xc0000022u && *recomp_memory_u32(out) == 0u);
 
     recomp_kernel_profile_mutation_hook = NULL;
+    /* Truncating a profile changes the host disk like a write, so rewinds across it must be refused. */
+    const uint32_t profile = open_guest_file(exist_guest, GENERIC_READ | GENERIC_WRITE, 1u);
+    passed &= check("profile opens", profile != 0u);
+    const uint32_t mutations = recomp_kernel_profile_mutations();
+    const uint32_t size_info = 0x2c000200u;
+    *recomp_memory_u32(size_info) = 1u;
+    *recomp_memory_u32(size_info + 4u) = 0u;
+    const uint32_t eof_args[] = {0u, profile, iosb, size_info, 8u, 20u /* FILE_END_OF_FILE_INFORMATION */};
+    memcpy(recomp_memory(stack, sizeof eof_args), eof_args, sizeof eof_args);
+    recomp_runtime.registers.esp = stack;
+    recomp_kernel_file(226u)(); /* NtSetInformationFile */
+    passed &= check("profile truncation succeeds", recomp_runtime.registers.eax == 0u);
+    passed &= check("profile truncation counts as a mutation",
+        recomp_kernel_profile_mutations() == mutations + 1u);
+    passed &= check("truncated profile closes", recomp_kernel_close_file(profile, 0u) == 0u);
+    WIN32_FILE_ATTRIBUTE_DATA truncated = {0};
+    passed &= check("profile truncated on the host",
+        GetFileAttributesExA(path, GetFileExInfoStandard, &truncated) && truncated.nFileSizeLow == 1u);
+
     recomp_kernel_file_reset();
     recomp_disc_root_path = saved_root;
     remove(created_host);

@@ -536,7 +536,7 @@ add_test(NAME recomp-runtime-game-render-decomp COMMAND recomp_game_render_decom
 # WP1 Guest Xbox Live API: the guest's XOnline/XNet thunks over
 # RecompLiveBackend (live_backend.h), plus the in-memory backend for tests.
 add_executable(recomp_live_xapi_test live_xapi.c live_xapi_stats.c live_backend.c live_backend_local.c
-    xdk5849_config.c live_xapi_test.c)
+    netplay_names.c xdk5849_config.c live_xapi_test.c)
 add_test(NAME recomp-runtime-live-xapi COMMAND recomp_live_xapi_test)
 if(WIN32)
     # XNetRandom asks BCryptGenRandom for OS entropy, as live_identity.c does.
@@ -546,13 +546,23 @@ endif()
 # program_manual.c binds the Live guest API first, so the unbound-lookup test
 # links the same sources; its stubs for the kernel host's pool allocator and the
 # transport, rollback and TV seams live in program_manual_test.c.
-target_sources(recomp_manual_test PRIVATE live_xapi.c live_xapi_stats.c live_backend.c xdk5849_config.c)
+target_sources(recomp_manual_test PRIVATE live_xapi.c live_xapi_stats.c live_backend.c netplay_names.c xdk5849_config.c)
 
 add_executable(recomp_d3d8_adapter_test d3d8_adapter.c d3d8_adapter_test.c xapi_clock.cpp xdk5849_config.c
     d3d_device_model.c d3d_frame_model.c d3d_tile_model.c d3d_vertex_shader_model.c d3d_card_model.c)
 add_test(NAME recomp-runtime-d3d8-adapter COMMAND recomp_d3d8_adapter_test)
-add_executable(recomp_stage_select_test stage_select.c stage_select_test.c)
+add_executable(recomp_stage_select_test stage_select.c stage_select_voronoi.c overlay_stage_select.c stage_select_test.c)
+if(NOT MSVC)
+    target_link_libraries(recomp_stage_select_test PRIVATE m)
+endif()
 add_test(NAME recomp-runtime-stage-select COMMAND recomp_stage_select_test)
+add_executable(recomp_stage_select_voronoi_test stage_select_voronoi.c stage_select_voronoi_test.c)
+if(NOT MSVC)
+    target_link_libraries(recomp_stage_select_voronoi_test PRIVATE m)
+endif()
+add_test(NAME recomp-runtime-stage-select-voronoi COMMAND recomp_stage_select_voronoi_test)
+add_executable(recomp_stage_select_atlas_test stage_select_atlas.cpp stage_select_atlas_test.cpp)
+add_test(NAME recomp-runtime-stage-select-atlas COMMAND recomp_stage_select_atlas_test)
 add_executable(recomp_tag_stage_test tag_stage.c tag_stage_test.c)
 add_test(NAME recomp-runtime-tag-stage COMMAND recomp_tag_stage_test)
 add_executable(recomp_stage_variant_hud_test stage_variant_hud.c overlay_hud.c stage_variant_hud_test.c)
@@ -878,7 +888,7 @@ add_test(NAME recomp-runtime-netplay-profile COMMAND recomp_netplay_profile_test
 
 # Native Xbox Live's transport: the game's socket, the matchmaker and every
 # peer share one socket, and a bound rollback session rides the same route.
-add_executable(recomp_live_transport_test netplay.c rollback.c live_transport.c live_game_datagram.c
+add_executable(recomp_live_transport_test netplay.c netplay_names.c rollback.c live_transport.c live_game_datagram.c
     xdk5849_config.c doa1u_sdk_config.c live_transport_test.c)
 if(WIN32)
     target_link_libraries(recomp_live_transport_test PRIVATE ws2_32 bcrypt)
@@ -925,9 +935,13 @@ add_executable(recomp_netplay_desync_dump_test netplay_desync_dump.cpp guest_sna
     game_rollback_config.c netplay_desync_dump_test.cpp)
 add_test(NAME recomp-runtime-netplay-desync-dump COMMAND recomp_netplay_desync_dump_test)
 
+# Which costumes and which Christie two Live players share, over a faked other runner.
+add_executable(recomp_live_costumes_test live_costumes.c live_costumes_test.c)
+add_test(NAME recomp-runtime-live-costumes COMMAND recomp_live_costumes_test)
+
 # DOA TV: slotless public lobby spectating, shadow-host datagrams, waitlist and publisher gating.
 add_executable(recomp_live_tv_test live_tv.c live_tv_input.c live_tv_shadow.c live_game_datagram.c live_backend.c
-    xdk5849_config.c game_state.c game_rollback_config.c overlay_text.c live_tv_test.c)
+    netplay_names.c xdk5849_config.c game_state.c game_rollback_config.c overlay_text.c live_tv_test.c)
 add_test(NAME recomp-runtime-live-tv COMMAND recomp_live_tv_test)
 
 # WP4, rollback for Live fights: the session itself (netplay_session.cpp) over a
@@ -983,6 +997,8 @@ target_link_libraries(recomp_live_chat_test PRIVATE recomp_live_chat)
 add_test(NAME recomp-runtime-live-chat COMMAND recomp_live_chat_test)
 set(RECOMP_PRESENTER_SHARED ${RECOMP_PRESENTER_SHARED} overlay_imgui_panel.cpp
     overlay_hud_draw.cpp overlay_hud_frame_data.cpp overlay_hud_netplay.cpp
+    overlay_stage_select.c overlay_stage_select_draw.cpp
+    stage_select_voronoi.c stage_select_atlas.cpp
     overlay_text.c overlay_hud.c screenshot.c)
 if(WIN32)
     # Compile the presenter files shared by Direct3D 11 and SDL_GPU once.
@@ -1064,6 +1080,12 @@ if(WIN32 OR SDL3_FOUND)
     target_link_libraries(recomp_playstation_buttons_test PRIVATE recomp_texture_pack)
     recomp_use_sdl3(recomp_playstation_buttons_test)
     add_test(NAME recomp-runtime-playstation-buttons COMMAND recomp_playstation_buttons_test)
+    add_executable(recomp_costume_picture_test costume_picture.cpp costume_asset.c costume_pose.c suit_recipe.c
+        suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
+        d3d_draw_model.c d3d_texture_model.c costume_picture_test.cpp)
+    target_link_libraries(recomp_costume_picture_test PRIVATE recomp_texture_pack)
+    recomp_use_sdl3(recomp_costume_picture_test)
+    add_test(NAME recomp-runtime-costume-picture COMMAND recomp_costume_picture_test)
 endif()
 if(WIN32)
     target_link_libraries(${_sdl_gpu_presenter} PUBLIC SDL3::SDL3 user32)
@@ -1125,6 +1147,8 @@ add_test(NAME recomp-runtime-overlay-hud COMMAND recomp_overlay_hud_test)
 if(TARGET recomp_imgui)
     add_executable(recomp_overlay_imgui_panel_test overlay_imgui_panel.cpp
         overlay_hud_draw.cpp overlay_hud_frame_data.cpp overlay_hud_netplay.cpp
+        overlay_stage_select.c overlay_stage_select_draw.cpp
+        stage_select_voronoi.c stage_select_atlas.cpp
         overlay_text.c overlay_hud.c overlay_imgui_panel_test.cpp)
     target_include_directories(recomp_overlay_imgui_panel_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
@@ -1452,7 +1476,7 @@ if(RECOMP_PROGRAM_DIR)
         xbox_adpcm.c mwply_adapter.c sfd_movie.c sfd_format.c movie_color_model.c stage_select.c stage_variant_hud.c tag_stage.c
         input_model.c input_adapter.c input_host_win32.c input_bindings.c input_pulse_source.c
         synctest.c synctest_modules.c synctest_modules_doa2u.c rollback.c netplay.c rebind.cpp cpu_costume.c big_xpr.c combo_hud.c frame_data.c frame_data_view.c
-        costume_inject.c costume_asset.c costume_menu.c costume_select.cpp costume_pose.c costume_teams.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
+        costume_inject.c costume_asset.c costume_picture.cpp costume_menu.c costume_select.cpp costume_pose.c costume_teams.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
         game_hud_text.c extra_costumes.c multi_cloth.c multi_cloth_load.c
         hit_voice.c ko_replay.c hold_feedback.c frame_meter.c spectator_stage.c
         unlock_profile.c pc_settings.c pc_settings_text.c button_config.c rebind_art.c controller_names.c select_memory.cpp
@@ -1511,7 +1535,7 @@ if(RECOMP_PROGRAM_DIR)
     # Xbox Live: the guest XOnline/XNet API and the one socket it shares with
     # the matchmaker and every peer (live_transport.c).
     target_sources(recomp_runner_objects PRIVATE live_xapi.c live_xapi_stats.c live_backend.c
-        live_transport.c live_game_datagram.c live_tv.c live_tv_input.c live_tv_shadow.c live_tv_ui.c)
+        live_transport.c live_game_datagram.c live_costumes.c live_tv.c live_tv_input.c live_tv_shadow.c live_tv_ui.c)
 endif()
 
 if(RECOMP_DOA1U_PROGRAM_DIR)
