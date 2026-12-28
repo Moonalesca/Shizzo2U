@@ -73,19 +73,28 @@ bool splitServer(const std::string &text, std::string &host, std::uint16_t &port
     return parsePort(text.c_str() + colon + 1u, port);
 }
 
-/* The name the game shows for this player: the profile's, cut to 15 bytes and
-   refused when it fails the name check (netplay_names.c). */
+/* The gamertag this player asks for: the profile's name in plain letters, cut
+   to 15 bytes and refused when it fails the name check (netplay_names.c). The
+   game itself sends the name, symbols and all, to the players it meets. */
 std::string ownGamertag(const std::filesystem::path &storage)
 {
     const std::string name = recomp_netplay_own_profile_name(storage / "partition1");
-    std::string ascii;
-    for (const char c : name) {
-        if ((unsigned char)c < 0x20u || (unsigned char)c > 0x7eu) continue;
-        if (ascii.size() == 15u) break;
-        ascii.push_back(c);
+    char plain[RECOMP_LIVE_GAMERTAG_BYTES];
+    recomp_netplay_plain_name(name.c_str(), plain, sizeof plain);
+    // Checked as shown: dropping characters can join a banned word.
+    return plain[0] == '\0' || recomp_netplay_name_banned(plain) ? "PLAYER" : plain;
+}
+
+std::filesystem::path liveStorage;
+
+bool readGamertag(char gamertag[RECOMP_LIVE_GAMERTAG_BYTES])
+{
+    try {
+        std::snprintf(gamertag, RECOMP_LIVE_GAMERTAG_BYTES, "%s", ownGamertag(liveStorage).c_str());
+        return true;
+    } catch (...) {
+        return false;
     }
-    // Checked as shown: dropping bytes can join a banned word.
-    return ascii.empty() || recomp_netplay_name_banned(ascii.c_str()) ? std::string("PLAYER") : ascii;
 }
 
 } // namespace
@@ -142,6 +151,8 @@ const RecompLiveBackend *recomp_live_client_start(const char *storage, const cha
     try {
         const RecompLiveBackend *backend = startClient(storage, digest);
         if (backend != nullptr) {
+            liveStorage = storage;
+            recomp_live_client_set_name_reader(readGamertag);
             recomp_live_chat_reset();
             recomp_live_chat_set_sender(recomp_live_client_send_chat);
             recomp_live_client_set_chat_handler(onLiveChatMessage);
@@ -156,6 +167,7 @@ const RecompLiveBackend *recomp_live_client_start(const char *storage, const cha
 void recomp_live_client_stop(void)
 {
     recomp_live_client_set_chat_handler(nullptr);
+    recomp_live_client_set_name_reader(nullptr);
     recomp_live_chat_reset();
     recomp_live_client_detach();
     recomp_live_transport_close();

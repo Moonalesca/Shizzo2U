@@ -296,6 +296,9 @@ struct RecompLiveBackend {
     void (*tv_score)(void *self, const uint8_t kid[8], const RecompLiveTvScore *score);
     /* True while the account is logged on; a lost account ends DOA TV chat eligibility. */
     bool (*account_online)(void *self);
+    /* The game is listing the accounts to log on with: take the player's
+       current name for the next logon (optional). */
+    void (*refresh_name)(void *self);
 };
 
 /* The backend live_xapi.c uses; NULL until recomp_live_backend_set. */
