@@ -168,6 +168,7 @@ static uint32_t stub_confirm_next_pick_slot = 0xffu;
 static bool stub_confirm_calls_random_online;
 static bool stub_confirm_hides_preview;
 static bool stub_confirm_increment_picks;
+static bool stub_confirm_writes_group;
 static bool stub_hint_seen, stub_hint_value;
 static void test_hint_hook(bool visible) { stub_hint_seen = true; stub_hint_value = visible; }
 void sub_00134550(void) { recomp_runtime.registers.eax = stub_online ? 1u : 0u; }
@@ -185,6 +186,7 @@ void sub_00122FA0(void)
     stub_confirm_col = argument(2u);
     const uint8_t cur = *b(RECORD + 0x14u);
     stub_confirm_char = *b(GRID + *b(CURSOR_GRID_ROW + cur) * 20u);
+    if (stub_confirm_writes_group) *b(RECORD + cur) = 0xaau;
     if (stub_confirm_hides_preview && pick_slot < SELECT_PANEL_COUNT) {
         *b(SELECT_PREVIEW_VISIBLE_BASE + pick_slot * SELECT_PREVIEW_STRIDE) = 0u;
         *b(RECORD + RECORD_RANDOM_HIDDEN) = 1u;
@@ -1155,6 +1157,38 @@ static void test_random_restores(void)
     pick_slot = 0u;
 }
 
+/* RANDOM away from the last cell, so Christie takes an extra cursor 16, past the
+   16 group bytes the shortcut copies. */
+static void test_random_extra_slot(void)
+{
+    const uint8_t saved_row14 = *b(GRID + 14u * 20u);
+    *b(GRID + 14u * 20u) = 0xffu;
+    *u(0x00df57b4u) = VERSUS;
+    recomp_christie_set_enabled(true);
+    call(0x0011e640u, 1u, VERSUS, 0u, 0u);
+    memset(b(RECORD), 0, 0x40u);
+    *b(RECORD + 0x14u) = 16u;
+    *b(RECORD + 0x12u) = CHRISTIE;
+    *b(RECORD + 16u) = 1u;
+    *b(0x008a56dcu) = 1u;
+    *b(0x006e2264u + 1u * 8u) = 2u;
+    *u(0x0087d268u + 2u * 0x30u) = 0x4000u; /* LT */
+    stub_online = false;
+    stub_confirm_calls = 0u;
+    stub_confirm_ret = 1u;
+    stub_confirm_writes_group = true;
+    pick_slot = 0u;
+    call(0x00123760u, 2u, 0x00df5698u, RECORD, 0u);
+    stub_confirm_writes_group = false;
+    *u(0x0087d268u + 2u * 0x30u) = 0u;
+    expect("random from her extra slot restores its group byte",
+        *u(CURSOR_COUNT) == 17u && stub_confirm_calls == 1u && stub_confirm_char == 0xffu &&
+        *b(CURSOR_GRID_ROW + 16u) == 16u && *b(RECORD + 0x14u) == 16u &&
+        *b(RECORD + 0x12u) == CHRISTIE && *b(RECORD + 16u) == 1u);
+    *b(GRID + 14u * 20u) = saved_row14;
+    call(0x0011e640u, 1u, VERSUS, 0u, 0u);
+}
+
 static void test_random_shortcut(void)
 {
     /* Retail 2x8 grid: row 15 is RANDOM (0xff). */
@@ -1749,6 +1783,7 @@ int main(void)
     expect("bass female intro vs kasumi", call(0x00110b70u, 1u, 0u, 0u, 0u) == 0xdbu);
     test_random_shortcut();
     test_random_restores();
+    test_random_extra_slot();
 
     test_combat_and_subtitles(folder);
 

@@ -328,7 +328,8 @@ static bool try_random_shortcut(uint32_t state, uint32_t record)
     const uint8_t before_picks = *recomp_memory(record + SELECT_RECORD_PICKS, 1u);
     uint8_t saved_groups[16];
     memcpy(saved_groups, recomp_memory(record, 16u), 16u);
-    const uint8_t saved_group = saved_groups[saved_cursor];
+    /* Not saved_groups[saved_cursor]: her extra slot is cursor 16, at record+0x10. */
+    const uint8_t saved_group = *recomp_memory(record + saved_cursor, 1u);
     const uint8_t saved_char = *recomp_memory(record + RECORD_CHAR, 1u);
     const uint8_t saved_costume = *recomp_memory(record + RECORD_COSTUME, 1u);
 
