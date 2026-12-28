@@ -14,6 +14,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNING_EXIT = 75  # an importer refused because the game runs (EX_TEMPFAIL): try it again later
+PACKAGES_EXIT = 69  # NumPy or Pillow is missing (EX_UNAVAILABLE), such as after a build while offline
 RUNNING_MESSAGE = "Close DOA2U before importing or building; the running game still uses the current files."
 
 

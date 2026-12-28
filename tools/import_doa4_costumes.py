@@ -45,7 +45,7 @@ from costume_format import (
     safe_mod_dir,
 )
 from disc_source import detect, open_source
-from game_process import RUNNING_EXIT, refuse_if_running
+from game_process import PACKAGES_EXIT, RUNNING_EXIT, refuse_if_running
 
 ROOT = Path(__file__).resolve().parents[1]
 DOA4_ARCHIVES = ("chrone.afs", "chrtwo.afs", "chrthree.afs")
@@ -681,7 +681,7 @@ def main(argv=None):
         )
     except (OSError, ValueError, KeyError, ImportError) as error:
         print(f"DOA4 costume import failed: {error}", file=sys.stderr)
-        return 1
+        return PACKAGES_EXIT if isinstance(error, ImportError) else 1
 
 
 if __name__ == "__main__":

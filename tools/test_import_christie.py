@@ -806,8 +806,25 @@ class ImporterTests(unittest.TestCase):
                         importer.write_outputs(out, newer)
                     return rebuilt, {}
 
+                locked = []
+                lock = optional_discs.christie_install_lock
+                identity = optional_discs._christie_identity
+
+                @contextlib.contextmanager
+                def watched_lock(folder):
+                    with lock(folder):
+                        locked.append(True)
+                        yield
+                        locked.pop()
+
+                def watched_identity(folder):
+                    self.assertTrue(locked)  # an import halfway through its files has the lock
+                    return identity(folder)
+
                 output = io.StringIO()
                 with mock.patch.object(importer, "convert", convert), \
+                        mock.patch.object(optional_discs, "christie_install_lock", watched_lock), \
+                        mock.patch.object(optional_discs, "_christie_identity", watched_identity), \
                         mock.patch.object(optional_discs, "_doa3_supports_christie", return_value=True), \
                         contextlib.redirect_stdout(output):
                     code = optional_discs._import_christie_slope_throws(

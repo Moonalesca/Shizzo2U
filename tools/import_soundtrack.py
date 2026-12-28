@@ -1058,7 +1058,10 @@ def _sync_doa4(source_path, settings_before):
     _save_doa4_disc(root, disc_path, replace=False)
     settings_before = _settings_stamp(root)  # the line above may have saved too
 
-    if not optional_discs._has_doa4_voices(root):
+    if optional_discs._has_doa4_voices(root):
+        if player_saved:
+            print(HIT_VOICES_KEPT, flush=True)
+    else:
         print("Importing DOA4 hit voices...", flush=True)
         try:
             code = optional_discs._import_doa4_voices(root, disc_path, subprocess.call, enable_voices=False)
@@ -1315,7 +1318,10 @@ def main():
                     _save_doa4_disc(Path(ROOT), Path(args.source).resolve(), replace=False)
                 except OSError:
                     pass
-                optional_discs.retry_doa4_imports(ROOT)
+                # Another disc's failure stays recorded: Play still finishes its extras from the saved one.
+                optional_discs.retry_doa4_imports(ROOT, [
+                    key for key in optional_discs.FAILED_DOA4
+                    if optional_discs.doa4_import_failed(ROOT, key, args.source)])
                 settings_before = _settings_stamp(ROOT)
             import_doa4(source, args.out, ffmpeg, find_encoder(args.adx_encoder))
         elif game == "doa2u":

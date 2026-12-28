@@ -1334,6 +1334,39 @@ class JukeboxSyncTests(unittest.TestCase):
                 self.assertIs(json.loads(settings.read_text(encoding="utf-8"))["hitVoices"], expected)
                 self.assertEqual(soundtrack.HIT_VOICES_KEPT in out.getvalue(), not expected)
 
+    def test_doa4_music_from_a_second_disc_keeps_the_saved_ones_failure_and_a_hit_voices_save(self):
+        import contextlib
+        import io
+        import os
+
+        discs = soundtrack.optional_discs
+        root = self.root
+        second = self.make_doa4_disc()
+        failed = root / discs.FAILED_DOA4["costumes"]
+        settings = root / "private" / "launcher.json"
+        self.fake_voice_import()([])  # the voices are there already
+
+        def album(*_args):
+            settings.write_text(json.dumps({"hitVoices": False}), encoding="utf-8")
+            os.utime(settings, (2000, 2000))
+            return 1
+
+        for source, kept in ((self.base / "first.iso", True), (second, False)):
+            with self.subTest(source=source):
+                failed.write_text(f"{source.resolve()}\n", encoding="utf-8")
+                with mock.patch.object(soundtrack, "ROOT", str(root)), \
+                        mock.patch.object(soundtrack, "find_encoder", return_value=None), \
+                        mock.patch.object(soundtrack, "resolve_ffmpeg", return_value="ffmpeg"), \
+                        mock.patch.object(soundtrack, "import_doa4", side_effect=album), \
+                        mock.patch.object(discs, "_doa4_costumes_available", return_value=False), \
+                        mock.patch.object(discs, "_has_christie_slope_throws", return_value=True), \
+                        mock.patch.object(soundtrack.sys, "argv",
+                                         ["import_soundtrack.py", str(second), "--out", str(root / "jukebox")]), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(soundtrack.main(), 0)
+                self.assertEqual(failed.exists(), kept)
+                self.assertIn(soundtrack.HIT_VOICES_KEPT, out.getvalue())
+
     def test_every_launcher_looks_for_the_kept_hit_voices_line(self):
         for name in ("launcher.cs", "launcher_sdl.cpp", "launcher_macos.swift"):
             text = (Path(soundtrack.__file__).parent / name).read_text(encoding="utf-8")

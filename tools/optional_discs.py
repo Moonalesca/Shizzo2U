@@ -20,7 +20,7 @@ import tempfile
 import time
 
 from disc_source import detect, open_source, resolve_disc_file
-from game_process import RUNNING_EXIT, RUNNING_MESSAGE, costume_publish_guard
+from game_process import PACKAGES_EXIT, RUNNING_EXIT, RUNNING_MESSAGE, christie_install_lock, costume_publish_guard
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -254,7 +254,6 @@ def _has_doa4_costumes(root):
 # The DOA4 disc whose costumes or slope throws failed, so the next starts do not each try it again.
 FAILED_DOA4 = {"costumes": "private/doa4-costumes-failed.txt",
                "christie-slopes": "private/doa4-slope-throws-failed.txt"}
-PACKAGES_EXIT = 69  # NumPy or Pillow could not be installed (EX_UNAVAILABLE), such as while offline
 # Ends that say nothing about the disc; the last one is Windows' Ctrl+C or closed window.
 _UNFINISHED_EXITS = (RUNNING_EXIT, PACKAGES_EXIT, -signal.SIGINT, -signal.SIGTERM, 0xC000013A)
 
@@ -364,7 +363,8 @@ def _import_christie_slope_throws(root, disc_path, run, all_discs=None, *, disc_
     if not _christie_available(root):
         return 0
     # Read before the check: the conversion takes minutes, and an import that finishes meanwhile must stay.
-    replacing = _christie_identity(root)
+    with christie_install_lock(root):  # not halfway through another import's files
+        replacing = _christie_identity(root)
     if _has_christie_slope_throws(root):
         return 0
     doa3 = (all_discs or {}).get("doa3")
