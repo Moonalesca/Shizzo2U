@@ -79,7 +79,7 @@ def _christie_disc_dir(root):
     root = Path(root)
     for rel in ("private/play-disc", "private/imported-disc/disc"):
         candidate = root / rel
-        if (candidate / "DOA2.xbe").is_file():
+        if resolve_disc_file(candidate, "DOA2.xbe") is not None:
             return candidate
     return root / "private" / "play-disc"
 
@@ -309,7 +309,7 @@ def _import_christie_slope_throws(root, disc_path, run, all_discs=None):
         saved = settings.get("doa3_source")
         if isinstance(saved, str) and saved.strip() and probe_disc(saved) == "doa3":
             doa3 = Path(saved).resolve()
-    if not doa3:
+    if not doa3 or not _doa3_supports_christie(doa3):
         return 0
     return run([
         sys.executable,
@@ -414,10 +414,10 @@ def _disc_summary(root, spec):
     doa4_costumes = _doa4_costumes_available(root)
     if spec["id"] == "doa3":
         parts = ["DOA3 soundtrack"]
-        if christie:
-            parts.append("playable Christie")
         if doa3_costumes:
             parts.append("DOA3 costumes")
+        if christie:
+            parts.append("playable Christie (Japan 3.1/Europe 3.2 only)")
         if len(parts) == 2:
             return f"{parts[0]} and {parts[1]}"
         if len(parts) > 2:
@@ -561,6 +561,24 @@ def _update_settings(root, mutator):
         return False
 
 
+def _should_remember_doa3(settings, candidate):
+    """Avoid replacing a remembered Christie-capable (JP/EU) DOA3 disc with a non-Christie one."""
+    saved = settings.get(DISCS_BY_ID["doa3"]["settings_key"])
+    if not isinstance(saved, str) or not saved.strip():
+        return True
+    saved_path = Path(saved)
+    if not saved_path.exists():
+        return True
+    try:
+        if _norm_key(saved_path) == _norm_key(candidate):
+            return True
+    except OSError:
+        pass
+    if probe_disc(saved_path) != "doa3":
+        return True
+    return not _doa3_supports_christie(saved_path) or _doa3_supports_christie(candidate)
+
+
 def remember_discs(root, discs):
     """Save chosen or discovered optional source paths in private/launcher.json."""
     if not discs:
@@ -571,6 +589,8 @@ def remember_discs(root, discs):
         for disc_id, path in discs.items():
             spec = DISCS_BY_ID.get(disc_id)
             if spec and path:
+                if disc_id == "doa3" and not _should_remember_doa3(settings, path):
+                    continue
                 text = str(path)
                 if settings.get(spec["settings_key"]) != text:
                     settings[spec["settings_key"]] = text
@@ -728,7 +748,7 @@ def saved_game_source(root):
     return None
 
 
-def discover_discs(root, reference_iso=None, needed=None, *, max_dirs=400, steam_home=None):
+def discover_discs(root, reference_iso=None, needed=None, *, max_dirs=400, steam_home=None, doa3_require_christie=False):
     """Fast, targeted search for optional images or extracted folders.
 
     Checks saved paths, beside the Disc 2 ISO (and its parent/siblings), private/, common user
@@ -754,6 +774,9 @@ def discover_discs(root, reference_iso=None, needed=None, *, max_dirs=400, steam
     visited_dirs = set()
     dirs_scanned = 0
 
+    def accepts(kind, path):
+        return kind != "doa3" or not doa3_require_christie or _doa3_supports_christie(path)
+
     def try_file(path):
         if not remaining or not _within_home(path, steam_home):
             return
@@ -765,14 +788,15 @@ def discover_discs(root, reference_iso=None, needed=None, *, max_dirs=400, steam
             return
         visited_files.add(key)
         kind = probe_disc(path)
-        if kind in remaining:
+        if kind in remaining and accepts(kind, path):
             found[kind] = Path(path).resolve()
             remaining.remove(kind)
 
     # 1. Remembered paths from private/launcher.json.
     for disc_id, resolved in remembered_discs(root, needed=remaining, steam_home=steam_home).items():
-        found[disc_id] = resolved
-        remaining.remove(disc_id)
+        if accepts(disc_id, resolved):
+            found[disc_id] = resolved
+            remaining.remove(disc_id)
     if not remaining:
         return found
 
@@ -820,10 +844,12 @@ def discover_discs(root, reference_iso=None, needed=None, *, max_dirs=400, steam
         if ("bgm.afs" in file_names_lower or "snd.afs" in file_names_lower
                 or ("doad" in remaining and any(e.name.lower() == "sound" for e in sub_entries))):
             kind = probe_disc(directory)
-            if kind in remaining:
+            rejected = kind in remaining and not accepts(kind, directory)
+            if kind in remaining and not rejected:
                 found[kind] = Path(directory).resolve()
                 remaining.remove(kind)
-            if kind is not None:
+            # A rejected disc may still hold an eligible image beside or below it.
+            if kind is not None and not rejected:
                 return
 
         image_entries.sort(key=lambda e: e.name.lower())
@@ -898,7 +924,14 @@ def plan_optional_discs(root, reference_iso=None, explicit=None, *, auto_search=
         spec["id"] for spec in OPTIONAL_DISCS
         if missing_by_id[spec["id"]] and spec["id"] not in validated
     ]
-    discovered = discover_discs(root, reference_iso=reference_iso, needed=needed) if (auto_search and needed) else {}
+    discover_kwargs = {}
+    if missing_by_id.get("doa3") == ["christie"]:
+        discover_kwargs["doa3_require_christie"] = True
+    discovered = (
+        discover_discs(root, reference_iso=reference_iso, needed=needed, **discover_kwargs)
+        if (auto_search and needed)
+        else {}
+    )
 
     plan = []
     for spec in OPTIONAL_DISCS:
@@ -971,6 +1004,23 @@ def prompt_missing_discs(plan, input_fn=input, output=None):
             except ValueError as error:
                 print(f"  {error}", file=out, flush=True)
                 continue
+            missing = entry.get("missing") or ()
+            if entry["id"] == "doa3" and "christie" in missing and not _doa3_supports_christie(resolved):
+                if set(missing) == {"christie"}:
+                    print(
+                        "  Playable Christie requires a Dead or Alive 3 Japan (3.1) or Europe (3.2) disc; "
+                        "this disc does not support Christie.",
+                        file=out, flush=True,
+                    )
+                    continue
+                print(f"Using {entry['title']} disc: {resolved}", file=out, flush=True)
+                print(
+                    "  Note: this Dead or Alive 3 disc will import the soundtrack and costumes, "
+                    "but playable Christie requires a Japan (3.1) or Europe (3.2) disc.",
+                    file=out, flush=True,
+                )
+                selected[entry["id"]] = resolved
+                break
             selected[entry["id"]] = resolved
             print(f"Using {entry['title']} disc: {resolved}", file=out, flush=True)
             break
@@ -1004,6 +1054,13 @@ def import_optional_assets(root, discs, *, run=subprocess.call, output=None, ena
         for key, label, present, importer in spec["assets"]:
             if present(root):
                 continue
+            if disc_id == "doa3" and key == "christie" and not _doa3_supports_christie(disc_path):
+                print(
+                    f"Skipping playable Christie for {disc_path.name}: playable Christie requires a Dead or Alive 3 "
+                    "Japan (3.1) or Europe (3.2) disc (USA 3.0 still supplies the DOA3 soundtrack and costumes).",
+                    file=out, flush=True,
+                )
+                continue
             print(f"Importing {label} from {disc_path.name}...", file=out, flush=True)
             try:
                 if key == "voices":
@@ -1036,6 +1093,15 @@ def _queued_extras(root):
     return {disc_id: path for disc_id, path in data.items() if disc_id in EXTRA_ASSETS and isinstance(path, str)}
 
 
+def _disc_can_import_any(disc_id, disc_path, missing):
+    """True when disc_path can supply at least one asset key in missing."""
+    if not missing:
+        return False
+    if disc_id == "doa3" and set(missing) == {"christie"}:
+        return _doa3_supports_christie(disc_path)
+    return True
+
+
 def _doa3_supports_christie(path):
     """True when path is a DOA3 Japan 3.1 or Europe 3.2 source accepted by import_christie.py."""
     try:
@@ -1056,12 +1122,6 @@ def _doa3_supports_christie(path):
         return False
     finally:
         source.close()
-
-
-def _displaces_christie_disc(root, path):
-    """True when saving this DOA3 disc would lose a saved one that has Christie, which it lacks."""
-    saved = remembered_discs(root, needed=("doa3",)).get("doa3")
-    return saved is not None and _doa3_supports_christie(saved) and not _doa3_supports_christie(path)
 
 
 def queue_extras(root, path):
@@ -1106,8 +1166,6 @@ def import_queued_extras(root, run=subprocess.call):
                 code = error
             if code:
                 print(f"Warning: {label} import failed ({code}); the game still plays.", flush=True)
-    if "doa3" in discs and _displaces_christie_disc(root, discs["doa3"]):
-        del discs["doa3"]
     remember_discs(root, discs)
 
 
@@ -1216,8 +1274,7 @@ def import_costumes(root, path, *, run=subprocess.call, output=None):
         print(f"Importing DOA3 costumes from {resolved.name}...", file=out, flush=True)
         code = _import_doa3_costumes(root, resolved, run, disc_dir=disc_dir)
         if code == 0:
-            if not _displaces_christie_disc(root, resolved):
-                remember_discs(root, {"doa3": resolved})
+            remember_discs(root, {"doa3": resolved})
             print("DOA3 costumes imported.", file=out, flush=True)
         return code
 

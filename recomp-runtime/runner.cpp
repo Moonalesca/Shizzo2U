@@ -69,9 +69,12 @@
 #include "xbox_memory_layout.h"
 extern "C" {
 #include "kernel_abi.h"
+#include "overlay_stage_select.h"
 #include "overlay_text.h"
 #include "program_manual.h"
 #include "quit_prompt.h"
+#include "stage_select.h"
+#include "stage_select_atlas.h"
 #include "stop_report.h"
 RecompFunction recomp_program_lookup(std::uint32_t address);
 }
@@ -162,6 +165,10 @@ static void updateButtonPrompts(bool forceCheck)
         lastPromptMode = mode;
         recomp_playstation_buttons_set_active(mode == RECOMP_INPUT_PROMPT_PLAYSTATION);
         recomp_playstation_buttons_set_keyboard_active(mode == RECOMP_INPUT_PROMPT_KEYBOARD);
+        recomp_overlay_stage_select_set_input_style(
+            mode == RECOMP_INPUT_PROMPT_PLAYSTATION ? RECOMP_OVERLAY_INPUT_PLAYSTATION
+            : mode == RECOMP_INPUT_PROMPT_KEYBOARD ? RECOMP_OVERLAY_INPUT_KEYBOARD
+            : RECOMP_OVERLAY_INPUT_XBOX);
     }
     if (mode != RECOMP_INPUT_PROMPT_KEYBOARD) return;
     static const unsigned kPromptBindings[RECOMP_BUTTON_PROMPT_KEYBOARD_COUNT] = {
@@ -183,6 +190,7 @@ static void updateButtonPrompts(bool forceCheck)
     for (unsigned i = 0u; i < RECOMP_BUTTON_PROMPT_KEYBOARD_COUNT; ++i)
         labels[i] = recomp_input_host_source_name(false, keys[i]);
     recomp_playstation_buttons_set_keyboard_labels(labels);
+    recomp_overlay_stage_select_set_keys(labels); // A, B, X and Y come first
 }
 
 static const char *rebindConfirmLabel()
@@ -251,6 +259,17 @@ static void applyHudScopes(bool online)
     recomp_hold_feedback_set_enabled(hudScopeEnabled(recomp_pc_settings_choice(RECOMP_PC_HOLD_FEEDBACK), online));
 }
 
+static void applyStageSelect(unsigned choice)
+{
+    const char *run = std::getenv("RECOMP_STAGE_SELECT"); // for this run only, so the row keeps the saved choice
+    const RecompStageSelectStyle style =
+        run != nullptr && std::strcmp(run, "classic") == 0 ? RECOMP_STAGE_SELECT_CLASSIC
+        : run != nullptr && std::strcmp(run, "shattered") == 0 ? RECOMP_STAGE_SELECT_SHATTERED
+        : choice == 1u ? RECOMP_STAGE_SELECT_CLASSIC : RECOMP_STAGE_SELECT_WIDE_HERO;
+    recomp_stage_select_set_style(style);
+    recomp_stage_variant_hud_install(style == RECOMP_STAGE_SELECT_CLASSIC); // the other layouts list the variants
+}
+
 static void pcSettingChanged(unsigned setting, unsigned choice, void *)
 {
     switch (setting) {
@@ -280,6 +299,7 @@ static void pcSettingChanged(unsigned setting, unsigned choice, void *)
     case RECOMP_PC_VOICE_CHAT: recomp_voice_capture_set_chat(choice); break;
     case RECOMP_PC_TEXT_CHAT: recomp_live_chat_set_placement(choice); break;
     case RECOMP_PC_SPARRING_DUMMY: recomp_sparring_dummy_set_enabled(choice == 1u); break;
+    case RECOMP_PC_STAGE_SELECT: applyStageSelect(choice); break;
     case RECOMP_PC_DISPLAY_MODE: recomp_d3d_presenter_set_display_mode(choice); break;
     case RECOMP_PC_RESOLUTION:
     case RECOMP_PC_MSAA:
@@ -425,6 +445,7 @@ static void installPcSettings(bool online)
     recomp_select_memory_set_enabled(choices[RECOMP_PC_REMEMBER_PICKS] == 1u);
     recomp_sparring_dummy_set_online(online);
     recomp_sparring_dummy_set_enabled(choices[RECOMP_PC_SPARRING_DUMMY] == 1u);
+    applyStageSelect(choices[RECOMP_PC_STAGE_SELECT]);
     recomp_input_host_set_keyboard_port(choices[RECOMP_PC_KEYBOARD_PORT]);
     recomp_combo_hud_set_frame_data(hudScopeEnabled(choices[RECOMP_PC_FRAME_DATA], online));
     /* Host text over a rollback fight: no guest state, so it applies at once, online too. */
@@ -664,6 +685,7 @@ static void setOnlineMode(bool online)
     recomp_extra_costumes_set_online(online);
     recomp_live_costumes_set_online(online);
     recomp_select_memory_set_online(online);
+    recomp_stage_select_set_online(online);
     recomp_sparring_dummy_set_online(online);
     recomp_ko_replay_set_online(online);
     // Frame data and hold feedback follow the player's Off / Sparring / Always scope.
@@ -724,6 +746,7 @@ static void onSwap(std::uint32_t frame)
     recomp_xvoice_poll_mute_key(recomp_input_keyboard_poll_key(0x76u), recomp_input_keyboard_text_wanted());
     recomp_live_chat_frame();
     recomp_stage_variant_hud_on_frame();
+    recomp_overlay_stage_select_on_frame();
     updateButtonPrompts(true);
     if (!cardPending) return;
     cardPending = false;
@@ -800,6 +823,13 @@ static void bootGuest();
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    // The launcher is PerMonitorV2; without this Windows scales a 4K window down to the virtual size.
+    using SetDpiContext = BOOL(WINAPI *)(DPI_AWARENESS_CONTEXT);
+    const auto setDpiContext = reinterpret_cast<SetDpiContext>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
+    if (!setDpiContext || !setDpiContext(reinterpret_cast<DPI_AWARENESS_CONTEXT>(-4))) SetProcessDPIAware();
+#endif
     recomp_install_host_diagnostics();
     recomp_d3d_frame_breakdown = recomp_kernel_thread_times;
     std::string xbePath, discRoot, expectStop, milestoneLog;
@@ -952,6 +982,7 @@ int main(int argc, char **argv)
         return 1;
     }
     recomp_disc_root_path = discRoot.c_str();
+    recomp_stage_select_atlas_set_disc_root(recomp_disc_root_path);
     static const std::string netplayDigest = installMods(discRoot);
     recomp_texture_pack_configure(textureFolder());
     recomp_playstation_buttons_configure(textureFolder(), glyphFolder());
@@ -1024,7 +1055,6 @@ static void bootGuest()
     recomp_christie_set_enabled(true);
     recomp_select_memory_install((privateFolder() + "/last-picks.json").c_str(), online);
     recomp_language_settings_install(recomp_disc_root_path, online);
-    recomp_stage_variant_hud_install(true);
     installHitVoices();
     recomp_ko_replay_install(online);
     recomp_unlock_profile_reset();

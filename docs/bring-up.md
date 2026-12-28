@@ -1156,6 +1156,30 @@ that file with only their own keys. Every select-memory hook stands down while
 above) is true, and the runner turns the feature off for rollback and SyncTest
 sessions, so Live selection and fight state keep the game's own values.
 
+Stage Select's 2D renderer (`0x12c880`) is replaced unless **Stage Select** is
+**Original** (`classicStageSelect` in `private/launcher.json`) or
+`RECOMP_STAGE_SELECT=classic`, which outranks it: `stage_select.c` publishes a snapshot and
+`overlay_stage_select_draw.cpp` draws it on the window with Dear ImGui. The
+default Wide Hero layout keeps the game's Up and Down for variants, and steps
+Left and Right in `0x12a480` itself so a held direction moves 12 stages a second
+(the game's 15-frame repeat gives 4); `shattered` replaces both. Online, both
+sides run each other's pad, so every layout keeps the game's input and
+`shattered` draws as Wide Hero. The variant pill shows only with
+Original, as the other layouts list the variants themselves. The card
+samples the presented picture, and only once `0xdf5c68` is `0xff` (no load
+waiting, `stage_preview_ready`, `0x12e710`) and `0xdf5c67` (the stage last
+loaded) is the row's id; until then it is an open frame. Random shows its die,
+and offline `stage_random_tour` requests a stage of the list for the scene behind
+it 300 frames after the last one loaded, as a cursor move would. That is only a
+backdrop: confirming Random runs `stage_select_pick_random` (`0x135700`), which
+draws its own stage and waits for `stage_preview_ready`.
+Direct3D 11 copies the window's buffer for this, as swap chain buffers cannot be
+sampled. The replaced renderer also set `0xdf5ce4` when the online countdown ran
+out, so the hook does. Someone online who is not choosing still gets the game's
+own renderer. Played offline with both renderers: Versus at 4:3, 16:9 and 21:9,
+Sparring's tag list, and Miyama's four variants, which are 18 dark red, 64
+autumn, 63 spring and 65 winter. The online path has only its unit test.
+
 Modes that pick stages without Stage Select read fixed lists, so Miyama and
 the full 22-stage pool are wired into those too. Time Attack (game mode 4)
 fills one stage per opponent from the 20 stages at `0x692ba4`
@@ -1660,7 +1684,9 @@ in place; a move DOA2U lacks is never issued, picked or matched. Two AI
 tables are per stat index (`g_cpu_ai_reply_move_by_stat` `0x3c1a84`,
 `g_cpu_ai_comeback_move_by_stat` `0x3c1aa4`): `christie.c` writes her DOA3
 moves into their unused entry 15 and gives her index 15 while `0x13df0` and
-`0x149a0` read them. The CPU can pick her in Versus, also with one controller, where Character
+`0x149a0` read them. Tail jumps from `0x140d0` and `0x18c50` reach those two past
+the manual lookup, so the callers are hooked (`0x18c50` only while the opponent
+is downed; its other branches read tables whose entry 15 is not hers). The CPU can pick her in Versus, also with one controller, where Character
 Select is Sparring's (`recomp_vs_cpu_active`), and she joins the CPU opponent
 pools in Story's random bouts (`story_roster.c`, `0x692b84`'s last spare byte,
 clearing stage-9/0 scene ids `0x15` and `0x5d` on bouts that draw her),
@@ -1674,8 +1700,11 @@ costume outside `0x8a388c` via `cpu_costume.c` so Zack's slot stays clean).
 Zack's unlock count for her, single-play usage counters (`0xc48c0`, `0xc8040`)
 save her plays separately, and unlock awards (`0xdc100`..`0xdc640`) check only whether the
 player picked her so beating her as a CPU opponent still awards the player's
-unlocks. These opponent-pool hooks are covered by unit tests and have not yet
-been played live in every ladder mode. The Sparring dummy (`0x28a110`, `0x28a8d0`, `0x97c90`, `0x292050`) receives her
+unlocks. The three Time Attack and Tag Battle pickers are only reached by tail
+jumps from `battle_select_next_opponent` (`0xcced0`), past the manual lookup, so
+`stage_select.c`'s hook there calls `recomp_christie_select_opponent`. Tag Battle's
+fixed pairs (`0x8a3acd == 0`) leave her out when the player picked her, as they
+do every fighter the player picked. The Sparring dummy (`0x28a110`, `0x28a8d0`, `0x97c90`, `0x292050`) receives her
 converted DOA3 dummy actions, 14 combos and menu labels from `dummy.bin`,
 enabling her as a Sparring dummy and in Random (older imports without
 `dummy.bin` keep the player-only restriction).
@@ -1855,7 +1884,7 @@ there, so the rows show no arrows.
 The settings read and write the launchers'
 `private/launcher.json` (`pc_settings_store.cpp`; `run_game.py` names it in
 `RECOMP_LAUNCHER_SETTINGS`), keeping every key they do not own; Unlocks,
-Dedication, the life bar, the fight HUD, frame data, hold feedback, hit voices, the KO replay, the three
+Dedication, Stage Select, the life bar, the fight HUD, frame data, hold feedback, hit voices, the KO replay, the three
 volume rows and the display mode apply at once, as do CPU Costumes and the Free
 Camera offline (both are off while logged on to DOA ONLINE), and the others at
 the next launch. The Audio category's **Music Volume**, **S.E. Volume** and

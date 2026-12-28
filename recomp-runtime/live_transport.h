@@ -156,6 +156,11 @@ void recomp_live_transport_session_end(void);
 /* Each run of a session frame starts here, so a frame run again replays all
    it first received, however many rewinds have reached it. */
 void recomp_live_transport_frame_begin(void);
+/* A rewind was cut short or ended before reaching the old frontier: put every
+   logged datagram from frames after `frame` back at the front of the guest
+   queue in order (dropping oldest first if the queue is full) so the game does
+   not lose messages already popped without evicting newer unread packets. */
+void recomp_live_transport_restore_after(uint32_t frame);
 /* The other player left or went quiet and this console owns the session (host
    or migrating slot-0 successor): queue the game's type-6 player-left datagram
    locally with their XUID so this side removes them from g_session_players,

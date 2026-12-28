@@ -1,10 +1,11 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "christie_internal.h"
 
-extern void sub_00013DF0(void);
+extern void sub_000140D0(void);
 extern void sub_000149A0(void);
 extern void sub_00016320(void);
 extern void sub_00017E50(void);
+extern void sub_00018C50(void);
 extern void sub_0001A5B0(void);
 extern void sub_00021420(void);
 extern void sub_00021430(void);
@@ -19,10 +20,8 @@ extern void sub_00097C90(void);
 extern void sub_000C3F70(void);
 extern void sub_000C48C0(void);
 extern void sub_000C4900(void);
-extern void sub_000C7410(void);
-extern void sub_000C7770(void);
 extern void sub_000C8040(void);
-extern void sub_000CA010(void);
+extern void sub_000CCED0(void);
 extern void sub_000D3E60(void);
 extern void sub_000D46F0(void);
 extern void sub_000D50D0(void);
@@ -166,8 +165,17 @@ static void stats_loss(void) { with_index(sub_00025710, christie.enabled, NO_REC
 static void stats_draw(void) { with_index(sub_00025850, christie.enabled, NO_RECORD); }
 static void bank_file(void) { with_index(sub_000D46F0, christie.enabled && christie.sound_bank, BANK_INDEX); }
 static void bank_preload(void) { with_index(sub_000D60A0, christie.enabled && christie.sound_bank, BANK_INDEX); }
-static void ai_reply(void) { with_index(sub_00013DF0, christie.enabled, NO_RECORD); }
+static void ai_reply(void) { with_index(sub_000140D0, christie.enabled, NO_RECORD); }
 static void ai_comeback(void) { with_index(sub_000149A0, christie.enabled, NO_RECORD); }
+
+/* Its other branches read more per-stat tables, whose entry 15 is not hers. */
+static void ai_neutral(void)
+{
+    const bool downed = christie.enabled &&
+        *recomp_memory(*recomp_memory_u32(AI_OPPONENT) + MOTION_CLASS, 1u) == CLASS_DOWNED;
+    with_index(sub_00018C50, downed, NO_RECORD);
+}
+
 static void apply_tag_patch(uint32_t slot, uint32_t patch)
 {
     const uint32_t mot_index = *recomp_memory_u32(FIGHTER_MOT_INDEX + slot * 4u);
@@ -335,7 +343,7 @@ static void match_plays(void)
     }
 }
 
-static void time_attack_select(void)
+static void time_attack_pool(void)
 {
     uint8_t *end = recomp_memory(TIME_ATTACK_POOL + 14u, 2u);
     const bool known = *recomp_memory(TIME_ATTACK_POOL, 1u) == 0u &&
@@ -344,7 +352,6 @@ static void time_attack_select(void)
         end[0] = christie.enabled ? CHRISTIE : 0xffu;
         end[1] = christie.enabled ? 0xffu : 0u;
     }
-    sub_000CA010();
 }
 
 static void shuffle_opponents(void)
@@ -385,11 +392,11 @@ static void shuffle_opponents(void)
     kernel_return_caller_cleanup(0u);
 }
 
-static void tag_ladder_select(RecompFunction select, bool mode7)
+static void tag_ladder_select(bool mode7)
 {
     const bool pending = christie.enabled && *recomp_memory(OPPONENT_INDEX, 1u) == 0u &&
         *recomp_memory(OPPONENT_LIST_PENDING, 1u) == 1u;
-    select();
+    sub_000CCED0();
     if (!pending) return;
     const bool random_pairs = !mode7 || *recomp_memory(TAG_RANDOM_PAIRS, 1u) != 0u;
     const uint32_t human_side = *recomp_memory(SIDE_SETUP, 1u) != 1u ? 1u : 0u;
@@ -431,8 +438,16 @@ static void tag_ladder_select(RecompFunction select, bool mode7)
     }
 }
 
-static void time_attack_tag_select(void) { tag_ladder_select(sub_000C7770, false); }
-static void tag_battle_select(void) { tag_ladder_select(sub_000C7410, true); }
+void recomp_christie_select_opponent(void)
+{
+    const uint8_t mode = *recomp_memory(BATTLE_MODE, 1u);
+    if (mode == 7u || (mode == 4u && *recomp_memory(TAG_MATCH, 1u) != 0u)) {
+        tag_ladder_select(mode == 7u);
+        return;
+    }
+    if (mode == 4u) time_attack_pool();
+    sub_000CCED0();
+}
 
 static const struct { uint32_t table; uint8_t motion_class; uint16_t move; } CONDITIONS[] = {
     {0x006a8a48u, 3, 0x136}, {0x006a8a48u, 3, 0x137}, {0x006a8a48u, 3, 0x11c}, {0x006a8a48u, 3, 0x100},
@@ -755,9 +770,6 @@ RecompFunction christie_lookup_combat(uint32_t guest_address)
     case SINGLE_PLAYS: return single_plays;
     case MATCH_PLAYS: return match_plays;
     case SHUFFLE_OPPONENTS: return shuffle_opponents;
-    case TIME_ATTACK_SELECT: return time_attack_select;
-    case TIME_ATTACK_TAG_SELECT: return time_attack_tag_select;
-    case TAG_BATTLE_SELECT: return tag_battle_select;
     case MOTION_LOAD: return motion_load;
     case PATCH_READY: return patch_ready;
     case TAG_PLAYS: return tag_plays;
@@ -780,6 +792,7 @@ RecompFunction christie_lookup_combat(uint32_t guest_address)
     case BANK_PRELOAD: return bank_preload;
     case AI_REPLY: return ai_reply;
     case AI_COMEBACK: return ai_comeback;
+    case AI_NEUTRAL: return ai_neutral;
     default: return NULL;
     }
 }

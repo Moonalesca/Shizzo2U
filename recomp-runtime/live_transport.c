@@ -874,14 +874,14 @@ static bool direct_stale(const LivePeer *peer)
 
 /* This side's session is over, but the opponent's still sends: the connection dropped as the
    match ended, and the tail's packets were lost. Say the last pads and the goodbye again, or
-   the opponent waits out its timeout and removes a player who is still connected. A side in
-   its next session waits at frame 0 for this one, and must not hear the old goodbye. */
+   the opponent waits out its timeout and removes a player who is still connected. */
 static void answer_ended(LivePeer *peer, const uint8_t *payload, size_t size)
 {
     const uint64_t now = netplay_now_ms();
     if (live.rollback_bound || peer->virtual_ina != live.ended_ina || live.ended_goodbye.size == 0u ||
         size < RECOMP_NETPLAY_HEADER_BYTES || get32(payload) != MAGIC ||
-        get32(payload + 4) == 0u || now >= live.ended_until_ms || now < live.ended_next_ms)
+        get32(payload + 34) != get32(live.ended_goodbye.data + 4) ||
+        now >= live.ended_until_ms || now < live.ended_next_ms)
         return;
     live.ended_next_ms = now + 100u;
     if (live.ended_pads.size != 0u) peer_send(peer, live.guest_port, live.ended_pads.data, live.ended_pads.size);
@@ -1980,12 +1980,9 @@ static void rollback_send(const RecompNetplay *net, const uint8_t *packet, size_
     if (!live.rollback_bound || size > RECOMP_NETPLAY_MAX_PACKET) return;
     live.ended_until_ms = netplay_now_ms() + LIVE_ENDED_MS;
     if (size >= 4u && get32(packet) != SPANS_MAGIC) {
-        const bool pads = get32(packet) == MAGIC;
-        LiveRollbackPacket *kept = pads ? &live.ended_pads : &live.ended_goodbye;
-        if (pads || size >= kept->size) { /* a D2EN's copy without its reason does not replace it */
-            memcpy(kept->data, packet, size);
-            kept->size = (uint16_t)size;
-        }
+        LiveRollbackPacket *kept = get32(packet) == MAGIC ? &live.ended_pads : &live.ended_goodbye;
+        memcpy(kept->data, packet, size);
+        kept->size = (uint16_t)size;
     }
     LivePeer *peer = peer_for_send(live.rollback_ina);
     if (peer == NULL) return;
@@ -2092,6 +2089,30 @@ void recomp_live_transport_frame_begin(void)
     /* Shown frames never replay, so without this a second rewind to the frame
        last replayed would resume past what the first run handed out. */
     live.replay_frame = UINT32_MAX;
+}
+
+void recomp_live_transport_restore_after(uint32_t frame)
+{
+    if (live.log_head == 0u) return;
+    const uint32_t count = live.log_head < LIVE_RECV_LOG ? live.log_head : LIVE_RECV_LOG;
+    const uint32_t first = live.log_head < LIVE_RECV_LOG ? 0u : live.log_head % LIVE_RECV_LOG;
+    /* Walk newest to oldest so prepending preserves order and a full guest queue
+       drops the oldest restored entries instead of evicting newer unread packets. */
+    for (uint32_t i = count; i > 0u; --i) {
+        const uint32_t slot = (first + i - 1u) % LIVE_RECV_LOG;
+        LiveLogEntry *entry = &live.log[slot];
+        if (entry->size == 0u || entry->frame <= frame) continue;
+        if (live.guest_count < LIVE_GUEST_QUEUE) {
+            live.guest_head = (uint16_t)((live.guest_head + LIVE_GUEST_QUEUE - 1u) % LIVE_GUEST_QUEUE);
+            ++live.guest_count;
+            LiveGuestPacket *dest = &live.guest[live.guest_head];
+            dest->virtual_ina = entry->virtual_ina;
+            dest->port = entry->port;
+            dest->size = entry->size;
+            memcpy(dest->data, live.log_data[slot], entry->size);
+        }
+        entry->size = 0u;
+    }
 }
 
 void recomp_live_transport_session_begin(void)

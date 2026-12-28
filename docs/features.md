@@ -77,8 +77,10 @@ Everything the native PC port adds or changes, in detail. See the
 
 - **Xbox-like 60 fps pacing.** Frames flip on the next refresh as on the Xbox,
   holding 60 fps even on heavy rain stages at 4K.
-- **VRR (`Off` / `On`).** Intended for G-SYNC and FreeSync displays; causes
-  tearing on fixed-refresh displays.
+- **VRR (`Off` / `On`).** For G-SYNC and FreeSync displays. At or above
+  the reported refresh rate the presenter stops requesting mid-refresh
+  flips. Leave VRR off on fixed-refresh displays to avoid tearing below
+  that rate.
 - **High-FPS interpolation (`60` / `120` / `180` / `240` fps).** Off at `60`.
   Higher rates render interpolated sub-frames in the presenter (cameras, rigid
   and skinned transforms, CPU-deformed cloth and hair vertices, programmable
@@ -227,6 +229,14 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   intro/win poses with subtitles, but no pair tag throws. Her life-bar face is
   made from her Character Select icon. Delete `private/christie` to remove her.
 - **Stage Select additions and alternate variants.**
+  - **Wide Hero layout:** One wide card shows the highlighted stage live, with
+    its neighbours at the edges and every stage in a filmstrip below. Offline,
+    holding Left or Right scrolls 12 stages a second. Set **Stage Select** to
+    **Original** in the launcher's **Gameplay** page or **PC SETTINGS** >
+    **Gameplay** for the game's own strip. `RECOMP_STAGE_SELECT=classic` or
+    `shattered` (a glass-shard grid, offline) overrides the setting for a run;
+    in `shattered`, **Up / Down** move between stages, **Y** cycles variants and
+    **X** jumps to **Random**.
   - **All stages in Tag and Team Battle:** Every stage (all 21 regular stages
     plus **The Miyama**) is selectable in offline and online Tag and Team
     Battle, and included in Tag / Team Battle rematch rotations, Random draws,
@@ -238,7 +248,9 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
     Gardens** (day / night), **The Great Opera** (fire / calm) or **The White
     Storm** (clear / snowing, with or without the snowman) offline or online.
   - **Default to Random:** Stage Select starts on **Random** in all modes
-    unless **Remember Picks** restores a previous offline pick.
+    unless **Remember Picks** restores a previous offline pick. Offline, the
+    background tours every stage while the cursor rests on **Random**, a new one
+    about every five seconds; the stage you get is still drawn when you confirm.
 - **Unlocks without touching your save.** **Unlocks: Everything** (default)
   offers every character, costume and mode while your profile only saves what
   you genuinely earn. Switching to **Earn** returns to your earned progress.
@@ -476,8 +488,8 @@ saved `private/launcher.json` settings.
   ISO starts the build automatically), **Video**
   (Resolution, Display Mode, Aspect Ratio, Frame Rate, MSAA, SMAA, Sharpening,
   Ambient Occlusion, Lighting), **Audio** (Output, Hit Voices), **Gameplay**
-  (Intro Movies, Unlocks, CPU Costumes, Dedication Card, Free Camera,
-  Swimsuits, Start In Favorite, Import Costumes, Texture Dump, Keyboard Player,
+  (Intro Movies, Unlocks, CPU Costumes, Dedication Card, Stage Select,
+  Free Camera, Swimsuits, Start In Favorite, Import Costumes, Texture Dump, Keyboard Player,
   Import DOA3 Christie), and **Updates** (Release Check, Check at Startup).
 - **Linux and macOS parity:** both launchers mirror the Windows pages and add
   **Video > VRR**, **Audio > Import DOA4 Voices**, **Gameplay > Key Bindings**,
@@ -523,6 +535,7 @@ profile).
 | | Intro Movies | Play, Skip | Next launch |
 | | Dedication | Show, Hide | Immediately |
 | | Remember Picks | Off, On | Immediately offline (after DOA ONLINE if online) |
+| | Stage Select | Wide Hero, Original | Immediately |
 | | Costumes & Christie | Import Disc: pick your DOA3 or DOA4 disc image (Christie needs a Japanese or European DOA3 disc) | Next launch, which imports them first |
 | **HUD** | Life Bar | Default, 16 colours, Custom | Immediately |
 | | Fight HUD | Original, Damage, Stun Meter, Both | Immediately |

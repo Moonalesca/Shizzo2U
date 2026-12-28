@@ -125,6 +125,24 @@ class DiscoveryTests(unittest.TestCase):
                 self.root, reference_iso=reference_iso, needed=needed, steam_home=steam_home
             )
 
+    def test_an_ineligible_extracted_doa3_folder_does_not_hide_the_images_in_it(self):
+        usa = self.base / "roms" / "DOA3"
+        make_doa3_folder(usa)
+        beside, below = usa / "doa3_jp.iso", usa / "more" / "doa3_eu.iso"
+        below.parent.mkdir()
+        for image in (beside, below):
+            make_doa3_iso(image)
+            with patch.object(optional_discs, "_doa3_supports_christie",
+                              side_effect=lambda p: Path(p).resolve() == image.resolve()), \
+                    patch("optional_discs._extra_volume_roots", return_value=[]), \
+                    patch("optional_discs.on_steamos", return_value=False), \
+                    patch("optional_discs.Path.home", return_value=self.home):
+                found = optional_discs.discover_discs(
+                    self.root, reference_iso=usa / "disc2.iso", needed=("doa3",), doa3_require_christie=True
+                )
+            self.assertEqual(found, {"doa3": image.resolve()})
+            image.unlink()
+
     def test_finds_doa3_and_doa4_beside_and_in_sibling_folders_of_disc2(self):
         xbox = self.base / "roms" / "Xbox"
         x360 = self.base / "roms" / "Xbox360"
@@ -396,63 +414,172 @@ class ImportAndCliTests(unittest.TestCase):
             plan = {entry["id"]: entry for entry in optional_discs.plan_optional_discs(self.root)}
         self.assertIn("christie", plan["doa3"]["missing"])
         self.assertIn("Christie", plan["doa3"]["summary"])
+        self.assertIn("Japan 3.1/Europe 3.2", plan["doa3"]["summary"])
         self.assertNotIn("christie-slopes", plan["doa4"]["missing"])
 
-        run = Mock(return_value=0)
-        optional_discs.import_optional_assets(self.root, {"doa3": doa3, "doa4": doa4}, run=run, output=io.StringIO())
-        calls = [c.args[0][1:] for c in run.call_args_list]
-        self.assertEqual(calls, [
-            [str(self.root / "tools" / "import_soundtrack.py"), str(doa3)],
-            [str(self.root / "tools" / "import_christie.py"), str(doa3),
-             "--disc", str(self.root / "private" / "play-disc"), "--doa4", str(doa4)],
-            [str(self.root / "tools" / "import_soundtrack.py"), str(doa4)],
-            [str(self.root / "tools" / "import_doa4_voices.py"), str(doa4)],
-        ])
+        with patch.object(optional_discs, "_doa3_supports_christie", return_value=True):
+            run = Mock(return_value=0)
+            optional_discs.import_optional_assets(self.root, {"doa3": doa3, "doa4": doa4}, run=run, output=io.StringIO())
+            calls = [c.args[0][1:] for c in run.call_args_list]
+            self.assertEqual(calls, [
+                [str(self.root / "tools" / "import_soundtrack.py"), str(doa3)],
+                [str(self.root / "tools" / "import_christie.py"), str(doa3),
+                 "--disc", str(self.root / "private" / "play-disc"), "--doa4", str(doa4)],
+                [str(self.root / "tools" / "import_soundtrack.py"), str(doa4)],
+                [str(self.root / "tools" / "import_doa4_voices.py"), str(doa4)],
+            ])
 
-        # Existing DOA3-only Christie install (without edges.bin) upgrades when DOA4 is later supplied;
-        # an older install missing pair-throw files still requests both Christie and slope-throw upgrades.
-        christie_dir = self.root / "private" / "christie"
-        christie_dir.mkdir(parents=True)
-        for name in ("christie.bin", "voice.afs", "cos00.xpr"):
-            (christie_dir / name).write_bytes(b"data")
-        (self.root / "jukebox" / "doa4").mkdir(parents=True, exist_ok=True)
-        (self.root / "jukebox" / "doa4" / "tracks.txt").write_text("#title\tDOA4\n", encoding="utf-8")
-        voices = self.root / "private" / "doa4-voice-all"
-        (voices / "kas" / "selections").mkdir(parents=True, exist_ok=True)
-        (voices / "kas" / "selections" / "kas_HIT_LV1_01.wav").write_bytes(b"RIFF")
-        (voices / optional_discs.DOA4_VOICES_RECEIPT).write_text(
-            json.dumps({"fighters": list(optional_discs._DEFAULT_DOA4_FIGHTERS)}) + "\n", encoding="utf-8"
-        )
-        with patch("optional_discs.discover_discs", return_value={}):
-            legacy_plan = {entry["id"]: entry for entry in optional_discs.plan_optional_discs(self.root)}
-        self.assertIn("christie", legacy_plan["doa3"]["missing"])
-        self.assertEqual(legacy_plan["doa4"]["missing"], ["christie-slopes"])
-        for name in ("tag_ch.mot", "tag_hc.mot", "helena_cameras.bin"):
-            (christie_dir / name).write_bytes(b"data")
+            # Existing DOA3-only Christie install (without edges.bin) upgrades when DOA4 is later supplied;
+            # an older install missing pair-throw files still requests both Christie and slope-throw upgrades.
+            christie_dir = self.root / "private" / "christie"
+            christie_dir.mkdir(parents=True)
+            for name in ("christie.bin", "voice.afs", "cos00.xpr"):
+                (christie_dir / name).write_bytes(b"data")
+            (self.root / "jukebox" / "doa4").mkdir(parents=True, exist_ok=True)
+            (self.root / "jukebox" / "doa4" / "tracks.txt").write_text("#title\tDOA4\n", encoding="utf-8")
+            voices = self.root / "private" / "doa4-voice-all"
+            (voices / "kas" / "selections").mkdir(parents=True, exist_ok=True)
+            (voices / "kas" / "selections" / "kas_HIT_LV1_01.wav").write_bytes(b"RIFF")
+            (voices / optional_discs.DOA4_VOICES_RECEIPT).write_text(
+                json.dumps({"fighters": list(optional_discs._DEFAULT_DOA4_FIGHTERS)}) + "\n", encoding="utf-8"
+            )
+            with patch("optional_discs.discover_discs", return_value={}):
+                legacy_plan = {entry["id"]: entry for entry in optional_discs.plan_optional_discs(self.root)}
+            self.assertIn("christie", legacy_plan["doa3"]["missing"])
+            self.assertEqual(legacy_plan["doa4"]["missing"], ["christie-slopes"])
+            for name in ("tag_ch.mot", "tag_hc.mot", "helena_cameras.bin"):
+                (christie_dir / name).write_bytes(b"data")
 
-        # An outdated christie.bin is imported again, with the remembered DOA4 disc for her slope throws.
-        self.assertIn("christie", optional_discs.missing_assets(self.root, "doa3"))
-        refresh = Mock(return_value=0)
-        optional_discs._import_christie(self.root, doa3, refresh, {"doa3": doa3})
-        self.assertEqual(refresh.call_args.args[0][-2:], ["--doa4", str(doa4.resolve())])
-        with patch.object(Path, "read_bytes", side_effect=PermissionError):
-            self.assertTrue(optional_discs._christie_current(self.root))
-        current = hashlib.sha256(b"data").hexdigest()
-        for results in ("RESULTS", "RESULTS_DOA4"):
-            with patch.dict(getattr(import_christie, results), {"christie.bin": current}):
-                self.assertNotIn("christie", optional_discs.missing_assets(self.root, "doa3"))
+            # An outdated christie.bin is imported again, with the remembered DOA4 disc for her slope throws.
+            self.assertIn("christie", optional_discs.missing_assets(self.root, "doa3"))
+            refresh = Mock(return_value=0)
+            optional_discs._import_christie(self.root, doa3, refresh, {"doa3": doa3})
+            self.assertEqual(refresh.call_args.args[0][-2:], ["--doa4", str(doa4.resolve())])
+            with patch.object(Path, "read_bytes", side_effect=PermissionError):
+                self.assertTrue(optional_discs._christie_current(self.root))
+            current = hashlib.sha256(b"data").hexdigest()
+            for results in ("RESULTS", "RESULTS_DOA4"):
+                with patch.dict(getattr(import_christie, results), {"christie.bin": current}):
+                    self.assertNotIn("christie", optional_discs.missing_assets(self.root, "doa3"))
 
-        with patch("optional_discs.discover_discs", return_value={}):
-            plan2 = {entry["id"]: entry for entry in optional_discs.plan_optional_discs(self.root)}
-        self.assertEqual(plan2["doa4"]["missing"], ["christie-slopes"])
+            with patch("optional_discs.discover_discs", return_value={}):
+                plan2 = {entry["id"]: entry for entry in optional_discs.plan_optional_discs(self.root)}
+            self.assertEqual(plan2["doa4"]["missing"], ["christie-slopes"])
 
-        run2 = Mock(return_value=0)
-        optional_discs.import_optional_assets(self.root, {"doa4": doa4}, run=run2, output=io.StringIO())
-        self.assertEqual(
-            [c.args[0][1:] for c in run2.call_args_list],
-            [[str(self.root / "tools" / "import_christie.py"), str(doa3.resolve()),
-              "--doa4", str(doa4), "--disc", str(self.root / "private" / "play-disc")]],
-        )
+            run2 = Mock(return_value=0)
+            optional_discs.import_optional_assets(self.root, {"doa4": doa4}, run=run2, output=io.StringIO())
+            self.assertEqual(
+                [c.args[0][1:] for c in run2.call_args_list],
+                [[str(self.root / "tools" / "import_christie.py"), str(doa3.resolve()),
+                  "--doa4", str(doa4), "--disc", str(self.root / "private" / "play-disc")]],
+            )
+
+    def test_doa3_usa_disc_skips_christie_with_notice_and_imports_other_assets(self):
+        (self.root / "tools").mkdir(exist_ok=True)
+        (self.root / "tools" / "import_christie.py").write_text("# stub\n", encoding="utf-8")
+        (self.root / "tools" / "import_doa3_costumes.py").write_text("# stub\n", encoding="utf-8")
+        (self.root / "private" / "play-disc").mkdir(parents=True, exist_ok=True)
+        (self.root / "private" / "play-disc" / "DOA2.xbe").write_bytes(b"XBEH")
+        doa3_usa = self.base / "doa3_usa.iso"
+        doa3_jp = self.base / "doa3_jp.iso"
+        make_doa3_iso(doa3_usa)
+        make_doa3_iso(doa3_jp)
+
+        def run_usa(cmd):
+            if cmd[1].endswith("import_doa3_costumes.py"):
+                return fake_doa3_costume_import(cmd)
+            if cmd[1].endswith("import_soundtrack.py"):
+                album = self.root / "jukebox" / "doa3"
+                album.mkdir(parents=True, exist_ok=True)
+                (album / "tracks.txt").write_text("#title\tDOA3\n", encoding="utf-8")
+                return 0
+            raise AssertionError(f"unexpected command: {cmd}")
+
+        out = io.StringIO()
+        eligible = {doa3_jp.resolve()}
+        with patch.object(optional_discs, "_doa3_supports_christie", side_effect=lambda p: Path(p).resolve() in eligible):
+            optional_discs.import_optional_assets(self.root, {"doa3": doa3_usa}, run=run_usa, output=out)
+            text = out.getvalue()
+            self.assertIn("Skipping playable Christie", text)
+            self.assertIn("Japan (3.1) or Europe (3.2)", text)
+            self.assertNotIn("exited with", text)
+            self.assertTrue(optional_discs._has_doa3_costumes(self.root))
+            self.assertEqual(optional_discs.remembered_discs(self.root, needed=("doa3",)).get("doa3"), doa3_usa.resolve())
+
+            # Supplying a Japan/Europe DOA3 disc later imports Christie and replaces doa3_source.
+            jp_run = Mock(return_value=0)
+            jp_out = io.StringIO()
+            optional_discs.import_optional_assets(self.root, {"doa3": doa3_jp}, run=jp_run, output=jp_out)
+            self.assertEqual(
+                [c.args[0][1:] for c in jp_run.call_args_list],
+                [[str(self.root / "tools" / "import_christie.py"), str(doa3_jp),
+                  "--disc", str(self.root / "private" / "play-disc")]],
+            )
+            self.assertEqual(optional_discs.remembered_discs(self.root, needed=("doa3",)).get("doa3"), doa3_jp.resolve())
+
+            # Remembering a USA disc later never downgrades a Christie-capable doa3_source.
+            optional_discs.remember_discs(self.root, {"doa3": doa3_usa.resolve()})
+            self.assertEqual(optional_discs.remembered_discs(self.root, needed=("doa3",)).get("doa3"), doa3_jp.resolve())
+
+    def test_plan_and_prompt_require_christie_capable_doa3_when_only_christie_missing(self):
+        (self.root / "tools").mkdir(exist_ok=True)
+        (self.root / "tools" / "import_christie.py").write_text("# stub\n", encoding="utf-8")
+        (self.root / "tools" / "import_doa3_costumes.py").write_text("# stub\n", encoding="utf-8")
+        (self.root / "jukebox" / "doa3").mkdir(parents=True, exist_ok=True)
+        (self.root / "jukebox" / "doa3" / "tracks.txt").write_text("#title\tDOA3\n", encoding="utf-8")
+        fake_doa3_costume_import(["--out", str(self.root / "mods")])
+
+        roms = self.base / "roms"
+        disc2 = roms / "disc2.iso"
+        doa3_usa = roms / "doa3.iso"
+        doa3_jp = roms / "doa3_jp.iso"
+        make_doa2u_iso(disc2)
+        make_doa3_iso(doa3_usa)
+        optional_discs.remember_discs(self.root, {"doa3": doa3_usa.resolve()})
+
+        eligible = {doa3_jp.resolve()}
+        with patch("optional_discs._extra_volume_roots", return_value=[]), \
+                patch("optional_discs.on_steamos", return_value=False), \
+                patch("optional_discs.Path.home", return_value=self.base / "empty_home"), \
+                patch.object(optional_discs, "_doa3_supports_christie", side_effect=lambda p: Path(p).resolve() in eligible):
+            # Only USA 3.0 exists: when only Christie is missing, plan leaves DOA3 unfound instead of picking USA 3.0.
+            plan_usa = {e["id"]: e for e in optional_discs.plan_optional_discs(self.root, reference_iso=disc2)}
+            self.assertEqual(plan_usa["doa3"]["missing"], ["christie"])
+            self.assertIsNone(plan_usa["doa3"]["found"])
+
+            # Once a JP/EU DOA3 ISO is present beside Disc 2, plan skips USA 3.0 and finds JP/EU.
+            make_doa3_iso(doa3_jp)
+            plan_jp = {e["id"]: e for e in optional_discs.plan_optional_discs(self.root, reference_iso=disc2)}
+            self.assertEqual(plan_jp["doa3"]["found"], str(doa3_jp.resolve()))
+
+            # Interactive prompt: when only Christie is missing, USA 3.0 is rejected and JP/EU is accepted.
+            christie_only_plan = [{
+                "id": "doa3", "title": "Dead or Alive 3",
+                "summary": "DOA3 soundtrack, DOA3 costumes, and playable Christie (Japan 3.1/Europe 3.2 only)",
+                "imported": False, "missing": ["christie"], "found": None, "source": None,
+            }]
+            out = io.StringIO()
+            answers = iter(["a", str(doa3_usa), "a", str(doa3_jp)])
+            selected = optional_discs.prompt_missing_discs(
+                christie_only_plan, input_fn=lambda _p: next(answers), output=out
+            )
+            self.assertEqual(selected, {"doa3": doa3_jp.resolve()})
+            self.assertIn("Japan (3.1) or Europe (3.2)", out.getvalue())
+
+            # Interactive prompt: when soundtrack/costumes are also missing, USA 3.0 is accepted with an explicit note.
+            full_plan = [{
+                "id": "doa3", "title": "Dead or Alive 3",
+                "summary": "DOA3 soundtrack, DOA3 costumes, and playable Christie (Japan 3.1/Europe 3.2 only)",
+                "imported": False, "missing": ["ost", "christie", "costumes"], "found": None, "source": None,
+            }]
+            out2 = io.StringIO()
+            answers2 = iter(["a", str(doa3_usa)])
+            selected2 = optional_discs.prompt_missing_discs(
+                full_plan, input_fn=lambda _p: next(answers2), output=out2
+            )
+            self.assertEqual(selected2, {"doa3": doa3_usa.resolve()})
+            self.assertIn("soundtrack and costumes", out2.getvalue())
+            self.assertIn("Japan (3.1) or Europe (3.2)", out2.getvalue())
 
     def test_import_doa4_costumes_when_script_exists_and_upgrades_after_christie(self):
         (self.root / "tools").mkdir(exist_ok=True)

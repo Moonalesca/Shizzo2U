@@ -19,6 +19,7 @@ import uuid
 
 from optional_discs import (
     OPTIONAL_DISCS,
+    _disc_can_import_any,
     disc_partially_imported,
     discover_discs,
     ensure_numpy,
@@ -718,8 +719,12 @@ def resolve_optional_discs(args):
                 selected[entry["id"]] = Path(entry["found"])
         needed = [disc_id for disc_id in missing_by_id if disc_id not in selected]
         if needed:
-            for disc_id, resolved in remembered_discs(ROOT, needed=needed).items():
-                selected[disc_id] = resolved
+            remembered = remembered_discs(ROOT, needed=needed)
+            for disc_id, resolved in remembered.items():
+                # Skip a remembered DOA3 USA (3.0) disc when only playable Christie is missing
+                # so future --update runs do not repeatedly retry a doomed Christie import.
+                if _disc_can_import_any(disc_id, resolved, missing_by_id[disc_id]):
+                    selected[disc_id] = resolved
             # For upgrades from older installs that already imported part of a disc
             # (e.g. DOA3 music or Christie before DOA3 disc costumes existed), locate
             # that disc non-interactively without auto-importing unrelated optional discs.
@@ -727,15 +732,20 @@ def resolve_optional_discs(args):
                 spec["id"] for spec in OPTIONAL_DISCS
                 if spec["id"] in missing_by_id
                 and spec["id"] not in selected
+                and spec["id"] not in remembered
                 and disc_partially_imported(ROOT, spec["id"])
             ]
             if partial_needed:
                 ref_iso = saved_game_source(ROOT)
+                discover_kwargs = {}
+                if missing_by_id.get("doa3") == ["christie"]:
+                    discover_kwargs["doa3_require_christie"] = True
                 for disc_id, resolved in discover_discs(
-                    ROOT, reference_iso=ref_iso, needed=partial_needed
+                    ROOT, reference_iso=ref_iso, needed=partial_needed, **discover_kwargs
                 ).items():
-                    selected[disc_id] = resolved
-                    print(f"Found {disc_id.upper()} disc: {resolved}", flush=True)
+                    if _disc_can_import_any(disc_id, resolved, missing_by_id[disc_id]):
+                        selected[disc_id] = resolved
+                        print(f"Found {disc_id.upper()} disc: {resolved}", flush=True)
         return selected
     auto_search = (
         args.iso is not None
