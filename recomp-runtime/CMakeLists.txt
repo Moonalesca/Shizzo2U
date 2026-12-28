@@ -879,12 +879,19 @@ add_test(NAME recomp-runtime-netplay-profile COMMAND recomp_netplay_profile_test
 
 # Native Xbox Live's transport: the game's socket, the matchmaker and every
 # peer share one socket, and a bound rollback session rides the same route.
-add_executable(recomp_live_transport_test netplay.c netplay_names.c rollback.c live_transport.c
-    live_game_datagram.c live_transport_test.c)
+add_executable(recomp_live_transport_test netplay.c netplay_names.c rollback.c live_transport.c live_portmap.c
+    live_portmap_net.c live_portmap_upnp.c live_game_datagram.c live_transport_test.c)
 if(WIN32)
-    target_link_libraries(recomp_live_transport_test PRIVATE ws2_32 bcrypt)
+    target_link_libraries(recomp_live_transport_test PRIVATE ws2_32 bcrypt iphlpapi)
 endif()
 add_test(NAME recomp-runtime-live-transport COMMAND recomp_live_transport_test)
+
+# Automatic UDP port mapping (PCP -> NAT-PMP -> UPnP IGD) over loopback stubs.
+add_executable(recomp_live_portmap_test live_portmap.c live_portmap_net.c live_portmap_upnp.c live_portmap_test.c)
+if(WIN32)
+    target_link_libraries(recomp_live_portmap_test PRIVATE ws2_32 bcrypt iphlpapi)
+endif()
+add_test(NAME recomp-runtime-live-portmap COMMAND recomp_live_portmap_test)
 
 # Ed25519 and SHA-512 against RFC 8032's vectors, which the Live identity signs with.
 add_executable(recomp_ed25519_test ed25519.c ed25519_test.c)
@@ -1449,7 +1456,7 @@ if(RECOMP_PROGRAM_DIR)
     endif()
     set(_runner_libraries recomp_kernel recomp_xbe recomp_audio recomp_portable_math opus)
     if(WIN32)
-        list(APPEND _runner_libraries dbghelp user32 winmm ws2_32 ${RECOMP_MEDIA_FOUNDATION})
+        list(APPEND _runner_libraries dbghelp user32 winmm ws2_32 iphlpapi ${RECOMP_MEDIA_FOUNDATION})
     endif()
     # The presenter only lends its headers here; each runner links its own.
     target_link_libraries(recomp_runner_objects PRIVATE ${_runner_libraries} recomp_d3d_presenter)
@@ -1496,5 +1503,5 @@ if(RECOMP_PROGRAM_DIR)
     # Xbox Live: the guest XOnline/XNet API and the one socket it shares with
     # the matchmaker and every peer (live_transport.c).
     target_sources(recomp_runner_objects PRIVATE live_xapi.c live_xapi_stats.c live_backend.c
-        live_transport.c live_game_datagram.c live_costumes.c live_tv.c live_tv_input.c live_tv_shadow.c live_tv_ui.c)
+        live_transport.c live_portmap.c live_portmap_net.c live_portmap_upnp.c live_game_datagram.c live_costumes.c live_tv.c live_tv_input.c live_tv_shadow.c live_tv_ui.c)
 endif()
