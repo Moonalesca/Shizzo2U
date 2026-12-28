@@ -1,9 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Synthetic checks for the disc view used by boot probes."""
+import contextlib
 from pathlib import Path
 import gzip
+import io
+import queue
 import sys
 import tempfile
+import threading
 import unittest
 import json
 import os
@@ -14,7 +18,7 @@ from extract_iso import private_pattern, redact_private
 from package_test import build_launchers
 from run_game import (doaxbv_disc, open_launcher, prepare_disc, rebuild_after_update, run, runner_path, saved_settings,
                       seed_hdd_cache, settings_env, suit_pack, swimsuit_env, swimsuits_enabled,
-                      sync_pending_doa3_costumes)
+                      sync_pending_doa3_costumes, sync_pending_doa4_extras)
 
 
 def runner(code, output=()):
@@ -926,6 +930,177 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 optional_discs.retry_doa3_costumes(root)
                 sync_pending_doa3_costumes(disc)
                 self.assertEqual(call.call_count, 2)
+
+    def test_sync_pending_doa4_extras_imports_from_remembered_disc_once(self):
+        from test_optional_discs import fake_doa4_costume_import, make_doa3_iso, make_doa4_iso
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "tools").mkdir(parents=True)
+            (root / "tools" / "import_doa4_costumes.py").write_text("# stub\n", encoding="utf-8")
+            (root / "tools" / "import_christie.py").write_text("# stub\n", encoding="utf-8")
+            disc = root / "private" / "play-disc"
+            (disc / "DOA2").mkdir(parents=True)
+            (disc / "DOA2" / "datahdd2.afs").write_bytes(b"AFS\0")
+            christie = root / "private" / "christie"
+            christie.mkdir(parents=True)
+            for name in ("christie.bin", "voice.afs", "cos00.cat", "cos00.xpr"):
+                (christie / name).write_bytes(b"data")
+            doa3 = root / "doa3.iso"
+            doa4 = root / "doa4.iso"
+            make_doa3_iso(doa3)
+            make_doa4_iso(doa4)
+            (root / "private" / "launcher.json").write_text(
+                json.dumps({"doa3_source": str(doa3), "doa4_source": str(doa4)}) + "\n",
+                encoding="utf-8",
+            )
+
+            def fake_call(cmd):
+                if Path(cmd[1]).name == "import_christie.py":
+                    (christie / "edges.bin").write_bytes(b"edges")
+                    return 0
+                return fake_doa4_costume_import(cmd)
+
+            with patch("run_game.ROOT", root), \
+                    patch("game_process.game_running", return_value=False), \
+                    patch("optional_discs._doa3_supports_christie", return_value=True), \
+                    patch("run_game.subprocess.call", side_effect=fake_call) as call:
+                sync_pending_doa4_extras(disc)
+                self.assertEqual(call.call_count, 2)
+                self.assertEqual([c.args[0][1:] for c in call.call_args_list], [
+                    [str(root / "tools" / "import_doa4_costumes.py"), str(doa4.resolve()),
+                     "--disc", str(disc), "--christie-dir", str(christie), "--out", str(root / "mods")],
+                    [str(root / "tools" / "import_christie.py"), str(doa3.resolve()),
+                     "--doa4", str(doa4.resolve()), "--disc", str(disc)],
+                ])
+                # Second launch skips once both DOA4 costume receipt and edges.bin exist.
+                sync_pending_doa4_extras(disc)
+                self.assertEqual(call.call_count, 2)
+
+            # A running sibling instance prevents writing mods/ or private/christie/.
+            (christie / "edges.bin").unlink()
+            with patch("run_game.ROOT", root), \
+                    patch("game_process.game_running", return_value=True), \
+                    patch("run_game.subprocess.call") as call:
+                sync_pending_doa4_extras(disc)
+                call.assert_not_called()
+
+            # A process-check OSError skips writes instead of aborting Play.
+            with patch("run_game.ROOT", root), \
+                    patch("game_process.game_running", side_effect=OSError("enum failed")), \
+                    patch("run_game.subprocess.call") as call:
+                sync_pending_doa4_extras(disc)
+                call.assert_not_called()
+
+    @contextlib.contextmanager
+    def play_root(self):
+        """A built game whose runner is a double; yields (root, lock attempts, patched Popen)."""
+        import game_process
+
+        real_lock = game_process.christie_install_lock
+        attempts = queue.Queue()
+
+        def signalled_lock(root):
+            attempts.put(threading.current_thread().name)
+            return real_lock(root)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "private/program").mkdir(parents=True)
+            selected = root / "private/import/game.input"
+            selected.parent.mkdir()
+            selected.write_bytes(b"synthetic input")
+            receipt = dict(recipe=dict(xbe_sha256="hash"), manifest_sha256="hash",
+                           ebp_count=0, runner_sha256="hash")
+            (root / "private/program/receipt.json").write_text(json.dumps(receipt))
+            with patch("run_game.ROOT", root), patch("run_game.selected_xbe", return_value=selected), \
+                    patch("run_game.program_manifest", return_value=("hash", 0)), \
+                    patch("run_game.sha256", return_value="hash"), \
+                    patch("game_process.christie_install_lock", signalled_lock), \
+                    patch("run_game.subprocess.Popen", side_effect=lambda *_a, **_k: runner(0)) as popen:
+                yield root, attempts, popen
+
+    def test_run_waits_for_christie_install_lock_before_spawning_runner(self):
+        from game_process import christie_install_lock
+
+        with self.play_root() as (root, attempts, popen):
+            spawned = threading.Event()
+            popen.side_effect = lambda *_a, **_k: spawned.set() or runner(0)
+            done = []
+            launcher = threading.Thread(target=lambda: done.append(run(1, isolated=True)))
+            with christie_install_lock(root):  # the unpatched lock, held as import_christie.py does
+                launcher.start()
+                try:
+                    attempts.get(timeout=10)
+                except queue.Empty:
+                    self.fail("run() never tried to take the install lock")
+                self.assertFalse(spawned.wait(timeout=0.5), "the runner started under a held install lock")
+            launcher.join(timeout=15)
+            self.assertEqual(done, [0])
+            self.assertTrue(spawned.is_set())
+
+    def test_run_starts_without_an_install_lock_it_cannot_take(self):
+        @contextlib.contextmanager
+        def unavailable(_root):
+            raise PermissionError("read-only folder")
+            yield
+
+        with self.play_root() as (_root, _attempts, popen), \
+                patch("game_process.christie_install_lock", unavailable), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(run(1, isolated=True), 0)
+            popen.assert_called_once()
+        self.assertIn("Import lock skipped: read-only folder", err.getvalue())
+
+        # Only the lock may fail quietly: a runner that cannot start still stops Play.
+        with self.play_root() as (root, _attempts, popen), contextlib.redirect_stderr(io.StringIO()) as err:
+            popen.side_effect = PermissionError("runner blocked")
+            with self.assertRaisesRegex(PermissionError, "runner blocked"):
+                run(1, isolated=True)
+            popen.side_effect = lambda *_a, **_k: runner(0)
+            self.assertEqual(run(1, isolated=True), 0)  # the failed start released the lock
+        self.assertEqual(err.getvalue(), "")
+
+    def test_overlapping_play_waits_for_the_first_ones_costumes(self):
+        from test_optional_discs import fake_doa4_costume_import, make_doa4_iso
+
+        with self.play_root() as (root, attempts, popen):
+            (root / "tools").mkdir()
+            (root / "tools/import_doa4_costumes.py").write_text("# stub\n", encoding="utf-8")
+            disc = root / "private/play-disc"
+            (disc / "DOA2").mkdir(parents=True)
+            (disc / "DOA2/datahdd2.afs").write_bytes(b"AFS\0")
+            (disc / "game.input").write_bytes(b"synthetic input")
+            make_doa4_iso(root / "doa4.iso")
+            (root / "private/launcher.json").write_text(json.dumps({"doa4_source": str(root / "doa4.iso")}))
+            publishing, release = threading.Event(), threading.Event()
+            events, codes = [], []
+
+            def publish(cmd):
+                events.append("publish")
+                publishing.set()
+                release.wait(timeout=30)
+                events.append("published")
+                return fake_doa4_costume_import(cmd)
+
+            popen.side_effect = lambda *_a, **_k: events.append("spawn") or runner(0)
+            plays = [threading.Thread(target=lambda: codes.append(run(1)), name=name) for name in ("first", "second")]
+            with patch("run_game.subprocess.call", side_effect=publish):
+                try:
+                    plays[0].start()
+                    self.assertTrue(publishing.wait(timeout=10))
+                    plays[1].start()
+                    while attempts.get(timeout=10) != "second":
+                        pass
+                    plays[1].join(timeout=0.5)
+                    self.assertEqual(events, ["publish"])
+                finally:
+                    release.set()
+                    for play in plays:
+                        if play.ident is not None:
+                            play.join(timeout=30)
+            self.assertEqual(codes, [0, 0])
+            # The second start finds the finished set, so it does not write mods/ again.
+            self.assertEqual(events, ["publish", "published", "spawn", "spawn"])
 
     def test_launcher_without_a_build_asks_for_the_iso(self):
         with tempfile.TemporaryDirectory() as folder:

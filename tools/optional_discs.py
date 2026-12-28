@@ -13,13 +13,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import struct
 import subprocess
 import sys
 import tempfile
 
 from disc_source import detect, open_source, resolve_disc_file
-from game_process import game_running
+from game_process import RUNNING_MESSAGE, costume_publish_guard, game_running
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -93,7 +94,8 @@ _CHRISTIE_PAIR_THROW_FILES = ("tag_ch.mot", "tag_hc.mot", "helena_cameras.bin")
 
 def _has_christie_core(root):
     out = Path(root) / "private" / "christie"
-    return all((out / name).is_file() for name in _CHRISTIE_CORE_FILES)
+    return (not (out / ".installing").exists()
+            and all((out / name).is_file() for name in _CHRISTIE_CORE_FILES))
 
 
 def _christie_current(root):
@@ -117,7 +119,11 @@ def _has_christie(root):
 
 
 def _has_christie_slope_throws(root):
-    if not _christie_available(root) or not _has_christie_core(root):
+    if not _christie_available(root):
+        return True
+    if (Path(root) / "private" / "christie" / ".installing").exists():
+        return False
+    if not _has_christie_core(root):
         return True
     return (Path(root) / "private" / "christie" / "edges.bin").is_file()
 
@@ -265,7 +271,12 @@ def _has_doa4_voices(root):
 
 
 def _import_soundtrack(root, disc_path, run, _all_discs=None):
-    return run([sys.executable, str(Path(root) / "tools" / "import_soundtrack.py"), str(disc_path)])
+    return run([
+        sys.executable,
+        str(Path(root) / "tools" / "import_soundtrack.py"),
+        "--soundtrack-only",
+        str(disc_path),
+    ])
 
 
 def _import_christie(root, disc_path, run, all_discs=None):
@@ -303,7 +314,7 @@ def _import_doa4_voices(root, disc_path, run, _all_discs=None, *, enable_voices=
     return code
 
 
-def _import_christie_slope_throws(root, disc_path, run, all_discs=None):
+def _import_christie_slope_throws(root, disc_path, run, all_discs=None, *, disc_dir=None):
     if not _christie_available(root) or _has_christie_slope_throws(root):
         return 0
     doa3 = (all_discs or {}).get("doa3")
@@ -321,8 +332,11 @@ def _import_christie_slope_throws(root, disc_path, run, all_discs=None):
         "--doa4",
         str(disc_path),
         "--disc",
-        str(_christie_disc_dir(root)),
+        str(disc_dir if disc_dir is not None else _christie_disc_dir(root)),
     ])
+
+
+PILLOW_VERSION = "11.2.1"
 
 
 def ensure_numpy(run):
@@ -339,6 +353,30 @@ def ensure_numpy(run):
     return True
 
 
+def ensure_pillow(run):
+    """Install a prebuilt Pillow wheel for DOA4 costume texture downscaling if needed."""
+    try:
+        import PIL
+        match = re.match(r"(\d+)\.(\d+)(?:\.(\d+))?", str(getattr(PIL, "__version__", "")))
+        version = tuple(int(part or 0) for part in match.groups()) if match else None
+    except ImportError:
+        version = None
+    if version is not None and version >= tuple(int(part) for part in PILLOW_VERSION.split(".")):
+        return True
+    print("Installing Pillow for DOA4 costumes...", flush=True)
+    if run([sys.executable, "-m", "pip", "install", "--only-binary", "pillow",
+            f"pillow>={PILLOW_VERSION}"]):
+        print("Could not install Pillow. Check the pip error above. DOA4 costumes with large "
+              "textures may fail; the game still plays.", flush=True)
+        return False
+    return True
+
+
+def _is_doa4_costume_import(args):
+    return any(os.path.basename(str(arg).replace("\\", "/")) == "import_doa4_costumes.py"
+               for arg in args)
+
+
 def run_costume_import(root, run, args):
     # POSIX installs keep build packages in private/venv; an update, rebuild without
     # an ISO, or Jukebox/saved-disc import may reach costume conversion before NumPy
@@ -347,12 +385,29 @@ def run_costume_import(root, run, args):
             and Path(sys.prefix).resolve() == (Path(root) / "private/venv").resolve()):
         if not ensure_numpy(run):
             return 1
+        if _is_doa4_costume_import(args) and not ensure_pillow(run):
+            return 1
     return run([sys.executable, *args])
+
+
+def _publish_costumes(root, present, publish):
+    """publish() with runner launches held off, unless another import finished it while this one waited."""
+    missing = not present(root)
+    with costume_publish_guard(root) as game_closed:
+        if not game_closed:
+            print(RUNNING_MESSAGE, file=sys.stderr, flush=True)
+            return 1
+        return 0 if missing and present(root) else publish()
 
 
 def _import_doa3_costumes(root, disc_path, run, _all_discs=None, *, disc_dir=None):
     if not _doa3_costumes_available(root):
         return 0
+    return _publish_costumes(root, _has_doa3_costumes,
+                             lambda: _import_doa3_costumes_locked(root, disc_path, run, disc_dir))
+
+
+def _import_doa3_costumes_locked(root, disc_path, run, disc_dir):
     mods = Path(root) / "mods"
     args = [
         str(Path(root) / "tools" / "import_doa3_costumes.py"),
@@ -374,9 +429,14 @@ def _import_doa3_costumes(root, disc_path, run, _all_discs=None, *, disc_dir=Non
     return code
 
 
-def _import_doa4_costumes(root, disc_path, run, _all_discs=None):
+def _import_doa4_costumes(root, disc_path, run, _all_discs=None, *, disc_dir=None):
     if not _doa4_costumes_available(root):
         return 0
+    return _publish_costumes(root, _has_doa4_costumes,
+                             lambda: _import_doa4_costumes_locked(root, disc_path, run, disc_dir))
+
+
+def _import_doa4_costumes_locked(root, disc_path, run, disc_dir):
     mods = Path(root) / "mods"
     receipt = mods / DOA4_COSTUMES_RECEIPT
     previous = None
@@ -398,7 +458,7 @@ def _import_doa4_costumes(root, disc_path, run, _all_discs=None):
         str(Path(root) / "tools" / "import_doa4_costumes.py"),
         str(disc_path),
         "--disc",
-        str(_christie_disc_dir(root)),
+        str(disc_dir if disc_dir is not None else _christie_disc_dir(root)),
         "--christie-dir",
         str(Path(root) / "private" / "christie"),
         "--out",
