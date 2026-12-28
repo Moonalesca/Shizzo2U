@@ -889,12 +889,12 @@ static int test_synctest_replay_redraws_same_present(void)
     const RecompD3dPresenterDrawCommand body_draw = make_draw(verts, 3u, dummy_idx, 3u);
     *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = obj_addr(2u);
 
-    /* First run of frame 40 draws the suit once; a second body draw in the same frame deduplicates. */
+    /* First run of frame 40 draws Kasumi's suit body and bare hands once; a second body draw in the same frame deduplicates. */
     stub_swap_counter = 40u;
     submitted.count = 0u;
     memset(&pose_log, 0, sizeof pose_log);
     CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
-    CHECK(submitted.count == 1u && pose_log.calls == 1u);
+    CHECK(submitted.count == 2u && pose_log.calls == 1u);
     submitted.count = 0u;
     CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
     CHECK(submitted.count == 0u && pose_log.calls == 1u);
@@ -903,7 +903,7 @@ static int test_synctest_replay_redraws_same_present(void)
     recomp_costume_inject_reset_present_cache();
     submitted.count = 0u;
     CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
-    CHECK(submitted.count == 1u && pose_log.calls == 2u);
+    CHECK(submitted.count == 2u && pose_log.calls == 2u);
 
     stub_asset = NULL;
     return 0;
