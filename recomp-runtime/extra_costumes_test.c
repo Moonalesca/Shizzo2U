@@ -1088,6 +1088,23 @@ int main(void)
         CHECK(recomp_extra_costumes_list_entries(5u, 0u, list, 32u) == 6u);
         CHECK(list[3].source == RECOMP_COSTUME_SOURCE_DOA4 && strstr(list[3].label, "kas06") != NULL);
         CHECK(list[4].source == RECOMP_COSTUME_SOURCE_DOA1U && strstr(list[4].label, "tra00") != NULL);
+        {
+            /* Online, the same files are one outfit, whichever importer or mod each player has them from. */
+            const RecompCostumeUnit *units, *doa1u = NULL;
+            const unsigned unit_count = recomp_extra_costumes_units(&units);
+            for (unsigned i = 0u; i < unit_count; ++i)
+                if (units[i].source == RECOMP_COSTUME_SOURCE_DOA1U) doa1u = &units[i];
+            CHECK(doa1u != NULL);
+            if (doa1u != NULL) {
+                RecompCostumeUnit theirs = *doa1u;
+                RecompCostumePin pin;
+                theirs.source = RECOMP_COSTUME_SOURCE_UNKNOWN;
+                recomp_extra_costumes_share(&(RecompCostumeShare){.units = {doa1u, &theirs}, .count = {1u, 1u}});
+                CHECK(recomp_extra_costumes_pin(5u, RECOMP_EXTRA_COSTUME_FIRST, &pin) && pin.unit.hash == doa1u->hash);
+                CHECK(!recomp_extra_costumes_pin(5u, RECOMP_EXTRA_COSTUME_FIRST + 1u, &pin));
+                recomp_extra_costumes_unshare(false);
+            }
+        }
 
         /* Live preview switch updates record group and calls DOA2U preview loaders. */
         const uint32_t st = 0x00df56b0u;

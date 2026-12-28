@@ -26,8 +26,8 @@ enum {
     PART_UNITS = (RECOMP_LIVE_CONTENT_BYTES - PART_HEAD) / UNIT_BYTES,
     CHARACTERS = 25u, MAX_UNITS = CHARACTERS * RECOMP_EXTRA_COSTUME_SLOTS,
     MAX_PARTS = (MAX_UNITS + PART_UNITS - 1u) / PART_UNITS,
-    PEERS = 8u, ASK_AGAIN_MS = 250u, SELECT_WAIT_MS = 5000u,
-    ONLINE_SELECT = 0x12u, CHRISTIE = 20u,
+    PEERS = 8u, ASK_AGAIN_MS = 250u, SELECT_WAIT_MS = 5000u, STOP_AGAIN_MS = 500u,
+    ONLINE_SELECT = 0x12u, CHRISTIE = 20u, LOBBY_ROLE = 1u, PLAYER_LEFT = 6u,
     /* A type-16 record's subtypes: the two headers and two frames. */
     HEADER_SINGLE = 2u, HEADER_TAG = 3u, FRAME_SINGLE = 4u, FRAME_TAG = 5u, FIGHT_END = 10u,
 };
@@ -52,8 +52,9 @@ static uint64_t my_christie;
 static uint32_t my_revision;
 static bool online, matched; /* the game's lists are a match's, not this player's */
 static uint32_t shown[4];    /* the fighters and revisions a spectator's list is for */
-static bool blocked;         /* the watched fight needs a Christie this player lacks */
-
+static uint32_t blocked[2];  /* the watched fighters whose fight needs a Christie this player lacks */
+static uint32_t stopping;    /* the opponent of a match that must stop, until the game drops them */
+static uint64_t stop_sent_ms;
 
 static void put_unit(uint8_t out[UNIT_BYTES], const RecompCostumeUnit *unit)
 {
@@ -175,6 +176,8 @@ static bool same_christie(const Peer *peer) { return my_christie != 0u && peer->
 
 static void restore(void)
 {
+    memset(blocked, 0, sizeof blocked);
+    stopping = 0u;
     if (!matched) return;
     matched = false;
     memset(shown, 0, sizeof shown);
@@ -185,16 +188,24 @@ static void restore(void)
 /* Each has the other's whole list, and this player knows both do. */
 static bool agreed(const Peer *peer) { return peer != NULL && whole(peer) && peer->holds_mine; }
 
-/* The match ends as when the opponent's connection drops (finishLiveSession). */
-static void stop_match(uint32_t opponent)
+/* The match ends as when the opponent's connection drops (finishLiveSession).
+   Word to the host is one datagram that may be lost, so it goes again until
+   the game drops the opponent. Until then on_guest holds back what they send:
+   Character Select's lockstep stands still, and the game's own silence timer
+   ends the match if the host never answers. */
+static void stop_match(uint64_t now_ms)
 {
-    const RecompGameLiveLeave leave = recomp_game_live_leave_action(opponent);
+    const RecompGameLiveLeave leave = recomp_game_live_leave_action(stopping);
+    if (leave.opponent_xuid == 0u) {
+        stopping = 0u;
+        return;
+    }
+    if (stop_sent_ms != 0u && now_ms - stop_sent_ms < STOP_AGAIN_MS) return;
+    stop_sent_ms = now_ms;
     if (leave.kind == RECOMP_GAME_LIVE_LEAVE_LOCAL)
-        recomp_live_transport_session_player_left(opponent, leave.opponent_xuid);
+        recomp_live_transport_session_player_left(stopping, leave.opponent_xuid);
     else if (leave.kind == RECOMP_GAME_LIVE_LEAVE_FORWARD)
         recomp_live_transport_notify_host_player_left(leave.target_ina, leave.opponent_xuid);
-    (void)recomp_live_chat_notice("Couldn't compare costumes with the other player, so the match was stopped.",
-        recomp_host_monotonic_ms_u64());
 }
 
 /* Before Christie's own grid hook builds the grid. Both fighters come here
@@ -206,6 +217,7 @@ static void on_grid(uint32_t mode)
 {
     if (!online || mode != ONLINE_SELECT) return;
     uint32_t local = 0u, opponent = 0u;
+    stopping = 0u;
     const bool paired = recomp_game_live_fight_pair(&local, &opponent);
     const uint64_t start = netplay_now_ms();
     Peer *peer = paired ? peer_of(opponent) : NULL;
@@ -228,7 +240,13 @@ static void on_grid(uint32_t mode)
     } else {
         fprintf(stderr, "recomp live costumes: no agreed list with the opponent; stock outfits only%s\n",
             paired ? ", and the match stops" : "");
-        if (paired) stop_match(opponent);
+        if (paired) {
+            stopping = opponent;
+            stop_sent_ms = 0u;
+            stop_match(netplay_now_ms());
+            (void)recomp_live_chat_notice("Couldn't compare costumes with the other player, so the match was stopped.",
+                recomp_host_monotonic_ms_u64());
+        }
     }
     recomp_christie_set_matched(share.christie);
     recomp_extra_costumes_share(&share);
@@ -238,12 +256,18 @@ static void on_grid(uint32_t mode)
         share.count[0], share.count[1], share.christie ? "on" : "off");
 }
 
+/* The room's two fighters; false when this player is one of them. */
+static bool spectating(uint32_t pair[2])
+{
+    const uint32_t me = recomp_live_transport_local();
+    return recomp_game_live_fighters(pair) && pair[0] != me && pair[1] != me;
+}
+
 /* A spectator loads what the fighters picked, by the IDs of their list. */
 static void follow_fighters(void)
 {
     uint32_t pair[2];
-    const uint32_t me = recomp_live_transport_local();
-    if (!recomp_game_live_fighters(pair) || pair[0] == me || pair[1] == me) return;
+    if (!spectating(pair)) return;
     const Peer *first = peer_of(pair[0]), *second = peer_of(pair[1]);
     if (first == NULL || second == NULL || !whole(first) || !whole(second)) return;
     const uint32_t now[4] = {pair[0], pair[1], first->revision, second->revision};
@@ -258,11 +282,12 @@ static void follow_fighters(void)
 }
 
 /* "DOA4 costumes and Christie": what the other player has and this one lacks.
-   on_disc: some of it comes from a disc, not a mod. */
+   on_disc: some of it comes from a disc PC Settings imports (setup itself reads
+   DOA1U's from the DOA2U disc). */
 static bool list_missing(const Peer *peer, char *out, size_t size, bool *on_disc)
 {
-    static const char *const NAMES[] = {"custom costumes", "DOA3 costumes", "DOA4 costumes", "Christie"};
-    enum { CUSTOM, DOA3, DOA4, HER, KINDS };
+    static const char *const NAMES[] = {"custom costumes", "DOA1U costumes", "DOA3 costumes", "DOA4 costumes", "Christie"};
+    enum { CUSTOM, DOA1U, DOA3, DOA4, HER, KINDS };
     bool lacks[KINDS] = {false};
     const RecompCostumeUnit *mine;
     const unsigned count = recomp_extra_costumes_units(&mine);
@@ -271,7 +296,8 @@ static bool list_missing(const Peer *peer, char *out, size_t size, bool *on_disc
         unsigned at = 0u;
         while (at < count && (mine[at].hash != unit->hash || mine[at].character != unit->character)) ++at;
         if (at == count)
-            lacks[unit->source == RECOMP_COSTUME_SOURCE_DOA3 ? DOA3 : unit->source == RECOMP_COSTUME_SOURCE_DOA4 ? DOA4 : CUSTOM] = true;
+            lacks[unit->source == RECOMP_COSTUME_SOURCE_DOA1U ? DOA1U : unit->source == RECOMP_COSTUME_SOURCE_DOA3 ? DOA3 :
+                unit->source == RECOMP_COSTUME_SOURCE_DOA4 ? DOA4 : CUSTOM] = true;
     }
     lacks[HER] = peer->christie != 0u && my_christie == 0u;
     unsigned left = 0u, said = 0u;
@@ -334,6 +360,10 @@ void recomp_live_costumes_tick(uint64_t now_ms)
     }
     RecompGameLiveScreen screen;
     recomp_game_live_screen(&screen);
+    if (stopping != 0u) {
+        if (screen.match_role <= LOBBY_ROLE) stopping = 0u; /* the match is over some other way */
+        else stop_match(now_ms);
+    }
     if (screen.session_players != 0u) follow_fighters();
     else if (recomp_live_tv_mode() != RECOMP_LIVE_TV_WATCHING) restore();
 }
@@ -346,24 +376,32 @@ static bool has_christie(const uint8_t *picks, unsigned fighters)
 }
 
 /* An in-room spectator without the fighters' Christie never gets that fight's
-   records, and waits in the room for the next one. */
+   records, and waits in the room for the next one. Any peer can send a record,
+   so only a watched fighter's counts, and never against a fighter. DOA TV asks
+   recomp_live_costumes_tv_show instead. */
 static bool on_guest(uint32_t ina, const uint8_t *data, size_t size)
 {
     enum { RECORD = 3u, PICKS = RECORD + 0x18u };
-    if (size < PICKS || data[2] != 16u) return true;
+    if (stopping != 0u && ina == stopping) return size > 2u && data[2] == PLAYER_LEFT; /* stop_match's own word */
+    if (size < PICKS || data[2] != 16u || recomp_live_tv_mode() == RECOMP_LIVE_TV_WATCHING) return true;
+    uint32_t pair[2];
+    if (!spectating(pair) || (ina != pair[0] && ina != pair[1])) return true;
+    uint32_t *held = &blocked[ina == pair[1]];
     const uint32_t subtype = get32(data + RECORD + 0x10u) & 0x7fffffffu;
     if (subtype == HEADER_SINGLE || subtype == HEADER_TAG) {
         const unsigned fighters = subtype == HEADER_TAG ? 4u : 2u;
         const Peer *peer = peer_of(ina);
+        /* A list still on its way may name another Christie. The game asks for
+           a header it did not get again every second, so that settles itself. */
         const bool lacks = size >= PICKS + 2u * fighters && has_christie(data + PICKS, fighters) &&
-            (my_christie == 0u || (peer != NULL && whole(peer) && !same_christie(peer)));
-        blocked = lacks;
+            (peer == NULL || !whole(peer) || !same_christie(peer));
+        *held = lacks ? ina : 0u;
     }
-    if (!blocked) return true;
+    if (*held != ina) return true;
     /* Every record it holds back, so the message stays up as long as the empty screen. */
     (void)recomp_live_chat_notice("This match has Christie, and you don't have the same files for her. "
         "You can watch the next one.", recomp_host_monotonic_ms_u64());
-    if (subtype == FIGHT_END) blocked = false;
+    if (subtype == FIGHT_END) *held = 0u;
     return false;
 }
 
@@ -408,7 +446,9 @@ void recomp_live_costumes_install(void)
     const unsigned count = recomp_extra_costumes_units(&units);
     memset(peers, 0, sizeof peers);
     memset(shown, 0, sizeof shown);
-    online = matched = blocked = false;
+    memset(blocked, 0, sizeof blocked);
+    stopping = 0u;
+    online = matched = false;
     my_christie = recomp_christie_digest();
     my_revision = 2166136261u;
     uint8_t bytes[UNIT_BYTES];

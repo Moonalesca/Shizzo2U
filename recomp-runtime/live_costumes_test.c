@@ -64,12 +64,14 @@ bool recomp_live_chat_notice(const char *text, uint64_t now_ms)
     CHECK(strlen(text) <= RECOMP_LIVE_CHAT_TEXT_MAX);
     return true;
 }
-RecompLiveTvMode recomp_live_tv_mode(void) { return RECOMP_LIVE_TV_IDLE; }
-static uint32_t session_players = 2u;
+static RecompLiveTvMode tv_mode = RECOMP_LIVE_TV_IDLE;
+RecompLiveTvMode recomp_live_tv_mode(void) { return tv_mode; }
+static uint32_t session_players = 2u, match_role = 2u;
 void recomp_game_live_screen(RecompGameLiveScreen *screen)
 {
     memset(screen, 0, sizeof *screen);
     screen->session_players = session_players;
+    screen->match_role = match_role;
 }
 bool recomp_game_live_fight_pair(uint32_t *local, uint32_t *opponent)
 {
@@ -213,6 +215,14 @@ int main(void)
     recomp_live_costumes_tick(now);
     CHECK(notice[0] == '\0' && asks == 4u && helds == 1u);
 
+    /* DOA1U's come from the DOA2U disc at setup, so there is no disc to add for them. */
+    fill(theirs, UNITS, 1000u, RECOMP_COSTUME_SOURCE_DOA1U);
+    start();
+    recomp_live_costumes_tick(now);
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    CHECK(strstr(notice, "has DOA1U costumes you don't") != NULL && strstr(notice, "PC Settings") == NULL);
+
     /* Character Select: the lower address's list first, on both machines. */
     grid_hook(0u);
     CHECK(shared.units[0] == NULL); /* not an online select */
@@ -265,6 +275,28 @@ int main(void)
     leave_action = (RecompGameLiveLeave){RECOMP_GAME_LIVE_LEAVE_FORWARD, 7u, 0x0300000au};
     grid_hook(0x12u);
     CHECK(left_local == 1u && left_forward == 1u);
+    /* The word to the host may be lost: it goes again, and nothing the opponent sends reaches the
+       game but the type 6 the runner queues in their name, so neither side plays on alone. */
+    const uint8_t lockstep[3u + 0x20u] = {0u, 0u, 9u}, gone[11] = {9u, 0u, 6u};
+    CHECK(!filter(THEM, lockstep, sizeof lockstep) && filter(THEM, gone, sizeof gone));
+    CHECK(filter(THEM + 1u, lockstep, sizeof lockstep));
+    recomp_live_costumes_tick(now);
+    CHECK(left_forward == 1u);
+    now += 600u;
+    recomp_live_costumes_tick(now);
+    CHECK(left_forward == 2u && !filter(THEM, lockstep, sizeof lockstep));
+    leave_action.opponent_xuid = 0u; /* the host's roster came without them */
+    now += 600u;
+    recomp_live_costumes_tick(now);
+    CHECK(left_forward == 2u && filter(THEM, lockstep, sizeof lockstep));
+    leave_action.opponent_xuid = 7u;
+    grid_hook(0x12u);
+    CHECK(!filter(THEM, lockstep, sizeof lockstep));
+    match_role = 1u; /* back in the lobby */
+    recomp_live_costumes_tick(now);
+    CHECK(filter(THEM, lockstep, sizeof lockstep));
+    match_role = 2u;
+    left_forward = 1u;
     /* The word comes late, or names a list from an earlier run of this one. */
     uint8_t held[10] = {3u, 1u};
     memcpy(held + 2u, &their_revision, 4u);
@@ -274,6 +306,7 @@ int main(void)
     confirming = true;
     grid_hook(0x12u);
     CHECK(left_forward == 2u && shared.count[0] == 1u && shared.christie && matched_christie);
+    CHECK(filter(THEM, lockstep, sizeof lockstep)); /* agreed, so the match goes on */
     /* This runner is past Character Select and still answers one waiting there. */
     const unsigned said = helds;
     content(THEM, held, sizeof held);
@@ -328,6 +361,44 @@ int main(void)
     CHECK(!filter(THEM, end, sizeof end) && filter(THEM, frame, sizeof frame));
     header[3u + 0x18u] = 5u;
     CHECK(filter(THEM, header, sizeof header) && filter(THEM, frame, sizeof frame));
+
+    /* Only the fighter whose record names her is held back, whatever another peer sends. */
+    header[3u + 0x18u] = 20u;
+    CHECK(filter(THEM + 9u, header, sizeof header) && filter(THEM, frame, sizeof frame));
+    CHECK(!filter(THEM, header, sizeof header) && filter(THEM + 1u, frame, sizeof frame));
+    /* A fighter drops nothing, even when it was a spectator a moment ago. */
+    spectator = false;
+    CHECK(filter(THEM, frame, sizeof frame) && filter(THEM, header, sizeof header));
+    /* Leaving the room or going offline forgets the fight. */
+    spectator = true;
+    CHECK(!filter(THEM, header, sizeof header));
+    session_players = 0u;
+    recomp_live_costumes_tick(now);
+    session_players = 2u;
+    CHECK(filter(THEM, frame, sizeof frame) && !filter(THEM, header, sizeof header));
+    recomp_live_costumes_set_online(false);
+    recomp_live_costumes_set_online(true);
+    CHECK(filter(THEM, frame, sizeof frame));
+    /* DOA TV judged its own header already, and its shadow host has no list. */
+    tv_mode = RECOMP_LIVE_TV_WATCHING;
+    CHECK(filter(THEM, header, sizeof header) && filter(THEM, frame, sizeof frame));
+    tv_mode = RECOMP_LIVE_TV_IDLE;
+
+    /* With her files too, the fight waits for the list that says they are the same. */
+    my_christie = 5u;
+    start();
+    answering = false;
+    recomp_live_costumes_tick(now);
+    CHECK(!filter(THEM, header, sizeof header) && !filter(THEM, frame, sizeof frame));
+    answering = true;
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    CHECK(!filter(THEM, frame, sizeof frame)); /* until the game asks for the header again */
+    CHECK(filter(THEM, header, sizeof header) && filter(THEM, frame, sizeof frame));
+    their_christie = 6u;
+    start();
+    recomp_live_costumes_tick(now);
+    CHECK(!filter(THEM, header, sizeof header) && !filter(THEM, frame, sizeof frame));
 
     if (failures == 0) printf("live costumes: ok\n");
     return failures == 0 ? 0 : 1;
