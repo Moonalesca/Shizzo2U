@@ -121,6 +121,7 @@ static const uint32_t thunk_stat_read_result = 0x00393e4du;
 static const uint32_t thunk_leader = 0x00393e5cu;
 static const uint32_t thunk_leader_results = 0x00393e6bu;
 static const uint32_t thunk_string_verify = 0x00397394u;
+static const uint32_t thunk_string_verify_results = 0x0039718fu;
 static const uint32_t thunk_register_key = 0x00380f89u;
 static const uint32_t thunk_unregister_key = 0x00380f94u;
 static const uint32_t thunk_qos_listen = 0x00380fd8u;
@@ -1767,6 +1768,33 @@ int main(void)
     const uint32_t verify_task = peek32(TASK_OUT);
     check("string verify completes", verify_task != 0u && wait_task(verify_task) == TASK_SUCCESS);
     close_task(verify_task);
+    /* Two strings at once, as online_query_service_info (0x2a53a0) asks. */
+    {
+        const uint32_t strings = DEST, name = DEST + 0x20u, second = DEST + 0x60u, results = DEST + 0xa0u;
+        static const uint16_t stylised[] = {0x39du, 0x398u, 0x42fu, 0x391u, 0x399u, 0x418u, 0u};
+        static const uint16_t banned[] = {'N', 0x391u, 'Z', 'I', 0u};
+        const uint32_t verify_args[5] = {strings, 2u, 0u, 0u, TASK_OUT};
+        poke32(strings, name);
+        poke32(strings + 4u, second);
+        memcpy(guest + name, stylised, sizeof stylised);
+        memcpy(guest + second, stylised, sizeof stylised);
+        call(thunk_string_verify, verify_args, 5u);
+        const uint32_t passes = peek32(TASK_OUT);
+        check("stylised names pass", wait_task(passes) == TASK_SUCCESS);
+        close_task(passes);
+        memcpy(guest + second, banned, sizeof banned);
+        call(thunk_string_verify, verify_args, 5u);
+        const uint32_t rejects = peek32(TASK_OUT);
+        check("a banned one has results to read", wait_task(rejects) == 1u);
+        poke32(results + 8u, 0x5a5a5a5au);
+        check("string verify results return S_OK", call(thunk_string_verify_results,
+            (const uint32_t[]){rejects, 2u, results}, 3u) == 0u);
+        check("only the banned string is rejected", peek32(results) == 0u && peek32(results + 4u) == 0x80157102u &&
+            peek32(results + 8u) == 0x5a5a5a5au);
+        close_task(rejects);
+        check("a closed task has no results", call(thunk_string_verify_results,
+            (const uint32_t[]){rejects, 2u, results}, 3u) == 0x80150005u);
+    }
 
     /* --- keys, QoS --- */
     check("register key", call2(thunk_register_key, KID_OUT, KEY_OUT) == 0u);

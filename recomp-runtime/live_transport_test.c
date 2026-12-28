@@ -672,6 +672,77 @@ static void check_game_datagrams(void)
     check("more than the game's buffer is dropped", !recomp_live_game_datagram_ok(d, 0x32au));
 }
 
+static void put_wide(uint8_t *out, const char *text)
+{
+    for (size_t i = 0u; text[i] != '\0'; ++i) out[2u * i] = (uint8_t)text[i];
+}
+
+/* Names other players send are checked as they arrive. */
+static void check_game_names(void)
+{
+    static const uint8_t symbols[32] = {0x9d, 3, 0x98, 3, 0x2f, 4, 5, 0x26}; /* Greek, Cyrillic, a star */
+    uint8_t d[0x329], before[0x329], want[32] = {0};
+
+    memset(d, 0, sizeof d);
+    memcpy(d + 3u, "NORAIN", 6u);
+    memcpy(d + 0x13u, symbols, sizeof symbols);
+    memcpy(before, d, sizeof d);
+    recomp_live_game_datagram_clean_names(d, 0x3cu);
+    check("a stylised nickname arrives as sent", memcmp(d, before, sizeof d) == 0);
+
+    memset(d + 0x13u, 0, 32u);
+    put_wide(d + 0x13u, "N4ZI");
+    put_wide(want, "NORAIN");
+    recomp_live_game_datagram_clean_names(d, 0x3cu);
+    check("a banned nickname shows as the gamertag", memcmp(d + 0x13u, want, 32u) == 0 &&
+        memcmp(d + 3u, "NORAIN", 7u) == 0 && d[0x33] == 0u);
+
+    /* Each list, with the second player's names banned. */
+    static const struct { uint8_t type; size_t players_at; } lists[] = {{2u, 0x39u}, {10u, 8u}, {12u, 0x20u}};
+    for (size_t i = 0u; i < sizeof lists / sizeof *lists; ++i) {
+        const size_t first = lists[i].players_at, second = first + 0x5eu, size = second + 0x5eu;
+        memset(d, 0, sizeof d);
+        memset(want, 0, sizeof want);
+        d[2] = lists[i].type;
+        memcpy(d + first + 0x2cu, "KASUMI", 6u);
+        memcpy(d + first + 0x3cu, symbols, sizeof symbols);
+        memcpy(d + second + 0x2cu, "N4ZI", 4u);
+        put_wide(d + second + 0x3cu, "N4ZI");
+        d[second + 0x5cu] = 0xa5u;
+        put_wide(want, "PLAYER");
+        recomp_live_game_datagram_clean_names(d, size);
+        check("a list keeps an allowed player", memcmp(d + first + 0x2cu, "KASUMI", 7u) == 0 &&
+            memcmp(d + first + 0x3cu, symbols, sizeof symbols) == 0);
+        check("a list replaces a banned player", memcmp(d + second + 0x2cu, "PLAYER", 7u) == 0 &&
+            memcmp(d + second + 0x3cu, want, 32u) == 0 && d[second + 0x5cu] == 0xa5u);
+    }
+
+    /* An overlong UTF-8 NUL must not end the check early. */
+    memset(d, 0, sizeof d);
+    memset(want, 0, sizeof want);
+    put_wide(want, "PLAYER");
+    memcpy(d + 3u, "\xc0\x80" "HITLER", 8u);
+    put_wide(d + 0x13u, "HITLER");
+    recomp_live_game_datagram_clean_names(d, 0x3cu);
+    check("a hidden banned gamertag is found", memcmp(d + 3u, "PLAYER", 7u) == 0 && memcmp(d + 0x13u, want, 32u) == 0);
+
+    /* The ranking record is binary, whatever its bytes spell. */
+    memset(d, 0, sizeof d);
+    d[2] = 21u;
+    memcpy(d + 0x0bu, "N4ZI", 4u);
+    put_wide(d + 0x32u, "HELLO");
+    memcpy(before, d, sizeof d);
+    recomp_live_game_datagram_clean_names(d, 0x60u);
+    check("a ranking record and a comment pass", memcmp(d, before, sizeof d) == 0);
+    memset(d + 0x32u, 0, 32u);
+    put_wide(d + 0x32u, "N4ZI");
+    d[0x52] = 0xa5u;
+    recomp_live_game_datagram_clean_names(d, 0x60u);
+    memset(want, 0, sizeof want);
+    check("a banned comment is cleared", memcmp(d + 0x32u, want, 32u) == 0 && d[0x52] == 0xa5u &&
+        memcmp(d + 0x0bu, "N4ZI", 4u) == 0);
+}
+
 /* The next packet at this socket is this game datagram. */
 static bool reads_datagram(SOCKET handle, const uint8_t *data, size_t size)
 {
@@ -703,6 +774,7 @@ static void check_type_counts(void)
 int main(void)
 {
     check_game_datagrams();
+    check_game_names();
     check_type_counts();
 #ifdef _WIN32
     WSADATA winsock;

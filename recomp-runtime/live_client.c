@@ -221,11 +221,13 @@ typedef struct LiveClient {
     uint32_t friends_asking_count;
     /* DOA TV push callbacks (live_tv.c). */
     RecompLiveTvCallbacks tv_callbacks;
+    char asked_name[RECOMP_LIVE_GAMERTAG_BYTES]; /* the gamertag asked for; the server may give another */
 } LiveClient;
 
 /* One player per process: Live runs with the game, not beside it. */
 static LiveClient live;
 static RecompLiveChatHandler live_chat_handler;
+static RecompLiveNameReader live_name_reader;
 
 /* A gamertag field: the ASCII before its first zero, at most max and 15 bytes. */
 static void copy_tag_n(char out[RECOMP_LIVE_GAMERTAG_BYTES], const uint8_t *field, size_t max)
@@ -1477,9 +1479,20 @@ static bool client_account_online(void *self)
     return live.attached && live.logged_on;
 }
 
+static void client_refresh_name(void *self)
+{
+    char name[RECOMP_LIVE_GAMERTAG_BYTES] = {0};
+    (void)self;
+    if (live.logged_on || live_name_reader == NULL || !live_name_reader(name)) return;
+    /* The same name keeps the gamertag the server gave for it, digit included. */
+    if (name[0] == '\0' || strcmp(name, live.asked_name) == 0) return;
+    memcpy(live.asked_name, name, sizeof live.asked_name);
+    memcpy(live.user.gamertag, name, sizeof live.user.gamertag);
+}
+
 static RecompLiveRequest client_logon(void *self)
 {
-    (void)self;
+    client_refresh_name(self);
     return start_logon(false);
 }
 
@@ -1959,6 +1972,11 @@ void recomp_live_client_set_chat_handler(RecompLiveChatHandler handler)
     live_chat_handler = handler;
 }
 
+void recomp_live_client_set_name_reader(RecompLiveNameReader reader)
+{
+    live_name_reader = reader;
+}
+
 bool recomp_live_client_session_kid(uint8_t kid[8])
 {
     if (!live.attached || !live.logged_on || (live.presence & 0x10u) == 0u) return false;
@@ -2016,6 +2034,7 @@ const RecompLiveBackend *recomp_live_client_attach(const RecompLiveIdentity *ide
     if (gamertag != NULL) {
         const size_t length = tag_length(gamertag);
         memcpy(live.user.gamertag, gamertag, length);
+        memcpy(live.asked_name, gamertag, length);
     }
     fill_address(&live.user);
     live.next_id = 0u;
@@ -2025,6 +2044,7 @@ const RecompLiveBackend *recomp_live_client_attach(const RecompLiveIdentity *ide
     live.backend.logon = client_logon;
     live.backend.logoff = client_logoff;
     live.backend.account_online = client_account_online;
+    live.backend.refresh_name = client_refresh_name;
     live.backend.session_create = client_session_create;
     live.backend.session_update = client_session_update;
     live.backend.session_delete = client_session_delete;
@@ -2079,5 +2099,6 @@ void recomp_live_client_detach(void)
     }
     recomp_live_transport_set_server_handler(NULL);
     live_chat_handler = NULL;
+    live_name_reader = NULL;
     memset(&live, 0, sizeof live);
 }
