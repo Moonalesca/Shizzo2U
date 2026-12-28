@@ -402,7 +402,8 @@ in-game music.
   - `python tools/import_soundtrack.py <image or extracted folder>`.
   Importing a DOA4 disc also imports its hit voices, DOA4 costumes and
   Christie's slope throws when available; importing a DOAXBV disc sets it up
-  for swimsuits.
+  for swimsuits. If the DOA4 costumes or slope throws fail to import, later
+  starts skip them until you choose the disc again.
   Build the game first so the importer can use `recomp_adx_encode` for
   Dimensions and match each album's volume to DOA2U. Windows fetches ffmpeg
   automatically when decoding DOA4.

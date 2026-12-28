@@ -125,6 +125,46 @@ $row = $type.GetField('keyboardPort', [Reflection.BindingFlags]'NonPublic, Insta
                 self.assertEqual(result.stdout.strip(), expected)
 
     @unittest.skipUnless(os.name == "nt", "The launchers are Windows executables")
+    def test_launcher_shows_a_hit_voices_choice_the_import_kept(self):
+        script = r'''
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Web.Extensions
+$asm = [Reflection.Assembly]::LoadFile($env:RECOMP_LAUNCHER_TEST_EXE)
+$asm.GetType('Game').GetField('Root', [Reflection.BindingFlags]'Public, Static').SetValue($null, $env:RECOMP_LAUNCHER_TEST_ROOT)
+$type = $asm.GetType('LauncherForm')
+$flags = [Reflection.BindingFlags]'NonPublic, Instance'
+$form = $type.GetConstructor([type[]]@([string])).Invoke(@($null))
+$row = $type.GetField('voiceSetting', $flags).GetValue($form)
+foreach ($case in @(2, $false, $true), @(0, $false, $true), @(0, $true, $true), @(0, $false, $false)) {
+    [IO.File]::WriteAllText("$env:RECOMP_LAUNCHER_TEST_ROOT/private/launcher.json", '{"hitVoices":false}')
+    $row.Index = $case[0]
+    $type.GetField('hitVoicesEditedDuringTask', $flags).SetValue($form, $case[1])
+    $lines = $type.GetField('buildLines', $flags).GetValue($form)
+    $lines.Clear()
+    if ($case[2]) { $lines.Add('Kept the Hit Voices setting saved during the import.') }
+    $lines.Add('DOA4 hit voices imported.')
+    $type.GetField('task', $flags).SetValue($form, 'import')
+    $process = [Diagnostics.Process]::Start((New-Object Diagnostics.ProcessStartInfo 'cmd.exe', '/c exit 0' -Property @{UseShellExecute = $false; CreateNoWindow = $true}))
+    $type.GetField('build', $flags).SetValue($form, $process)
+    $null = $type.GetMethod('FinishBuild', $flags).Invoke($form, $null)
+    $saved = [IO.File]::ReadAllText("$env:RECOMP_LAUNCHER_TEST_ROOT/private/launcher.json") -match '"hitVoices":\s*true'
+    "$($row.Index)/$saved/$($type.GetField('notice', $flags).GetValue($form) -like '*with hit voices*')"
+}
+'''
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            build_launchers(root)
+            (root / "private").mkdir()
+            env = dict(os.environ, RECOMP_LAUNCHER_TEST_EXE=str(root / "Launcher.exe"),
+                       RECOMP_LAUNCHER_TEST_ROOT=str(root))
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA",
+                                     "-ExecutionPolicy", "Bypass", "-Command", script],
+                                    env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            # The last import kept nothing, so it turns Hit Voices on.
+            self.assertEqual(result.stdout.split(), ["0/False/True"] * 3 + ["2/True/True"])
+
+    @unittest.skipUnless(os.name == "nt", "The launchers are Windows executables")
     def test_launcher_arrows_move_rows_change_values_and_reach_the_tabs(self):
         script = r'''
 $ErrorActionPreference = 'Stop'
@@ -908,6 +948,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 self.assertEqual(call.call_count, 1)
 
     def test_sync_pending_doa4_extras_imports_from_remembered_disc_once(self):
+        from optional_discs import _christie_identity
         from test_optional_discs import fake_doa4_costume_import, make_doa3_iso, make_doa4_iso
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -946,7 +987,8 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     [str(root / "tools" / "import_doa4_costumes.py"), str(doa4.resolve()),
                      "--disc", str(disc), "--christie-dir", str(christie), "--out", str(root / "mods")],
                     [str(root / "tools" / "import_christie.py"), str(doa3.resolve()),
-                     "--doa4", str(doa4.resolve()), "--disc", str(disc)],
+                     "--doa4", str(doa4.resolve()), "--disc", str(disc),
+                     "--replacing", _christie_identity(root)],
                 ])
                 # Second launch skips once both DOA4 costume receipt and edges.bin exist.
                 sync_pending_doa4_extras(disc)
@@ -966,6 +1008,73 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     patch("run_game.subprocess.call") as call:
                 sync_pending_doa4_extras(disc)
                 call.assert_not_called()
+
+    def test_a_failed_doa4_import_is_not_repeated_at_each_start(self):
+        import optional_discs
+        from test_optional_discs import make_doa3_iso, make_doa4_iso
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "tools").mkdir()
+            for name in ("import_doa3_costumes.py", "import_doa4_costumes.py", "import_christie.py"):
+                (root / "tools" / name).write_text("# stub\n", encoding="utf-8")
+            disc, christie = root / "private/play-disc", root / "private/christie"
+            (disc / "DOA2").mkdir(parents=True)
+            (disc / "DOA2.xbe").write_bytes(b"XBEH")
+            (disc / "DOA2/datahdd2.afs").write_bytes(b"AFS\0")
+            christie.mkdir()
+            for name in ("christie.bin", "voice.afs", "cos00.xpr"):
+                (christie / name).write_bytes(b"data")
+            doa3, doa4, other = (root / name for name in ("doa3.iso", "doa4.iso", "other.iso"))
+            make_doa3_iso(doa3)
+            make_doa4_iso(doa4)
+            make_doa4_iso(other)
+
+            def save(source):
+                (root / "private/launcher.json").write_text(
+                    json.dumps({"doa3_source": str(doa3), "doa4_source": str(source)}), encoding="utf-8")
+
+            codes = {}
+
+            def start():
+                """The importers one start runs, and what it prints."""
+                with patch("run_game.subprocess.call",
+                           side_effect=lambda cmd: codes[Path(cmd[1]).stem]) as call, \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                    sync_pending_doa4_extras(disc)
+                return [Path(c.args[0][1]).stem for c in call.call_args_list], err.getvalue()
+
+            both = ["import_doa4_costumes", "import_christie"]
+            save(doa4)
+            with patch("run_game.ROOT", root), patch("game_process.game_running", return_value=False), \
+                    patch("optional_discs.time.sleep"), \
+                    patch("optional_discs._doa3_supports_christie", return_value=True):
+                # A refusal, a cancel and a newer Christie import (0, without her slope throws) stay pending.
+                for costumes, slopes in ((optional_discs.RUNNING_EXIT, 0), (-15, optional_discs.RUNNING_EXIT),
+                                         (0xC000013A, -2)):
+                    codes.update(import_doa4_costumes=costumes, import_christie=slopes)
+                    self.assertEqual(start()[0], both)
+
+                codes.update(import_doa4_costumes=1, import_christie=0)
+                self.assertEqual(start()[0], both)
+                ran, err = start()
+                self.assertEqual(ran, ["import_christie"])  # tracked apart from the costumes
+                self.assertEqual(err.count("To try again, choose your DOA4 disc"), 1)
+                codes.update(import_christie=1)
+                start()
+                self.assertEqual(start()[0], [])
+
+                # Another disc has not failed, and choosing one again clears both, even the same one.
+                save(other)
+                self.assertEqual(start()[0], both)
+                self.assertEqual(start()[0], [])
+                optional_discs.import_costumes(root, other, run=MagicMock(return_value=1), output=io.StringIO())
+                self.assertEqual(start()[0], ["import_christie"])
+                optional_discs.import_costumes(root, doa3, run=MagicMock(return_value=1), output=io.StringIO())
+                self.assertEqual(start()[0], ["import_christie"])
+
+                # So does a success.
+                optional_discs._note_doa4_import(root, "costumes", other, 0)
+                self.assertEqual(start()[0], ["import_doa4_costumes"])
 
     @contextlib.contextmanager
     def play_root(self):
@@ -1020,12 +1129,26 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
             raise PermissionError("read-only folder")
             yield
 
-        with self.play_root() as (_root, _attempts, popen), \
-                patch("game_process.christie_install_lock", unavailable), \
-                contextlib.redirect_stderr(io.StringIO()) as err:
-            self.assertEqual(run(1, isolated=True), 0)
-            popen.assert_called_once()
-        self.assertIn("Import lock skipped: read-only folder", err.getvalue())
+        def play(importing):
+            with self.play_root() as (_root, _attempts, popen), \
+                    patch("game_process.christie_install_lock", unavailable), \
+                    patch("game_process.import_running", return_value=importing), \
+                    patch("run_game.time.sleep") as sleep, \
+                    patch("run_game.sync_pending_doa3_costumes") as doa3, \
+                    patch("run_game.sync_pending_doa4_extras") as doa4, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                try:
+                    self.assertEqual(run(1), 0)
+                finally:
+                    self.assertEqual(popen.call_count, 0 if importing else 1)
+                    doa3.assert_not_called()  # nothing is published without the lock
+                    doa4.assert_not_called()
+                    self.assertLessEqual(sum(call.args[0] for call in sleep.call_args_list), 5)
+            return err.getvalue()
+
+        self.assertIn("Import lock skipped: read-only folder", play(importing=False))
+        with self.assertRaisesRegex(ValueError, "disc import or build is still running.*try again"):
+            play(importing=True)
 
         # Only the lock may fail quietly: a runner that cannot start still stops Play.
         with self.play_root() as (root, _attempts, popen), contextlib.redirect_stderr(io.StringIO()) as err:
@@ -1034,6 +1157,33 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 run(1, isolated=True)
             popen.side_effect = lambda *_a, **_k: runner(0)
             self.assertEqual(run(1, isolated=True), 0)  # the failed start released the lock
+        self.assertEqual(err.getvalue(), "")
+
+    def test_run_retries_a_lock_an_antivirus_holds_for_a_moment(self):
+        from game_process import christie_install_lock
+
+        failures, held, events = [PermissionError("scanning")] * 3, [], []
+
+        @contextlib.contextmanager
+        def scanned(root):
+            if failures:
+                raise failures.pop()
+            with christie_install_lock(root):
+                held.append(True)
+                try:
+                    yield
+                finally:
+                    held.pop()
+
+        with self.play_root() as (_root, _attempts, popen), \
+                patch("game_process.christie_install_lock", scanned), patch("run_game.time.sleep"), \
+                patch("run_game.sync_pending_doa3_costumes"), \
+                patch("run_game.sync_pending_doa4_extras", side_effect=lambda _disc: events.append(("import", bool(held)))), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            popen.side_effect = lambda *_a, **_k: events.append(("spawn", bool(held))) or runner(0)
+            self.assertEqual(run(1), 0)
+        # The imports take the lock themselves, so Play must not hold it around them.
+        self.assertEqual(events, [("import", False), ("spawn", True)])
         self.assertEqual(err.getvalue(), "")
 
     def test_overlapping_play_waits_for_the_first_ones_costumes(self):

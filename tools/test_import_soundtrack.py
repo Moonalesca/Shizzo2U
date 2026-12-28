@@ -1277,9 +1277,100 @@ class JukeboxSyncTests(unittest.TestCase):
                         mock.patch.object(soundtrack.optional_discs, "_has_christie_slope_throws",
                                           return_value=True), \
                         mock.patch.object(soundtrack.subprocess, "call", side_effect=call), \
-                        contextlib.redirect_stdout(io.StringIO()):
-                    soundtrack._sync_doa4(str(doa4))
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    soundtrack._sync_doa4(str(doa4), soundtrack._settings_stamp(root))
                 self.assertIs(json.loads(settings.read_text(encoding="utf-8"))["hitVoices"], expected)
+                # The launchers turn Hit Voices on after an import, unless this line says otherwise.
+                self.assertIn("DOA4 hit voices imported.", out.getvalue())
+                self.assertEqual(soundtrack.HIT_VOICES_KEPT in out.getvalue(), saved_during is not None)
+
+    def test_doa4_import_keeps_a_hit_voices_save_made_during_the_album(self):
+        import contextlib
+        import io
+        import os
+        import shutil
+
+        root = self.root
+        doa4 = self.make_doa4_disc()
+        settings = root / "private" / "launcher.json"
+        remember = soundtrack.optional_discs.remember_discs
+
+        for saved_during, first_save_fails, expected in ((None, False, True), (False, False, False),
+                                                         (None, True, True), (False, True, False)):
+            with self.subTest(saved_during=saved_during, first_save_fails=first_save_fails):
+                shutil.rmtree(root / "private" / "doa4-voice-all", ignore_errors=True)
+                # No disc is saved yet, so the import saves this one: not a choice of the player's.
+                settings.write_text(json.dumps({"hitVoices": False}), encoding="utf-8")
+                os.utime(settings, (1000, 1000))
+                attempts = []
+
+                def save(*args):
+                    attempts.append(args)
+                    if first_save_fails and len(attempts) == 1:
+                        raise PermissionError("locked")
+                    return remember(*args)
+
+                def album(*_args):
+                    if saved_during is not None:
+                        data = json.loads(settings.read_text(encoding="utf-8"))
+                        settings.write_text(json.dumps({**data, "hitVoices": saved_during}), encoding="utf-8")
+                        os.utime(settings, (2000, 2000))
+                    return 1
+
+                with mock.patch.object(soundtrack, "ROOT", str(root)), \
+                        mock.patch.object(soundtrack, "find_encoder", return_value=None), \
+                        mock.patch.object(soundtrack, "resolve_ffmpeg", return_value="ffmpeg"), \
+                        mock.patch.object(soundtrack, "import_doa4", side_effect=album), \
+                        mock.patch.object(soundtrack.optional_discs, "remember_discs", save), \
+                        mock.patch.object(soundtrack.optional_discs, "_doa4_costumes_available",
+                                          return_value=False), \
+                        mock.patch.object(soundtrack.optional_discs, "_has_christie_slope_throws",
+                                          return_value=True), \
+                        mock.patch.object(soundtrack.subprocess, "call", side_effect=self.fake_voice_import()), \
+                        mock.patch.object(soundtrack.sys, "argv",
+                                         ["import_soundtrack.py", str(doa4), "--out", str(root / "jukebox")]), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(soundtrack.main(), 0)
+                self.assertIs(json.loads(settings.read_text(encoding="utf-8"))["hitVoices"], expected)
+                self.assertEqual(soundtrack.HIT_VOICES_KEPT in out.getvalue(), not expected)
+
+    def test_doa4_music_from_a_second_disc_keeps_the_saved_ones_failure_and_a_hit_voices_save(self):
+        import contextlib
+        import io
+        import os
+
+        discs = soundtrack.optional_discs
+        root = self.root
+        second = self.make_doa4_disc()
+        failed = root / discs.FAILED_DOA4["costumes"]
+        settings = root / "private" / "launcher.json"
+        self.fake_voice_import()([])  # the voices are there already
+
+        def album(*_args):
+            settings.write_text(json.dumps({"hitVoices": False}), encoding="utf-8")
+            os.utime(settings, (2000, 2000))
+            return 1
+
+        for source, kept in ((self.base / "first.iso", True), (second, False)):
+            with self.subTest(source=source):
+                failed.write_text(f"{source.resolve()}\n", encoding="utf-8")
+                with mock.patch.object(soundtrack, "ROOT", str(root)), \
+                        mock.patch.object(soundtrack, "find_encoder", return_value=None), \
+                        mock.patch.object(soundtrack, "resolve_ffmpeg", return_value="ffmpeg"), \
+                        mock.patch.object(soundtrack, "import_doa4", side_effect=album), \
+                        mock.patch.object(discs, "_doa4_costumes_available", return_value=False), \
+                        mock.patch.object(discs, "_has_christie_slope_throws", return_value=True), \
+                        mock.patch.object(soundtrack.sys, "argv",
+                                         ["import_soundtrack.py", str(second), "--out", str(root / "jukebox")]), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(soundtrack.main(), 0)
+                self.assertEqual(failed.exists(), kept)
+                self.assertIn(soundtrack.HIT_VOICES_KEPT, out.getvalue())
+
+    def test_every_launcher_looks_for_the_kept_hit_voices_line(self):
+        for name in ("launcher.cs", "launcher_sdl.cpp", "launcher_macos.swift"):
+            text = (Path(soundtrack.__file__).parent / name).read_text(encoding="utf-8")
+            self.assertIn(f'"{soundtrack.HIT_VOICES_KEPT}"', text, name)
 
     def test_doa4_jukebox_import_syncs_voices_costumes_and_slope_throws(self):
         import contextlib
@@ -1335,6 +1426,7 @@ class JukeboxSyncTests(unittest.TestCase):
         self.assertEqual(commands[2][1:], [
             str(root / "tools" / "import_christie.py"), str(doa3.resolve()),
             "--doa4", str(doa4.resolve()), "--disc", str(root / "private" / "play-disc"),
+            "--replacing", soundtrack.optional_discs._christie_identity(root),
         ])
 
         # A second import finds every asset already present and imports nothing again.
@@ -1431,6 +1523,53 @@ class JukeboxSyncTests(unittest.TestCase):
                 soundtrack.main()
         self.assertEqual(seen_before_publish, [str(doa4.resolve())])
 
+    def test_an_unfinished_doa4_import_keeps_the_disc_play_still_needs(self):
+        import contextlib
+        import io
+        import json
+        from test_optional_discs import fake_doa4_costume_import
+
+        root = self.root
+        first, second = self.make_doa4_disc("first"), self.make_doa4_disc("second")
+        gone = self.base / "gone"
+        settings = root / "private" / "launcher.json"
+        imported = lambda *_args: 1
+
+        def killed(*_args):
+            raise KeyboardInterrupt
+
+        cases = (
+            # case, saved disc, album import, game running, costume import, the disc Play then uses
+            ("cancelled album", first, killed, False, None, first),
+            ("failed costumes", first, imported, False, lambda _cmd: 2, first),
+            ("cancelled costumes", first, imported, False, killed, first),
+            ("unstartable costumes", first, imported, False, mock.Mock(side_effect=OSError("blocked")), first),
+            ("left for the next start", first, imported, True, None, second),
+            ("refused for a game started meanwhile", first, imported, False,
+             lambda _cmd: soundtrack.optional_discs.RUNNING_EXIT, second),
+            ("finished", first, imported, False, fake_doa4_costume_import, second),
+            ("cancelled, saved disc gone", gone, killed, False, None, second),
+            ("failed costumes, saved disc gone", gone, imported, False, lambda _cmd: 2, second),
+        )
+        for case, saved, album, running, costumes, expected in cases:
+            with self.subTest(case):
+                (root / "mods" / soundtrack.optional_discs.DOA4_COSTUMES_RECEIPT).unlink(missing_ok=True)
+                settings.write_text(json.dumps({"doa4_source": str(saved)}), encoding="utf-8")
+                with mock.patch.object(soundtrack, "ROOT", str(root)), \
+                        mock.patch.object(soundtrack, "find_encoder", return_value=None), \
+                        mock.patch.object(soundtrack, "resolve_ffmpeg", return_value="ffmpeg"), \
+                        mock.patch.object(soundtrack, "import_doa4", side_effect=album), \
+                        mock.patch.object(soundtrack.optional_discs, "_has_doa4_voices", return_value=True), \
+                        mock.patch.dict(soundtrack.sys.modules,
+                                        {"game_process": SimpleNamespace(game_running=lambda _root: running)}), \
+                        mock.patch.object(soundtrack.subprocess, "call", side_effect=costumes), \
+                        mock.patch.object(soundtrack.sys, "argv",
+                                         ["import_soundtrack.py", str(second), "--out", str(root / "jukebox")]), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.suppress(KeyboardInterrupt):
+                    soundtrack.main()
+                self.assertEqual(soundtrack.optional_discs.remembered_discs(root, needed=("doa4",)),
+                                 {"doa4": expected.resolve()})
+
     def test_doa4_sync_reports_asset_failures_and_remember_errors(self):
         import contextlib
         import io
@@ -1482,6 +1621,7 @@ class JukeboxSyncTests(unittest.TestCase):
         self.assertIn("Warning: DOA4 costumes import exited with 2; soundtrack was still imported.", output)
         self.assertIn("Warning: DOA4 slope throws import exited with 3; soundtrack was still imported.", output)
 
+        (root / "private" / "launcher.json").unlink()  # no saved disc, so this one must be saved first
         output = run_main(
             failing,
             extra=(mock.patch.object(soundtrack.optional_discs, "remember_discs",
@@ -1553,6 +1693,19 @@ class JukeboxSyncTests(unittest.TestCase):
         self.assertNotIn("Christie DOA4 slope throws imported.", buf.getvalue())
         self.assertIn("Warning: DOA4 slope throws need a DOA3 Japan (3.1) or Europe (3.2) disc", buf.getvalue())
 
+        # A newer Christie import that won over this one is no missing disc.
+        def newer_import(*_args):
+            (root / "private" / "christie" / "christie.bin").write_bytes(b"newer")
+            return 0
+
+        with mock.patch.object(soundtrack, "ROOT", str(root)), \
+                mock.patch.dict(soundtrack.sys.modules,
+                                {"game_process": SimpleNamespace(game_running=lambda _root: False)}), \
+                mock.patch.object(soundtrack.optional_discs, "_import_christie_slope_throws", newer_import), \
+                contextlib.redirect_stdout(io.StringIO()) as buf:
+            soundtrack._sync_doa4(str(doa4), None)
+        self.assertNotIn("Warning", buf.getvalue())
+
     def test_doaxbv_jukebox_import_remembers_disc_and_writes_swimsuit_path(self):
         import contextlib
         import io
@@ -1610,27 +1763,33 @@ class JukeboxSyncTests(unittest.TestCase):
         self.assertEqual((root / "private" / "doaxbv-path.txt").read_text(encoding="utf-8").strip(),
                          str(image.resolve()))
         self.assertIn("music only", buf.getvalue())
+        settings = root / "private" / "launcher.json"
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["doaxbv_source"], str(bad_image.resolve()))
 
-        # A Gameplay disc choice saved while import_doax runs is not overwritten.
+        # A Gameplay disc choice saved while import_doax runs is not overwritten, in either file.
         path_file = root / "private" / "doaxbv-path.txt"
         newer = self.base / "newer.iso"
 
         def choose_newer_during_import(*_args):
             path_file.write_text(str(newer) + "\n", encoding="utf-8")
+            settings.write_text(json.dumps({"doaxbv_source": str(newer)}), encoding="utf-8")
             return 1
 
-        buf = io.StringIO()
-        argv = ["import_soundtrack.py", str(image), "--out", str(root / "jukebox")]
-        with mock.patch.object(soundtrack, "ROOT", str(root)), \
-                mock.patch.object(soundtrack, "find_encoder", return_value=None), \
-                mock.patch.object(soundtrack, "open_source", return_value=valid_iso), \
-                mock.patch.object(soundtrack, "detect", return_value="doaxbv"), \
-                mock.patch.object(soundtrack, "import_doax", side_effect=choose_newer_during_import), \
-                mock.patch.object(soundtrack.sys, "argv", argv), \
-                contextlib.redirect_stdout(buf):
-            self.assertEqual(soundtrack.main(), 0)
-        self.assertEqual(path_file.read_text(encoding="utf-8").strip(), str(newer))
-        self.assertIn("kept the newer DOAXBV disc choice", buf.getvalue())
+        for source, message in ((valid_iso, "kept the newer DOAXBV disc choice"), (bad_iso, "music only")):
+            path_file.write_text("/older.iso\n", encoding="utf-8")
+            buf = io.StringIO()
+            argv = ["import_soundtrack.py", str(image), "--out", str(root / "jukebox")]
+            with mock.patch.object(soundtrack, "ROOT", str(root)), \
+                    mock.patch.object(soundtrack, "find_encoder", return_value=None), \
+                    mock.patch.object(soundtrack, "open_source", return_value=source), \
+                    mock.patch.object(soundtrack, "detect", return_value="doaxbv"), \
+                    mock.patch.object(soundtrack, "import_doax", side_effect=choose_newer_during_import), \
+                    mock.patch.object(soundtrack.sys, "argv", argv), \
+                    contextlib.redirect_stdout(buf):
+                self.assertEqual(soundtrack.main(), 0)
+            self.assertEqual(path_file.read_text(encoding="utf-8").strip(), str(newer))
+            self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["doaxbv_source"], str(newer))
+            self.assertIn(message, buf.getvalue())
 
     def test_doaxbv_jukebox_import_does_not_clobber_path_for_loose_bank_or_partial_folder(self):
         import contextlib
@@ -1660,8 +1819,9 @@ class JukeboxSyncTests(unittest.TestCase):
                 mock.patch.object(soundtrack, "find_encoder", return_value=None), \
                 mock.patch.object(soundtrack, "import_doax", return_value=1), \
                 mock.patch.object(soundtrack.sys, "argv", argv), \
-                contextlib.redirect_stdout(io.StringIO()):
+                contextlib.redirect_stdout(io.StringIO()) as buf:
             self.assertEqual(soundtrack.main(), 0)
+        self.assertIn("DOAXBV soundtrack imported (music only)", buf.getvalue())
         self.assertEqual(path_file.read_text(encoding="utf-8"), "/existing/doaxbv.iso\n")
         saved = json.loads((root / "private" / "launcher.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["doaxbv_source"], str(partial.resolve()))
