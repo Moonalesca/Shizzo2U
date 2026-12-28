@@ -1032,6 +1032,8 @@ def main():
     parser.add_argument("--doad", type=Path, help="Optional Dimensions decrypted .cci/.3ds or extracted RomFS folder")
     parser.add_argument("--no-optional-discs", action="store_true",
                         help="Skip auto-searching and prompting for optional game images and folders")
+    # A launcher that could not list the discs: leaving them out was not the player's choice.
+    parser.add_argument("--discs-not-asked", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.lift_only and refuse_if_running(ROOT):
         return 1
@@ -1042,7 +1044,8 @@ def main():
                   doa2u=not args.doa1u_only, doa1u=not args.doa2u_only)
             if optional_selected:
                 remember_discs(ROOT, optional_selected)
-            asked = args.no_optional_discs or (sys.stdin.isatty() and sys.stdout.isatty())
+            asked = not args.discs_not_asked and (args.no_optional_discs or (
+                not args.build_only and not args.update and sys.stdin.isatty() and sys.stdout.isatty()))
             if (args.iso is not None and not args.lift_only and asked
                     and not mark_skipped_discs(ROOT, optional_selected)):
                 print("Warning: could not save the discs you left out in private/launcher.json; "
