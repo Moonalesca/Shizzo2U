@@ -632,7 +632,8 @@ def main(argv=None):
         import optional_discs
 
         try:
-            optional_discs.remember_discs(ROOT, {"doa3": os.path.realpath(args.source)})
+            if args.replacing is None:  # a rebuild reuses the saved disc, which the player may have skipped
+                optional_discs.remember_discs(ROOT, {"doa3": os.path.realpath(args.source)})
             optional_discs.retry_doa4_imports(ROOT, ("christie-slopes",))
         except OSError as error:
             print(f"Warning: could not remember the DOA3 disc in private/launcher.json: {error}")

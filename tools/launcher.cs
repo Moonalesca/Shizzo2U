@@ -508,7 +508,7 @@ class LauncherForm : Form
     const int FooterY = H - 52, FooterH = 52, TaskBarH = 30, TaskBarY = FooterY - TaskBarH - 8;
     const int RowH = 32, RowGap = 2, GameRowH = 42, SectionH = 22, SectionGap = 8;
 
-    readonly Row resolution, displayModeRow, msaa, smaa, sharpen, ao, lighting, screen, renderer, vrr, fps, surround, voiceSetting, intro, unlock, cpuCostumes, freeCamera, swimsuits, startFavorite, importCostumes, dedication, stageSelect, textureDump, keyboardPort, chooseGame, updateRow, checkAtStart, advancedRow;
+    readonly Row resolution, displayModeRow, msaa, smaa, sharpen, ao, lighting, screen, renderer, vrr, fps, surround, voiceSetting, intro, unlock, cpuCostumes, freeCamera, uiUpscale, mainMenu, swimsuits, startFavorite, importCostumes, dedication, stageSelect, textureDump, keyboardPort, chooseGame, updateRow, checkAtStart, advancedRow;
     readonly Page[] pages;
     // The menu cursor picks a page, the row cursor a visible row on it; focus is on that row, or on the nav rail when not inPage.
     int menu, row, scroll;
@@ -667,6 +667,7 @@ class LauncherForm : Form
         ao = Choice("Ambient Occlusion", "Darkens creases and contact areas; Off leaves the picture as originally rendered", new[] { "Off", "On" }, Game.Bool(settings, "ambientOcclusion", false), 0, true);
         lighting = Choice("Lighting", "Per-pixel smooths fighter and stage lighting; Original is Xbox vertex lighting", new[] { "Original", "Per-pixel" },
             Game.Str(settings, "lighting", "original") == "per-pixel", 0);
+        uiUpscale = Choice("UI Upscaling", "Redraws menus, fonts and the HUD smoother with xBRZ; Off keeps the original art", new[] { "Off", "On" }, Game.Bool(settings, "uiUpscale", true), 1, true);
         advancedRow = new Row { Label = "Advanced", Action = "toggle-advanced", Info = "Show or hide graphics backend (Renderer) and Variable Refresh Rate (VRR)" };
         renderer = new Row { Label = "Renderer", Advanced = true, Info = "Vulkan and D3D 12 render through SDL_GPU; Vulkan can run smoother on AMD handhelds",
             Names = new[] { "D3D 11", "Vulkan", "D3D 12" }, Default = 0,
@@ -682,6 +683,7 @@ class LauncherForm : Form
             Index = HitVoicesIndex(settings) };
 
         intro = Choice("Intro Movies", "Skip jumps straight to the title screen at boot", new[] { "Play", "Skip" }, Game.Bool(settings, "skipIntro", false), 0, false, "Experience");
+        mainMenu = Choice("Main Menu", "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row", new[] { "Grouped", "Original" }, !Game.Bool(settings, "menuCategories", true), 0);
         unlock = Choice("Unlocks", "Earn offers only profile-earned items; Everything never overwrites your save", new[] { "Everything", "Earn" }, !Game.Bool(settings, "unlockAll", true), 0);
         cpuCostumes = Choice("CPU Costumes", "Random dresses CPU opponents in any unlocked costume; offline only", new[] { "Default", "Random" }, Game.Bool(settings, "randomCpuCostumes", false), 0);
         dedication = Choice("Dedication Card", "Tomonobu Itagaki memorial card before the Story Mode credits", new[] { "Show", "Hide" }, !Game.Bool(settings, "dedicationCard", true), 0);
@@ -709,13 +711,13 @@ class LauncherForm : Form
                 new Row { Label = "Start Game", Info = "Saves your settings and launches the game (F5 or Start from any page)", Action = "play" },
                 chooseGame } },
             new Page { Name = "Video", HasDefaults = true, Info = "Display, frame rate, anti-aliasing, post-processing, and graphics backend settings",
-                Rows = new[] { resolution, displayModeRow, screen, fps, msaa, smaa, sharpen, ao, lighting, advancedRow, renderer, vrr } },
+                Rows = new[] { resolution, displayModeRow, screen, fps, msaa, smaa, sharpen, ao, lighting, uiUpscale, advancedRow, renderer, vrr } },
             new Page { Name = "Audio", HasDefaults = true, Info = "Surround output, DOA4 hit voice volume, and voice clip customization",
                 Rows = new[] { surround, voiceSetting,
                     new Row { Label = "Import DOA4 Voices", Info = "Choose your Dead or Alive 4 ISO; existing clip selections are kept", Action = "voices" },
                     new Row { Label = "Voice Editor", Info = "Pick each fighter's hit and KO clips and tune how often they play", Action = "voice-editor" } } },
             new Page { Name = "Gameplay", HasDefaults = true, Info = "Boot behavior, unlocks, costumes, swimsuits, free camera, texture dumping, and keyboard controls",
-                Rows = new[] { intro, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, importCostumes, textureDump, keyboardPort,
+                Rows = new[] { intro, mainMenu, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, importCostumes, textureDump, keyboardPort,
                     new Row { Label = "Key Bindings", Info = "View and change the keyboard keys bound to each controller button", Action = "key-bindings" },
                     new Row { Label = "Import DOA3 Christie", Info = "Choose your Dead or Alive 3 ISO (Japan or Europe), plus an optional DOA4 ISO for slope throws; build the game first", Action = "christie" } } },
             new Page { Name = "Jukebox", Info = JukeboxStatus(), Rows = new[] {
@@ -946,6 +948,8 @@ class LauncherForm : Form
         merged["vulkan"] = renderer.Index != 0;
         merged["d3d12"] = renderer.Index == 2;
         merged["vrr"] = vrr.Index == 1;
+        merged["uiUpscale"] = uiUpscale.Index == 1;
+        merged["menuCategories"] = mainMenu.Index == 0;
         merged["fps"] = FpsValues[fps.Index];
         merged["skipIntro"] = intro.Index == 1;
         merged["surround"] = surround.Index == 1;
@@ -1544,7 +1548,7 @@ class LauncherForm : Form
                 {
                     if (build != null || installing) return;
                     taskProgress = null;
-                    if (plan != null && plan.Any(entry => !entry.Imported && string.IsNullOrEmpty(entry.Path)))
+                    if (plan != null && plan.Any(entry => !entry.Imported))
                     {
                         using (var dialog = new OptionalDiscsDialog(plan, CheckOptionalDisc))
                         {
@@ -1579,6 +1583,7 @@ class LauncherForm : Form
         var args = new StringBuilder();
         args.Append(Game.QuoteArg(disc));
         args.Append(" --no-optional-discs");
+        if (plan == null) args.Append(" --discs-not-asked");
         Dictionary<string, object> extra = null;
         if (plan != null)
         {
@@ -2886,9 +2891,12 @@ class OptionalDiscsDialog : Form
 {
     readonly List<OptionalDiscEntry> entries;
     readonly OptionalDiscChecker checker;
+    readonly string[] found;
     readonly Label[] statusLabels;
     readonly Button[] pickButtons;
+    const string HintText = "You can also import soundtracks later from the Jukebox.";
     readonly Label hint;
+    readonly Button useAllBtn;
     readonly Timer padTimer = new Timer { Interval = 16 };
     Button continueBtn;
     int padHeld, padDirY;
@@ -2919,7 +2927,7 @@ class OptionalDiscsDialog : Form
         var btnFont = new Font("Arial", 9.5f, FontStyle.Bold);
 
         Controls.Add(new Label {
-            Text = "Add any missing game images to import their music and extras during the build, or continue without them.",
+            Text = "The build imports music and extras from the game images listed here. Skip any you do not want, or add missing ones.",
             Font = introFont, ForeColor = Color.FromArgb(228, 218, 208),
             Location = new Point(18, 16), Size = new Size(504, 38)
         });
@@ -2950,22 +2958,39 @@ class OptionalDiscsDialog : Form
                 Location = new Point(402, y + 18), Size = new Size(120, 30), TabStop = true, TabIndex = index
             };
             btn.FlatAppearance.BorderColor = Color.FromArgb(110, 92, 80);
-            btn.Click += delegate { PickDisc(index); };
+            btn.Click += delegate
+            {
+                if (string.IsNullOrEmpty(entry.Path)) { PickDisc(index); return; }
+                entry.Path = null;
+                hint.ForeColor = Color.FromArgb(196, 180, 166);
+                hint.Text = HintText;
+                RefreshRows();
+            };
             pickButtons[i] = btn;
             Controls.Add(btn);
         }
 
         hint = new Label {
-            Text = "You can also import soundtracks later from the Jukebox.",
+            Text = HintText,
             Font = new Font("Arial", 8.5f, FontStyle.Italic), ForeColor = Color.FromArgb(196, 180, 166),
             Location = new Point(18, height - 74), Size = new Size(504, 24)
         };
         Controls.Add(hint);
 
-        var cancelBtn = MakeButton("Cancel", 316, height - 42, 96, Color.FromArgb(52, 42, 38), entries.Count);
+        found = entries.Select(entry => entry.Path).ToArray();
+        useAllBtn = MakeButton("Use All", 212, height - 42, 96, Color.FromArgb(52, 42, 38), entries.Count);
+        useAllBtn.Click += delegate
+        {
+            // Takes back any Skip; a disc the player picked in its place stays.
+            for (int i = 0; i < entries.Count; i++) entries[i].Path = entries[i].Path ?? found[i];
+            DialogResult = DialogResult.OK;
+            Close();
+        };
+        var cancelBtn = MakeButton("Cancel", 316, height - 42, 96, Color.FromArgb(52, 42, 38), entries.Count + 1);
         cancelBtn.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
-        continueBtn = MakeButton("Continue", 420, height - 42, 102, Color.FromArgb(164, 58, 36), entries.Count + 1);
+        continueBtn = MakeButton("Continue", 420, height - 42, 102, Color.FromArgb(164, 58, 36), entries.Count + 2);
         continueBtn.Click += delegate { DialogResult = DialogResult.OK; Close(); };
+        Controls.Add(useAllBtn);
         Controls.Add(cancelBtn);
         Controls.Add(continueBtn);
         AcceptButton = continueBtn;
@@ -3079,6 +3104,7 @@ class OptionalDiscsDialog : Form
 
     void RefreshRows()
     {
+        useAllBtn.Enabled = entries.Where((entry, i) => !entry.Imported && !string.IsNullOrEmpty(entry.Path ?? found[i])).Any();
         for (int i = 0; i < entries.Count; i++)
         {
             OptionalDiscEntry entry = entries[i];
@@ -3093,13 +3119,13 @@ class OptionalDiscsDialog : Form
             {
                 statusLabels[i].ForeColor = Color.FromArgb(229, 181, 123);
                 statusLabels[i].Text = "Disc: " + System.IO.Path.GetFileName(entry.Path);
-                pickButtons[i].Text = "Change";
+                pickButtons[i].Text = "Skip";
                 pickButtons[i].Enabled = true;
             }
             else
             {
                 statusLabels[i].ForeColor = Color.FromArgb(176, 162, 150);
-                statusLabels[i].Text = "Not found";
+                statusLabels[i].Text = "Not included";
                 pickButtons[i].Text = "Add Disc";
                 pickButtons[i].Enabled = true;
             }
