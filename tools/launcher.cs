@@ -1583,6 +1583,7 @@ class LauncherForm : Form
         var args = new StringBuilder();
         args.Append(Game.QuoteArg(disc));
         args.Append(" --no-optional-discs");
+        if (plan == null) args.Append(" --discs-not-asked");
         Dictionary<string, object> extra = null;
         if (plan != null)
         {
