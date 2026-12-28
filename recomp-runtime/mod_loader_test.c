@@ -816,9 +816,10 @@ static void test_big_xpr_data(const char *root)
     write_file(path, buf, total_size);
 
     CHECK(recomp_mod_loader_install(mods, disc));
-    /* Extra costumes play online too, so costumes/ files count toward the online netplay digest. */
+    /* A costume changes only looks: it has a hash of its own and does not split players. */
     CHECK(recomp_mod_replacement("costumes/05/00.xpr") != NULL);
-    CHECK(recomp_mod_loader_count() == 1u && recomp_mod_loader_digest() != 0u);
+    CHECK(recomp_mod_replacement_hash("costumes/05/00.xpr") != 0u);
+    CHECK(recomp_mod_loader_count() == 1u && recomp_mod_loader_digest() == 0u);
     CHECK(recomp_mod_xpr_data(0x80200000u, buf, header_size, total_size, NULL, NULL) == 1);
     uint8_t *out = calloc(1u, data_size);
     int index = -1;
@@ -901,6 +902,146 @@ static void test_big_xpr_shared_header(const char *root)
     recomp_mod_loader_shutdown();
 }
 
+/* A disc whose fighter 5 wears one CAT as raw costume ID 2, with joint blending
+   0x30201, scrambled as the game's own CATs are. The executable is a section
+   with the two tables that name it. */
+static void make_costume_disc(const char *disc)
+{
+    /* Seed 0x5a5a1234; the script {0x30201, 10}, {0, 0} through costume_format.py's doa2u_xor. */
+    static const uint32_t CAT[] = {
+        0x20u ^ 0x5a5a1234u, 0x14u, 0u, 0u, 16u, 0xd4551c0bu, 0xeda9067du, 0x0e16407fu, 0x6bd1d25du,
+    };
+    enum { BASE = 0x10000, DATA = 0x693000, SECTION = 0x200, DATA_AT = 0x1000, ROW = 0x693800, DATA_BYTES = 0xd000 };
+    static uint8_t xbe[DATA_AT + DATA_BYTES], afs[64 + sizeof CAT];
+    char path[600];
+    memcpy(xbe, "XBEH", 4u);
+    put32(xbe + 0x104u, BASE);
+    put32(xbe + 0x11cu, 1u);
+    put32(xbe + 0x120u, BASE + SECTION);
+    put32(xbe + SECTION + 4u, DATA);
+    put32(xbe + SECTION + 12u, DATA_AT);
+    put32(xbe + SECTION + 16u, DATA_BYTES);
+    uint8_t *data = xbe + DATA_AT;
+    put32(data + (0x693b54u - DATA) + 8u * 5u, ROW);
+    put32(data + (ROW - DATA) + 4u * 2u, 7u << 16 | 6u); /* its XPR and CAT file IDs */
+    put32(data + (0x69f120u - DATA) + 4u * 7u, 1u << 16 | 2u); /* entry 1 of the third archive */
+    snprintf(path, sizeof path, "%s/doa2.xbe", disc);
+    write_file(path, xbe, sizeof xbe);
+    memcpy(afs, "AFS", 4u);
+    put32(afs + 4u, 2u);
+    put32(afs + 16u, 64u);
+    put32(afs + 20u, sizeof CAT);
+    for (unsigned i = 0u; i < sizeof CAT / sizeof CAT[0]; ++i) put32(afs + 64u + 4u * i, CAT[i]);
+    snprintf(path, sizeof path, "%s/doa2", disc); make_dir(path);
+    snprintf(path, sizeof path, "%s/doa2/datahdd2.afs", disc);
+    write_file(path, afs, sizeof afs);
+}
+
+/* A stock outfit replaced with its own bone lengths (CAT tag 8) or another joint
+   blending (tag 10) changes the fight, so it alone among costumes/ files splits
+   players. */
+static void test_costume_bones(const char *root)
+{
+    char disc[512], mods[512], path[600];
+    snprintf(disc, sizeof disc, "%s/bones-disc", root); make_dir(disc);
+    make_costume_disc(disc);
+    snprintf(mods, sizeof mods, "%s/bones-mods", root); make_dir(mods);
+    snprintf(path, sizeof path, "%s/m1", mods); make_dir(path);
+    snprintf(path, sizeof path, "%s/m1/costumes", mods); make_dir(path);
+    snprintf(path, sizeof path, "%s/m1/costumes/05", mods); make_dir(path);
+    uint8_t cat[0x200] = {0};
+    put32(cat, 0x20u);
+    put32(cat + 4u, 0x14u);
+    put32(cat + 0x14u, 0x40u); put32(cat + 0x18u, 3u);
+    put32(cat + 0x1cu, 0x20u); put32(cat + 0x20u, 8u);
+    cat[0x34u] = 7u; /* the block's first byte */
+    uint8_t xpr[64] = "XPR0";
+    put32(xpr + 4u, sizeof xpr);
+    put32(xpr + 8u, 32u);
+    char model[600];
+    snprintf(model, sizeof model, "%s/m1/costumes/05/r02.xpr", mods);
+    write_file(model, xpr, sizeof xpr);
+    static const char *const NAMES[] = {"00.cat", "r02.cat"};
+    for (unsigned i = 0u; i < 2u; ++i) {
+        snprintf(path, sizeof path, "%s/m1/costumes/05/%s", mods, NAMES[i]);
+        write_file(path, cat, sizeof cat);
+        const uint32_t bones = recomp_mod_cat_bones(path);
+        CHECK(bones != 0u);
+        CHECK(recomp_mod_loader_install(mods, disc));
+        CHECK((recomp_mod_loader_digest() != 0u) == (i == 1u));
+        cat[0x34u] ^= 1u;
+        write_file(path, cat, sizeof cat);
+        CHECK(recomp_mod_cat_bones(path) != bones);
+    }
+    /* r80 and up are the extra outfits' IDs, which no stock replacement has. */
+    char beyond[2][600];
+    snprintf(beyond[0], sizeof beyond[0], "%s/m1/costumes/05/r80.xpr", mods);
+    snprintf(beyond[1], sizeof beyond[1], "%s/m1/costumes/05/r80.cat", mods);
+    CHECK(recomp_mod_loader_install(mods, disc));
+    const uint64_t without = recomp_mod_loader_digest();
+    write_file(beyond[0], xpr, sizeof xpr);
+    write_file(beyond[1], cat, sizeof cat);
+    CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == without);
+    CHECK(remove(beyond[0]) == 0 && remove(beyond[1]) == 0);
+    /* Only a pair that installs counts: without a valid XPR the disc's outfit stays, as if no mod were on. */
+    CHECK(recomp_mod_loader_install(mods, disc));
+    const uint64_t whole = recomp_mod_loader_digest();
+    CHECK(whole != 0u);
+    CHECK(remove(model) == 0 && recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == 0u);
+    xpr[0] = 'Y';
+    write_file(model, xpr, sizeof xpr);
+    CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == 0u);
+    xpr[0] = 'X';
+    /* Another model, or its file in another mod whatever the load order, changes no bones. */
+    static const char *const OTHERS[] = {"m0", "m2"};
+    for (unsigned i = 0u; i < 2u; ++i) {
+        char other[600];
+        CHECK(remove(model) == 0);
+        snprintf(other, sizeof other, "%s/%s", mods, OTHERS[i]); make_dir(other);
+        snprintf(other, sizeof other, "%s/%s/costumes", mods, OTHERS[i]); make_dir(other);
+        snprintf(other, sizeof other, "%s/%s/costumes/05", mods, OTHERS[i]); make_dir(other);
+        snprintf(model, sizeof model, "%s/%s/costumes/05/r02.xpr", mods, OTHERS[i]);
+        ++xpr[40];
+        write_file(model, xpr, sizeof xpr);
+        CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == whole);
+    }
+    /* No tag 8: only a blending that is not the disc's splits players. */
+    static const struct { uint32_t value, tag; bool splits; } BLENDS[] = {
+        {0x30401u, 10u, true}, {0x30200u, 10u, true}, {0u, 9u, true}, {0x30201u, 10u, false},
+    };
+    for (unsigned i = 0u; i < sizeof BLENDS / sizeof BLENDS[0]; ++i) {
+        put32(cat + 0x1cu, BLENDS[i].value);
+        put32(cat + 0x20u, BLENDS[i].tag);
+        write_file(path, cat, sizeof cat);
+        CHECK(recomp_mod_cat_bones(path) == 0u && recomp_mod_loader_install(mods, disc));
+        CHECK((recomp_mod_loader_digest() != 0u) == BLENDS[i].splits);
+    }
+    /* Nothing to compare it with: only the same file pairs. */
+    CHECK(recomp_mod_loader_install(mods, mods) && recomp_mod_loader_digest() != 0u);
+    put32(cat + 0x1cu, 0u); put32(cat + 0x20u, 9u);
+    /* Christie's outfits all set bones, so a replacement that sets none changes hers too. */
+    snprintf(path, sizeof path, "%s/m1/costumes/20", mods); make_dir(path);
+    snprintf(path, sizeof path, "%s/m1/costumes/20/r00.cat", mods);
+    write_file(path, cat, sizeof cat);
+    CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == 0u);
+    snprintf(path, sizeof path, "%s/m1/costumes/20/r00.xpr", mods);
+    write_file(path, xpr, sizeof xpr);
+    CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() != 0u);
+    /* Only a costume has a hash to compare. */
+    snprintf(path, sizeof path, "%s/m1/doa2", mods); make_dir(path);
+    snprintf(path, sizeof path, "%s/m1/doa2/movie.sfd", mods);
+    write_file(path, cat, sizeof cat);
+    CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_replacement("doa2/movie.sfd") != NULL);
+    CHECK(recomp_mod_replacement_hash("doa2/movie.sfd") == 0u && recomp_mod_replacement_hash("costumes/05/00.cat") != 0u);
+    /* Joint blending (tag 10): bit 0 picks the pair, bits 8 and 16 start its joints. */
+    CHECK(recomp_mod_cat_blends(path) == 0u);
+    put32(cat + 0x14u, 0x10100u); put32(cat + 0x18u, 10u);
+    put32(cat + 0x1cu, 0x30201u); put32(cat + 0x20u, 10u);
+    write_file(path, cat, sizeof cat);
+    CHECK(recomp_mod_cat_blends(path) == 0x03020101u && recomp_mod_cat_blends("no such file") == 0u);
+    recomp_mod_loader_shutdown();
+}
+
 int main(void)
 {
     char root[512];
@@ -926,6 +1067,7 @@ int main(void)
     test_wav();
     test_atomic_file(root);
     test_cache_recovery(root);
+    test_costume_bones(root);
     test_big_xpr_data(root);
     test_big_xpr_shared_header(root);
     if (failures == 0) printf("mod loader: ok\n");

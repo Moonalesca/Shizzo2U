@@ -136,6 +136,29 @@ one before it (older `VERSION`-keyed releases cannot pair with a `NETPLAY`
 release), while a runtime, executable reader, lifter, program-manifest or mod
 change splits them ([development.md](development.md)).
 
+Added costumes and Christie are not in the digest. A stock replacement
+(`r<id>.cat`) is in it when it sets its own bone lengths or asks for another
+joint blending than the disc's outfit, and so is any replacement of Christie's
+outfits, but only with the valid `r<id>.xpr` it needs to install: without one
+the game keeps the disc's outfit. The two players of a session send each other hashes of theirs, never
+the files, over the voice datagram (kind 4, first byte 2), before character
+select builds its list (`live_costumes.c`). Each builds it only once the other
+has confirmed it holds both lists; without that within five seconds the match
+stops, as when a player drops: the runner tells the host until the opponent is
+out of the session, and holds back the opponent's datagrams meanwhile, so
+character select cannot go on with two different lists. A player's cursor skips
+costumes only the other one has, and a costume the viewer lacks draws as a stock
+one of that fighter. A costume whose bone lengths differ from that stock one's
+needs both players to have it, since bones move the hit boxes; so does Christie,
+with the same files. A stand-in also drops the joint blending some stock
+costumes ask for (CAT tag 10), which the desync check would see; the note DOA TV
+viewers get names the fight's blending, and a spectator in the room asks a
+fighter for it, and gets no fight in an added costume before it has that. A viewer without the players' Christie,
+or without a costume of theirs whose bones differ from its stand-in's,
+leaves the match with a message; a spectator in the room gets that message
+instead of the fight's records, until the next fight or, for Christie, until
+the fighter's list shows the same files for her.
+
 | Kind | From | Body | Answer |
 | --- | --- | --- | --- |
 | 9 RELAY | server | a paired player's body, up to 1,200 bytes | — |
@@ -791,7 +814,8 @@ version, kind and body. The LOGON carries DOA2U's title id, `0x54430006`,
 from the XBE certificate (VA `0x10184` + 8), so a friend row names the title a
 friend logged on with. It logs on with `recomp-runtime/live_identity.c`'s
 secret, `<storage>/live-identity.bin` (or the file `RECOMP_LIVE_IDENTITY`
-names), and the name of the newest game profile, cut to 15 bytes, or
+names), and the name of the newest game profile in plain letters
+([Names](xbox-live.md)), cut to 15 bytes, or
 `PLAYER` when that name fails the same check as profile names. The servers
 that account has logged on to are listed in the same folder, in a text file
 with the identity file's name and `.servers.txt` after it

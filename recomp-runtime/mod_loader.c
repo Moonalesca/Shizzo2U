@@ -7,7 +7,10 @@
 #include "adx_decoder.h"
 #include "atomic_file.h"
 #include "big_xpr.h"
+#include "costume_pair.h"
+#include "extra_costumes.h"
 #include "host_spinlock.h"
+#include "xbe_file.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -301,7 +304,7 @@ static HostFile **files;
 static unsigned file_count;
 static RecompModOverlay **overlays;
 static unsigned overlay_count;
-static struct { char key[PATH_SIZE]; char path[PATH_SIZE]; unsigned mod_index; } *replacements;
+static struct { char key[PATH_SIZE]; char path[PATH_SIZE]; unsigned mod_index; uint64_t hash; } *replacements;
 static unsigned replacement_count;
 /* A mod file served as its header alone, with its sizes. Its place in the
    registry is the identity a loaded model keeps in its rollback state. */
@@ -907,6 +910,155 @@ static uint64_t digest_file(uint64_t hash, const char *key, const char *entry, c
     return fnv(hash, &whole, sizeof whole);
 }
 
+/* A CAT's script section, 0 without one, and its i-th (value, tag) entry. */
+static uint32_t cat_section(FILE *f)
+{
+    uint8_t head[8];
+    return fread(head, 1u, sizeof head, f) == sizeof head ? le32(head + 4u) : 0u;
+}
+
+static bool cat_entry(FILE *f, uint32_t section, uint32_t i, uint32_t *value, uint32_t *tag)
+{
+    enum { MAX_TAGS = 64 };
+    uint8_t entry[8];
+    if (section == 0u || section > INT32_MAX - 8u * MAX_TAGS || i >= MAX_TAGS ||
+        fseek(f, (long)(section + 8u * i), SEEK_SET) != 0 || fread(entry, 1u, sizeof entry, f) != sizeof entry) return false;
+    *value = le32(entry);
+    *tag = le32(entry + 4u);
+    return *tag != 0u || *value != 0u;
+}
+
+uint32_t recomp_mod_cat_bones(const char *path)
+{
+    enum { TAG_BONES = 8, BONES_BYTES = 0x180 };
+    FILE *f = path != NULL ? fopen(path, "rb") : NULL;
+    if (f == NULL) return 0u;
+    uint8_t block[BONES_BYTES];
+    uint32_t hash = 0u, value, tag;
+    const uint32_t section = cat_section(f);
+    for (uint32_t i = 0u; cat_entry(f, section, i, &value, &tag); ++i) {
+        if (tag != TAG_BONES || value > INT32_MAX - section) continue;
+        if (fseek(f, (long)(section + value), SEEK_SET) != 0 ||
+            fread(block, 1u, sizeof block, f) != sizeof block) break;
+        hash = 2166136261u;
+        for (unsigned b = 0u; b < sizeof block; ++b) hash = (hash ^ block[b]) * 16777619u;
+        hash |= 1u; /* 0 is a CAT with no bones of its own */
+        break;
+    }
+    fclose(f);
+    return hash;
+}
+
+/* As fighter_cat_script_parse (0x5bb0a): bit 0 picks the pair, bits 8 and 16 start its two joints. */
+static uint32_t add_blend(uint32_t blends, uint32_t value)
+{
+    const unsigned pair = 16u * (value & 1u);
+    return (blends & ~(0xffffu << pair)) | ((value >> 8 & 0xfu) | (value >> 16 & 0xfu) << 8) << pair;
+}
+
+enum { TAG_BLEND = 10 };
+
+uint32_t recomp_mod_cat_blends(const char *path)
+{
+    FILE *f = path != NULL ? fopen(path, "rb") : NULL;
+    if (f == NULL) return 0u;
+    uint32_t blends = 0u, value, tag;
+    const uint32_t section = cat_section(f);
+    for (uint32_t i = 0u; cat_entry(f, section, i, &value, &tag); ++i) {
+        if (tag == TAG_BLEND) blends = add_blend(blends, value);
+    }
+    fclose(f);
+    return blends;
+}
+
+/* The disc's CATs are XORed from byte 0x14 with MT19937 plus 0x31415926, seeded
+   by the first word against a plain CAT's 0x20 (costume_format.py). */
+static void unscramble_cat(uint8_t *cat, uint32_t size)
+{
+    enum { WORDS = 624, HEAD = 0x14 };
+    if (size < HEAD || le32(cat) == 0x20u) return;
+    uint32_t mt[WORDS], length = 0u;
+    for (unsigned at = 16u; at != 0u && length == 0u; at -= 4u) length = le32(cat + at);
+    if (length > size - HEAD) length = size - HEAD;
+    mt[0] = le32(cat) ^ 0x20u;
+    for (uint32_t i = 1u; i < WORDS; ++i) mt[i] = 1812433253u * (mt[i - 1u] ^ mt[i - 1u] >> 30) + i;
+    for (uint32_t w = 0u; w < length / 4u; ++w) {
+        const uint32_t i = w % WORDS;
+        const uint32_t y = (mt[i] & 0x80000000u) | (mt[(i + 1u) % WORDS] & 0x7fffffffu);
+        uint32_t v = mt[i] = mt[(i + 397u) % WORDS] ^ y >> 1 ^ ((y & 1u) != 0u ? 0x9908b0dfu : 0u);
+        v ^= v >> 11;
+        v ^= v << 7 & 0x9d2c5680u;
+        v ^= v << 15 & 0xefc60000u;
+        v ^= v >> 18;
+        put_le32(cat + HEAD + 4u * w, le32(cat + HEAD + 4u * w) ^ (v + 0x31415926u));
+    }
+    put_le32(cat, 0x20u);
+}
+
+/* The joint blending of the disc's own CAT for a fighter's raw costume ID. The
+   executable names the file: an ID of (XPR, CAT) files, then the archive and
+   entry of each file. False when the disc has no such outfit. */
+static bool disc_cat_blends(const char *disc_root, unsigned character, unsigned id, uint32_t *blends)
+{
+    enum { FILE_PAIRS = 0x00693b54, FILE_TABLE = 0x0069f120, HEAD = 0x14, MAX_TAGS = 64 };
+    static const char *const ARCHIVES[] = {"doa2/datadvd.afs", "doa2/datahdd.afs", "doa2/datahdd2.afs"};
+    char path[PATH_SIZE];
+    uint8_t row[4], pair[4], file[4], entry[8];
+    Xbe xbe;
+    if (!disc_path(disc_root, "doa2.xbe", path, sizeof path) || !xbe_open(&xbe, path)) return false;
+    const bool named = xbe_read(&xbe, FILE_PAIRS + 8u * character, row, sizeof row) &&
+        xbe_read(&xbe, le32(row) + 4u * id, pair, sizeof pair) &&
+        xbe_read(&xbe, FILE_TABLE + 4u * (le32(pair) >> 16), file, sizeof file);
+    xbe_close(&xbe);
+    HostFile archive;
+    if (!named || file[0] >= sizeof ARCHIVES / sizeof ARCHIVES[0] ||
+        !disc_path(disc_root, ARCHIVES[file[0]], path, sizeof path) || !host_open(&archive, path)) return false;
+    const uint32_t index = le32(file) >> 16;
+    uint32_t got = 0u;
+    uint8_t *cat = NULL;
+    bool ok = host_read(&archive, 0u, entry, sizeof entry, &got) && got == sizeof entry &&
+        memcmp(entry, "AFS", 3u) == 0 && index < le32(entry + 4u) &&
+        host_read(&archive, 8u + 8u * (uint64_t)index, entry, sizeof entry, &got) && got == sizeof entry;
+    const uint32_t size = ok ? le32(entry + 4u) : 0u;
+    ok = size >= HEAD && size <= COSTUME_CAT_MAX_BYTES && (cat = malloc(size)) != NULL &&
+        host_read(&archive, le32(entry), cat, size, &got) && got == size;
+    host_close(&archive);
+    if (ok) {
+        unscramble_cat(cat, size);
+        *blends = 0u;
+        const uint32_t section = le32(cat + 4u);
+        for (uint64_t at = section; section != 0u && at < section + 8u * (uint64_t)MAX_TAGS && at + 8u <= size; at += 8u) {
+            const uint32_t value = le32(cat + at), tag = le32(cat + at + 4u);
+            if (tag == 0u && value == 0u) break;
+            if (tag == TAG_BLEND) *blends = add_blend(*blends, value);
+        }
+    }
+    free(cat);
+    return ok;
+}
+
+/* costumes/ files only change how a fighter looks, and live_costumes.c settles
+   who has which, so they do not split players. The exception replaces a stock
+   outfit (r<id>.cat) and changes what the fight reads: its bone lengths (the
+   disc's outfits set none, but each of Christie's does), or its joint blending
+   when that is not the disc's own. Only a pair that installs changes anything. */
+static bool pairs_players(const char *disc_root, const char *key, const char *path)
+{
+    if (strncmp(key, "costumes/", 9u) != 0) return true;
+    enum { CHARACTERS = 25u, CHRISTIE = 20u };
+    unsigned character, id;
+    uint32_t stock;
+    char stem[8], cat[32];
+    CostumeFile pair[2];
+    if (sscanf(key, "costumes/%2u/r%2u", &character, &id) != 2 || character >= CHARACTERS ||
+        id >= RECOMP_EXTRA_COSTUME_FIRST) return false;
+    snprintf(stem, sizeof stem, "r%02u", id % 100u);
+    snprintf(cat, sizeof cat, "costumes/%02u/%s.cat", character, stem);
+    if (strcmp(key, cat) != 0 || !costume_pair_inspect(character, stem, NULL, pair)) return false;
+    if (recomp_mod_cat_bones(path) != 0u || character == CHRISTIE) return true;
+    return !disc_cat_blends(disc_root, character, id, &stock) || recomp_mod_cat_blends(path) != stock;
+}
+
 bool recomp_mod_loader_install(const char *mods_root, const char *disc_root)
 {
     recomp_mod_loader_shutdown();
@@ -944,7 +1096,8 @@ bool recomp_mod_loader_install(const char *mods_root, const char *disc_root)
     }
 
     /* Whole files: the last mod's wins. */
-    digest = 0xcbf29ce484222325ull;
+    static const uint64_t basis = 0xcbf29ce484222325ull;
+    digest = basis;
     for (unsigned c = 0u; c < change_count; ++c) {
         if (changes[c].entry[0] != '\0') continue;
         unsigned r = 0u;
@@ -958,6 +1111,7 @@ bool recomp_mod_loader_install(const char *mods_root, const char *disc_root)
         snprintf(replacements[r].key, sizeof replacements[r].key, "%s", changes[c].key);
         snprintf(replacements[r].path, sizeof replacements[r].path, "%s", changes[c].path);
         replacements[r].mod_index = changes[c].mod_index;
+        replacements[r].hash = 0u;
     }
     /* By key, so the digest is what the mods change, not the order they load in. */
     if (replacement_count > 1u) qsort(replacements, replacement_count, sizeof *replacements, by_key);
@@ -976,17 +1130,24 @@ bool recomp_mod_loader_install(const char *mods_root, const char *disc_root)
             --replacement_count;
             continue;
         }
-        /* Extra costumes play online too, so hash them into the netplay digest
-           and mod count; extra_costumes.c logs a per-fighter summary instead of
-           one line per costume file. */
+        /* extra_costumes.c logs a per-fighter summary instead of one line per
+           costume file, and offers each outfit online by its hash. */
         const bool costume_file = strncmp(replacements[r].key, "costumes/", 9u) == 0;
-        digest = digest_file(digest, replacements[r].key, "", &file);
+        if (costume_file) replacements[r].hash = digest_file(basis, "", "", &file);
         host_close(&file);
         if (mod_applied != NULL) mod_applied[replacements[r].mod_index] = true;
         if (!costume_file) fprintf(stderr, "recomp mods: %s replaced\n", replacements[r].key);
         else if (getenv("RECOMP_MOD_VERBOSE") != NULL)
             fprintf(stderr, "recomp mods: %s hashed\n", replacements[r].key);
         ++r;
+    }
+    /* Once the list is final: a costume counts by whether its other file stayed. */
+    for (unsigned r = 0u; r < replacement_count; ++r) {
+        HostFile file;
+        if (!pairs_players(disc_root, replacements[r].key, replacements[r].path) ||
+            !host_open(&file, replacements[r].path)) continue;
+        digest = digest_file(digest, replacements[r].key, "", &file);
+        host_close(&file);
     }
     /* Archives, each once. */
     for (unsigned c = 0u; c < change_count; ++c) {
@@ -1026,7 +1187,7 @@ bool recomp_mod_loader_install(const char *mods_root, const char *disc_root)
         digest = 0u;
         return false;
     }
-    if (mods_on == 0u) digest = 0u;
+    if (mods_on == 0u || digest == basis) digest = 0u; /* nothing a player must share */
     if (mods_on != 0u) fprintf(stderr, "recomp mods: %u mods on, digest %016llx\n", mods_on, (unsigned long long)digest);
     return true;
 }
@@ -1067,6 +1228,13 @@ const char *recomp_mod_replacement(const char *key)
     for (unsigned r = 0u; key != NULL && r < replacement_count; ++r)
         if (strcmp(replacements[r].key, key) == 0) return replacements[r].path;
     return NULL;
+}
+
+uint64_t recomp_mod_replacement_hash(const char *key)
+{
+    for (unsigned r = 0u; key != NULL && r < replacement_count; ++r)
+        if (strcmp(replacements[r].key, key) == 0) return replacements[r].hash;
+    return 0u;
 }
 
 const RecompModOverlay *recomp_mod_overlay(const char *key, uint64_t real_size)

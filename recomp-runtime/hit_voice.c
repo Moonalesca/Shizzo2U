@@ -73,6 +73,7 @@ enum {
     CLIPS = 16u,
     LEVELS = 3u,
     CHARACTERS = 25u,
+    STARTED = 16u,
 };
 
 /* Hundredths of a dB relative to the game's live 3D voice level (-1000
@@ -116,17 +117,25 @@ typedef struct ClipId {
     uint32_t origin;         /* rollback_frame when triggered; 0 outside a session */
 } ClipId;
 
+/* A clip host output started. Keeping its start time lets a rewind resume one
+   a phantom cut short at its elapsed offset while keeping expired ones silent. */
+typedef struct StartedClip {
+    ClipId id;
+    double start_ms;
+} StartedClip;
+
 typedef struct Voice {
     const Clip *clip;
     const Bank *bank;
     uint32_t sent;
+    bool starting;           /* nothing submitted since play(), which drops the slot's routing */
     double start, last_grunt, last_hit_time;
     uint32_t meter, threshold;
     bool crying;
     int last_hit[LEVELS + 1u], last_ko;
     ClipId logical;          /* active clip in the current simulation timeline */
     ClipId playing;          /* last clip started on host output */
-    uint32_t started_origins[16]; /* rollback_frame origins already started on host output */
+    StartedClip started_clips[STARTED]; /* this session's, outside the rollback state */
     unsigned started_next;
     RecompHrtfVoice hrtf;
     float dry[18], wet[6];
@@ -433,7 +442,7 @@ static void free_bank(Bank *bank)
             voices[side].crying = false;
             voices[side].logical.active = false;
             memset(&voices[side].playing, 0, sizeof voices[side].playing);
-            memset(voices[side].started_origins, 0, sizeof voices[side].started_origins);
+            memset(voices[side].started_clips, 0, sizeof voices[side].started_clips);
         }
     for (unsigned level = 0u; level <= LEVELS; ++level)
         for (unsigned i = 0u; i < bank->hits[level]; ++i) free(bank->hit[level][i].pcm);
@@ -512,7 +521,7 @@ static void stop(unsigned side)
     voices[side].crying = false;
     voices[side].logical.active = false;
     memset(&voices[side].playing, 0, sizeof voices[side].playing);
-    memset(voices[side].started_origins, 0, sizeof voices[side].started_origins);
+    memset(voices[side].started_clips, 0, sizeof voices[side].started_clips);
 }
 
 bool recomp_hit_voice_wants_hints(void)
@@ -609,7 +618,8 @@ void recomp_hit_voice_pump(void)
         if (target > voice->clip->frames) target = voice->clip->frames;
         /* Pumped every frame, and unpaced frames come fast: send whole chunks. */
         if (target > voice->sent && (target - voice->sent >= CHUNK || target == voice->clip->frames)) {
-            const bool starting = voice->sent == 0u;
+            const bool starting = voice->starting;
+            voice->starting = false;
             const uint32_t speakers = recomp_audio_output_speakers();
             if (starting) {
                 if (spatial_valid && spatial_speakers == speakers &&
@@ -674,6 +684,7 @@ static void play(unsigned side, const Bank *bank, const Clip *clip, bool cry)
     voice->clip = clip;
     voice->bank = bank;
     voice->sent = 0u;
+    voice->starting = true;
     voice->start = now_ms();
     voice->crying = cry;
     voice->spatial = false;
@@ -709,25 +720,22 @@ static const Clip *resolve_clip(const ClipId *id, const Bank **out_bank)
     return NULL;
 }
 
-static bool origin_started(const Voice *voice, uint32_t origin)
+/* Compares the whole id: a rerun can turn a frame's grunt into another clip. */
+static StartedClip *find_started(Voice *voice, const ClipId *id)
 {
-    if (origin == 0u) return false;
-    for (unsigned i = 0u; i < 16u; ++i)
-        if (voice->started_origins[i] == origin) return true;
-    return false;
+    if (!id->active) return NULL;
+    for (unsigned i = 0u; i < STARTED; ++i)
+        if (clip_id_equal(&voice->started_clips[i].id, id)) return &voice->started_clips[i];
+    return NULL;
 }
 
-static void note_origin_started(Voice *voice, uint32_t origin)
+/* Records voice->playing, just started; outside a session ids are not unique. */
+static void note_started(Voice *voice)
 {
-    if (origin == 0u || origin_started(voice, origin)) return;
-    voice->started_origins[voice->started_next++ % 16u] = origin;
-}
-
-static void forget_origin_started(Voice *voice, uint32_t origin)
-{
-    if (origin == 0u) return;
-    for (unsigned i = 0u; i < 16u; ++i)
-        if (voice->started_origins[i] == origin) voice->started_origins[i] = 0u;
+    if (voice->playing.origin == 0u) return;
+    StartedClip *started = find_started(voice, &voice->playing);
+    if (started == NULL) started = &voice->started_clips[voice->started_next++ % STARTED];
+    *started = (StartedClip){voice->playing, voice->start};
 }
 
 /* The rewound state says a clip plays that has already ended on the host. */
@@ -739,15 +747,13 @@ static void end_logical(Voice *voice)
 
 /* Reconciles host audio output with the post-rewind logical timeline: stops
    phantom clips from removed frames, keeps surviving clips playing smoothly,
-   and starts any new clip produced by corrected rerun frames. */
+   resumes one a phantom cut short (even across speculative reruns), and starts
+   any new clip produced by corrected rerun frames. */
 static void sync_host_voice(unsigned side)
 {
     Voice *voice = &voices[side];
     if (!voice->logical.active) {
-        if (voice->clip != NULL) {
-            stop_host(side);
-            forget_origin_started(voice, voice->playing.origin);
-        }
+        stop_host(side);
         memset(&voice->playing, 0, sizeof voice->playing);
         voice->crying = false; /* a cry the KO replay played has no logical clip */
         return;
@@ -756,25 +762,24 @@ static void sync_host_voice(unsigned side)
         if (voice->clip == NULL) end_logical(voice);
         return;
     }
-    if (voice->clip != NULL) {
-        stop_host(side);
-        forget_origin_started(voice, voice->playing.origin);
-    }
-    if (origin_started(voice, voice->logical.origin)) {
-        memset(&voice->playing, 0, sizeof voice->playing);
-        end_logical(voice);
-        return;
-    }
+    stop_host(side);
     const Bank *bank = NULL;
     const Clip *clip = resolve_clip(&voice->logical, &bank);
-    if (clip == NULL) {
+    const StartedClip *started = find_started(voice, &voice->logical);
+    const double elapsed = started != NULL ? (now_ms() - started->start_ms) * (RATE / 1000.0) : 0.0;
+    if (clip == NULL || elapsed >= clip->frames) {
         memset(&voice->playing, 0, sizeof voice->playing);
         end_logical(voice);
         return;
     }
     play(side, bank, clip, voice->logical.level == 0u);
     voice->playing = voice->logical;
-    note_origin_started(voice, voice->logical.origin);
+    if (started != NULL) {
+        voice->start = started->start_ms;
+        voice->sent = (uint32_t)elapsed;
+    } else {
+        note_started(voice);
+    }
 }
 
 static double voice_time_ms(void)
@@ -804,8 +809,8 @@ void recomp_hit_voice_set_rollback_frame(uint32_t frame, bool replaying)
         rollback_pending_sync = false;
         memset(&voices[0].playing, 0, sizeof voices[0].playing);
         memset(&voices[1].playing, 0, sizeof voices[1].playing);
-        memset(voices[0].started_origins, 0, sizeof voices[0].started_origins);
-        memset(voices[1].started_origins, 0, sizeof voices[1].started_origins);
+        memset(voices[0].started_clips, 0, sizeof voices[0].started_clips);
+        memset(voices[1].started_clips, 0, sizeof voices[1].started_clips);
         return;
     }
     if (previous == 0u)
@@ -858,7 +863,7 @@ static void voice_hit(unsigned side, uint32_t base, uint16_t life, uint16_t afte
     if (!rollback_replaying) {
         play(side, bank, &bank->hit[level][pick], false);
         voice->playing = voice->logical;
-        note_origin_started(voice, voice->logical.origin);
+        note_started(voice);
     }
 }
 
@@ -875,7 +880,7 @@ static void cry(unsigned side, uint8_t character, Bank *bank)
     if (!rollback_replaying) {
         play(side, bank, &bank->ko[pick], true);
         voice->playing = voice->logical;
-        note_origin_started(voice, voice->logical.origin);
+        note_started(voice);
     }
 }
 
@@ -1066,7 +1071,7 @@ void recomp_hit_voice_install(const char *directory)
         voice->last_ko = -1;
         memset(&voice->logical, 0, sizeof voice->logical);
         memset(&voice->playing, 0, sizeof voice->playing);
-        memset(voice->started_origins, 0, sizeof voice->started_origins);
+        memset(voice->started_clips, 0, sizeof voice->started_clips);
         voice->started_next = 0u;
         for (unsigned level = 0u; level <= LEVELS; ++level) voice->last_hit[level] = -1;
     }

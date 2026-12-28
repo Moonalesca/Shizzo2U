@@ -4087,9 +4087,14 @@ class ServeTest(unittest.TestCase):
             mm.bind_udp("::1", 0).close()
         except OSError:
             self.skipTest("no dual-stack IPv6 loopback")
-        kinds = self.serving(None, lambda port: (ask_cookie(socket.AF_INET, ("127.0.0.1", port)),
-                                                 ask_cookie(socket.AF_INET6, ("::1", port))))
-        self.assertEqual(kinds, (mm.COOKIE, mm.COOKIE))
+        seen, real_save = [], mm.save_loop
+        def track_save(*args, **kw):
+            seen.append(args[4] if len(args) > 4 else kw.get("dual_stack", False))
+            return real_save(*args, **kw)
+        with mock.patch.object(mm, "save_loop", track_save):
+            kinds = self.serving(None, lambda port: (ask_cookie(socket.AF_INET, ("127.0.0.1", port)),
+                                                     ask_cookie(socket.AF_INET6, ("::1", port))))
+        self.assertEqual((kinds, seen), ((mm.COOKIE, mm.COOKIE), [True]))
 
     def test_an_ipv6_loopback_address_serves_ipv6_clients(self):
         try:
@@ -4112,6 +4117,16 @@ class ServeTest(unittest.TestCase):
             protocol.datagram_received(packet, ("fe80::1%eth0", 47701, 0, 0))
             self.assertEqual(sent, [])
 
+        asyncio.run(run())
+
+    def test_sweep_dual_stack(self):
+        async def run():
+            m = mock.Mock(swept=float("-inf"), dirty=False)
+            m.sweep.return_value = [(b"4", ("192.0.2.1", 1)), (b"6", ("::1", 2))]
+            stop, sent = asyncio.Event(), []
+            tx = mock.Mock(sendto=lambda p, t: (sent.append((p, t)), stop.set()))
+            await asyncio.wait_for(mm.save_loop(m, asyncio.Lock(), stop, tx, True), 5)
+            self.assertEqual(sent, [(b"4", ("::ffff:192.0.2.1", 1, 0, 0)), (b"6", ("::1", 2, 0, 0))])
         asyncio.run(run())
 
     def test_the_socket_buffers_are_raised_and_a_refusal_is_no_error(self):

@@ -23,7 +23,7 @@ static int fail_after = -1;
 static struct Allocation { uint32_t base, size; int live; } allocations[1024];
 static uint64_t now, wall;
 static int ready = 1, muted;
-static uint32_t output_calls, resets, route_calls;
+static uint32_t output_calls, resets, last_reset, route_calls;
 static int32_t slot_volumes[256];
 static uint32_t slot_submits[256];
 static float listener[6], route_dry[18], route_wet[6];
@@ -68,7 +68,7 @@ void recomp_dsound_device_release_owner(void) { CHECK(owners); if (!--owners) de
 int recomp_audio_output_ready(void) { return ready; }
 uint32_t recomp_audio_output_speakers(void) { return speakers; }
 int recomp_audio_output_enabled(void) { return ready && !muted; }
-void recomp_audio_output_reset_voice(uint32_t slot) { CHECK(slot < 256); ++resets; }
+void recomp_audio_output_reset_voice(uint32_t slot) { CHECK(slot < 256); ++resets; last_reset = slot; }
 uint32_t recomp_dsound_effects_headroom(uint32_t bin) { CHECK(bin < 32u); return 0u; }
 void recomp_dsound_listener_vectors(float vectors[6]) { memcpy(vectors, listener, sizeof listener); }
 int recomp_audio_output_set_voice_routing(uint32_t slot, uint32_t channels, const float *dry, const float *wet)
@@ -891,6 +891,54 @@ static void test_rollback_voice_reconcile(void)
     now = 10; wall = 30; recomp_dsound_buffers_pump(); CHECK(output_calls == calls);
     now = 20; wall = 40; recomp_dsound_buffers_pump();
     CHECK(output_calls == calls + 1u && output.bytes == 20 && first_sample() == 1000);
+    CHECK(CALL(0x363641, handle) == 0);
+
+    /* A predicted frame releases a buffer and plays another in its slot, both at
+       the same generation. The rewind brings the first back: the second's host
+       PCM is reset, while an untouched buffer in another slot plays on. */
+    fixture(1, 1, 0);
+    recomp_dsound_buffer_set_frame_clock(true);
+    handle = create();
+    CHECK(CALL(0x365fbc, DEVICE, DESC, OUTPUT, 0) == 0);
+    const uint32_t other = read32(OUTPUT);
+    for (uint16_t i = 0; i < 200; ++i) {
+        write16(DATA + i * 2u, i);
+        write16(DATA + 0x1000u + i * 2u, (uint16_t)(1000u + i));
+        write16(DATA + 0x2000u + i * 2u, (uint16_t)(2000u + i));
+    }
+    CHECK(CALL(0x365793, handle, DATA, 400) == 0 && CALL(0x364802, handle, 0, 0, 0) == 0);
+    CHECK(CALL(0x365793, other, DATA + 0x2000u, 400) == 0 && CALL(0x364802, other, 0, 0, 0) == 0);
+    now = 0; wall = 0; recomp_dsound_buffers_pump();
+    now = 10; wall = 10; recomp_dsound_buffers_pump();
+    CHECK(slot_submits[0] == 1u && slot_submits[1] == 1u);
+    recomp_dsound_buffer_state_save(saved);
+    /* The guest header and stubbed heap rewind beside the buffer state. */
+    uint8_t header[0x40];
+    struct Allocation heap[8];
+    memcpy(header, recomp_memory(handle - 0x1cu, sizeof header), sizeof header);
+    memcpy(heap, allocations, sizeof heap);
+    const uint32_t heap_allocated = allocated, heap_freed = freed, heap_owners = owners;
+    CHECK(CALL(0x363641, handle) == 0);
+    CHECK(CALL(0x365fbc, DEVICE, DESC, OUTPUT, 0) == 0);
+    const uint32_t phantom = read32(OUTPUT);
+    CHECK(CALL(0x365793, phantom, DATA + 0x1000u, 400) == 0 && CALL(0x364802, phantom, 0, 0, 0) == 0);
+    recomp_dsound_buffers_pump();
+    now = 20; wall = 20; recomp_dsound_buffers_pump();
+    CHECK(slot_submits[0] == 2u && slot_submits[1] == 2u); /* the phantom took slot 0 */
+    before = resets;
+    recomp_dsound_buffer_set_output_suppressed(true);
+    memcpy(recomp_memory(handle - 0x1cu, sizeof header), header, sizeof header);
+    memcpy(allocations, heap, sizeof heap);
+    allocated = heap_allocated; freed = heap_freed; owners = heap_owners;
+    recomp_dsound_buffer_state_restore(saved);
+    recomp_dsound_buffer_set_output_suppressed(false);
+    CHECK(resets == before + 1u && last_reset == 0u);
+    /* Slot 1 plays on from its own place; slot 0 starts over at its guest cursor. */
+    now = 20; wall = 30; recomp_dsound_buffers_pump();
+    CHECK(slot_submits[0] == 2u && slot_submits[1] == 3u && output.bytes == 20 && first_sample() == 2020);
+    CHECK(CALL(0x363641, other) == 0);
+    now = 30; wall = 40; recomp_dsound_buffers_pump();
+    CHECK(slot_submits[0] == 3u && output.bytes == 20 && first_sample() == 20);
     CHECK(CALL(0x363641, handle) == 0);
     recomp_dsound_buffer_set_frame_clock(false);
     free(saved);
