@@ -305,7 +305,8 @@ def rebuild_after_update(receipt_path):
     if current():
         return
     # A second start waits for the first one's build instead of building over it; the OS frees the lock on exit.
-    with open(receipt_path.with_name("rebuild.lock"), "w") as lock:
+    # Both games share it, because one build makes both.
+    with open(ROOT / "private/rebuild.lock", "w") as lock:
         if sys.platform == "win32":
             import errno
             import msvcrt
