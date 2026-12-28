@@ -64,7 +64,9 @@ costume_select::OutfitEntry stubOutfitEntries[16];
 unsigned stubOutfitEntryCount = 0u;
 uint8_t stubSelectedVariant[4];
 int stubPreviewEntryCalls = 0;
-int stubLastPreviewGroup = -1, stubLastPreviewVariant = -1, stubLastPreviewHair = -1;
+int stubLastPreviewGroup = -1, stubLastPreviewVariant = -1, stubLastPreviewHair = -99;
+int stubHairOverride[4] = {-1, -1, -1, -1};
+int stubConfirmHairOverride = -99;
 unsigned stubHairs = 1u;
 int stubTakenOutfitGroup = -1;
 bool stubFailRestore = false;
@@ -89,7 +91,12 @@ uint8_t stubGetSelectedVariant(unsigned side)
 
 unsigned stubCountHairs(unsigned, unsigned, unsigned) { return stubHairs; }
 
-bool stubPreviewOutfit(uint32_t menu, uint32_t state, unsigned group, unsigned variant, unsigned hair,
+void stubSetHairOverride(unsigned side, int hair)
+{
+    if (side < 4u) stubHairOverride[side] = hair;
+}
+
+bool stubPreviewOutfit(uint32_t menu, uint32_t state, unsigned group, unsigned variant, int hair,
     bool checkTaken, bool playSfx)
 {
     (void)menu;
@@ -100,11 +107,14 @@ bool stubPreviewOutfit(uint32_t menu, uint32_t state, unsigned group, unsigned v
     uint8_t *fields = recomp_memory(state, RECORD_STRIDE);
     fields[fields[0x14]] = static_cast<uint8_t>(group);
     const unsigned side = fields[0x18];
-    if (side < 4u) stubSelectedVariant[side] = static_cast<uint8_t>(variant);
+    if (side < 4u) {
+        stubSelectedVariant[side] = static_cast<uint8_t>(variant);
+        stubHairOverride[side] = hair;
+    }
     ++stubPreviewEntryCalls;
     stubLastPreviewGroup = static_cast<int>(group);
     stubLastPreviewVariant = static_cast<int>(variant);
-    stubLastPreviewHair = static_cast<int>(hair);
+    stubLastPreviewHair = hair;
     return true;
 }
 
@@ -134,7 +144,7 @@ uint8_t recomp_extra_costumes_selected_variant(unsigned side)
 }
 
 bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
-    unsigned group, unsigned variant, unsigned hair, bool check_taken, bool play_sfx)
+    unsigned group, unsigned variant, int hair, bool check_taken, bool play_sfx)
 {
     return stubPreviewOutfit(menu, state, group, variant, hair, check_taken, play_sfx);
 }
@@ -142,6 +152,11 @@ bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
 unsigned recomp_extra_costumes_hairs(unsigned character, unsigned group, unsigned variant)
 {
     return stubCountHairs(character, group, variant);
+}
+
+void recomp_extra_costumes_set_hair_override(unsigned side, int hair)
+{
+    stubSetHairOverride(side, hair);
 }
 }
 #endif
@@ -305,6 +320,8 @@ void sub_00123E90(void)
     }
     if (pressed & 0xd10) {
         ++confirmations;
+        const uint8_t side = recomp_memory(arg(2), RECORD_STRIDE)[0x18];
+        stubConfirmHairOverride = side < 4u ? stubHairOverride[side] : costume_select::kNativeHair;
         const uint32_t args[] = {arg(1), (arg(2) - RECORDS) / RECORD_STRIDE, 0};
         kernel_call_lifted(recomp_select_memory_lookup_manual(0x122fa0), args, 3);
     }
@@ -1317,7 +1334,7 @@ bool test_browser_filters()
     stubOutfitEntries[5] = {4u, 1u, 83u, costume_select::OutfitSource::Doa1u, "COS. 5/2"};
     recomp_select_memory_install(nullptr, false);
 #ifndef RECOMP_EXTRA_COSTUMES_HAS_SOURCE_METADATA
-    const costume_select::OutfitProvider provider{stubListOutfits, stubGetSelectedVariant, stubPreviewOutfit, stubCountHairs};
+    const costume_select::OutfitProvider provider{stubListOutfits, stubGetSelectedVariant, stubPreviewOutfit, stubCountHairs, stubSetHairOverride};
     costume_select::setOutfitProvider(&provider);
 #endif
     auto entered = openList(5u);
@@ -1501,6 +1518,7 @@ bool test_browser_filters()
     std::memset(starred, 0, sizeof starred);
 
     /* On the DOAXBV row LT/RT change the hairstyle of the costume under the suit. */
+    const unsigned hairSide = record(0)[0x18];
     setupNewMatch();
     stepList(1);
     check(std::strstr(stepList(0x100).suits[1].hint, "Hair") == nullptr, "one hairstyle offers no choice");
@@ -1512,20 +1530,56 @@ bool test_browser_filters()
         stubLastPreviewGroup == 0 && chosen[1] >= 0, "RT previews the next hairstyle and keeps the suit");
     const int hairSuit = chosen[1];
     stepList(LT);
+    check(stubLastPreviewHair == 0 && stubHairOverride[hairSide] == 0,
+        "LT back to the first hairstyle locks hair 0 instead of native buttons");
     check(std::strstr(stepList(LT).suits[1].hint, "Hair 3/3") != nullptr && stubLastPreviewHair == 2,
         "LT goes back over the wrap");
     stepList(0x400);
     for (int i = 0; i < 4 && chosen[1] >= 0; ++i) stepList(LT); // to a DOA2U, DOA3 or mod costume
-    check(stubLastPreviewHair == 0 && chosen[1] == -1, "other costumes preview their first hairstyle");
+    check(stubLastPreviewHair == costume_select::kNativeHair &&
+        stubHairOverride[hairSide] == costume_select::kNativeHair &&
+        chosen[1] == -1, "other costumes preview natively without locking hair");
     check(std::strstr(stepList(0x200).suits[1].hint, "Hair 3/3") != nullptr && stubLastPreviewHair == 2 &&
-        chosen[1] == hairSuit, "Back from the browser restores the hairstyle and suit");
+        stubHairOverride[hairSide] == 2 && chosen[1] == hairSuit, "Back from the browser restores the hairstyle and suit");
     stubFailRestore = true;
     check(std::strstr(stepList(RT).suits[1].hint, "Could not change hair") != nullptr, "a failed change is reported");
     stubFailRestore = false;
     check(std::strstr(stepList(0x40004u).suits[1].hint, "Hair 3/3") != nullptr, "a failed change keeps the hairstyle");
     previews0 = stubPreviewEntryCalls;
+    stubConfirmHairOverride = -99;
     stepList(0x100);
-    check(stubPreviewEntryCalls == previews0 && stubLastPreviewHair == 2, "A confirms with the hairstyle worn");
+    check(stubPreviewEntryCalls == previews0 && stubConfirmHairOverride == 2 &&
+        stubHairOverride[hairSide] == costume_select::kNativeHair, "A confirms with the hairstyle worn and clears override");
+    setupNewMatch();
+    record(0)[0] = 0u;
+    stepList(1);
+    stepList(0x100);
+    previews0 = stubPreviewEntryCalls;
+    stubConfirmHairOverride = -99;
+    stepList(0x100);
+    check(stubPreviewEntryCalls == previews0 && stubConfirmHairOverride == 0 &&
+        stubHairOverride[hairSide] == costume_select::kNativeHair,
+        "confirming default hair on DOAXBV still locks hair 0 against native modifiers");
+    setupNewMatch();
+    record(0)[0] = 0u;
+    stepList(1);
+    stepList(0x100);
+    stepList(RT);
+    stepList(LT);
+    previews0 = stubPreviewEntryCalls;
+    stepList(2);
+    check(stubPreviewEntryCalls == previews0 && stubHairOverride[hairSide] == costume_select::kNativeHair &&
+        chosen[1] == -1, "leaving the row on hair 0 clears override without reloading the preview");
+    setupNewMatch();
+    record(0)[0] = 0u;
+    stepList(1);
+    stepList(0x100);
+    stepList(RT);
+    stepList(LT);
+    previews0 = stubPreviewEntryCalls;
+    stepList(0x200);
+    check(stubPreviewEntryCalls == previews0 && stubHairOverride[hairSide] == costume_select::kNativeHair,
+        "Back on hair 0 clears override without reloading the preview");
     setupNewMatch();
     record(0)[0] = 0u;
     stepList(1);
@@ -1533,7 +1587,9 @@ bool test_browser_filters()
     stepList(RT);
     check(stubLastPreviewHair == 1, "the next pick starts from the first hairstyle");
     stepList(2);
-    check(stubLastPreviewHair == 0 && chosen[1] == -1, "leaving the row puts the first hairstyle back");
+    check(stubLastPreviewHair == costume_select::kNativeHair &&
+        stubHairOverride[hairSide] == costume_select::kNativeHair &&
+        chosen[1] == -1, "leaving the row puts the first hairstyle back and restores native buttons");
     stubHairs = 1u;
 
     /* Online / Live still disables the browser completely. Pictures are kept by

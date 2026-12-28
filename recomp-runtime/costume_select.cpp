@@ -178,7 +178,7 @@ bool restoreBaseCostume(Picker &p)
 {
     if (!p.previewingCostume) return true;
     if (outfitProvider.preview != nullptr &&
-        !outfitProvider.preview(p.menu, p.record, p.baseGroup, p.baseVariant, p.hair, false, false))
+        !outfitProvider.preview(p.menu, p.record, p.baseGroup, p.baseVariant, static_cast<int>(p.hair), false, false))
         return false;
     p.previewingCostume = false;
     return true;
@@ -200,6 +200,19 @@ bool wearHair(Picker &p, unsigned hair)
     p.hair = hairBefore;
     p.previewingCostume = previewingBefore;
     return false;
+}
+
+void releaseHair(Picker &p)
+{
+    if (p.hair != 0u || p.previewingCostume) {
+        if (outfitProvider.preview == nullptr ||
+            outfitProvider.preview(p.menu, p.record, p.baseGroup, p.baseVariant, kNativeHair, false, false)) {
+            p.hair = 0u;
+            p.previewingCostume = false;
+        }
+    }
+    if (outfitProvider.setHairOverride != nullptr)
+        outfitProvider.setHairOverride(p.side, kNativeHair);
 }
 
 bool matchesItem(const Picker &p, const Item &item)
@@ -272,7 +285,7 @@ bool preview(unsigned slot, int offset, bool random, bool entering = false)
                 return true;
             }
             if (outfitProvider.preview != nullptr &&
-                outfitProvider.preview(p.menu, p.record, item.group, item.variant, 0u, true, false)) {
+                outfitProvider.preview(p.menu, p.record, item.group, item.variant, kNativeHair, true, false)) {
                 recomp_costume_menu_select(slot % 2, p.girl, -1);
                 p.suitIndex = -1;
                 p.previewingCostume = true;
@@ -443,6 +456,8 @@ uint8_t selectedVariant(unsigned side)
 void reset()
 {
     for (auto &p : pickers) {
+        if (p.selected && outfitProvider.setHairOverride != nullptr)
+            outfitProvider.setHairOverride(p.side, kNativeHair);
         stopTyping(p);
         p = {};
     }
@@ -510,7 +525,8 @@ bool enter(unsigned slot, uint32_t menu, uint32_t record, uint8_t side,
 void leave(unsigned slot)
 {
     auto &p = pickers[slot];
-    (void)wearHair(p, 0u);
+    releaseHair(p);
+    p.hair = 0u;
     p.previewingCostume = false;
     recomp_costume_menu_select(slot % 2, p.girl, -1);
     p.selected = false;
@@ -531,6 +547,8 @@ void finish(unsigned slot, bool confirmed)
     auto &p = pickers[slot];
     const unsigned team = slot % 2;
     if (p.girl < 0) return;
+    if (p.selected && outfitProvider.setHairOverride != nullptr)
+        outfitProvider.setHairOverride(p.side, kNativeHair);
     if (confirmed && p.selected && p.suitIndex >= 0) {
         recomp_costume_menu_select(team, p.girl, p.suitIndex);
         last[team][p.girl] = p.suitIndex + 1;
@@ -694,6 +712,8 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
                     return true;
                 }
                 recomp_costume_menu_select(slot % 2, p.girl, -1);
+                if (outfitProvider.setHairOverride != nullptr)
+                    outfitProvider.setHairOverride(p.side, kNativeHair);
                 p.selected = false;
                 p.browsing = false;
                 p.peeking = false;
@@ -776,7 +796,9 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
         const unsigned n = hairCount(p);
         p.notice = wearHair(p, (p.hair + ((pressed & prevFilter) ? n - 1u : 1u)) % n) ? nullptr : "Could not change hair";
     } else {
-        if (pressed & back) (void)wearHair(p, 0u);
+        if (pressed & back) releaseHair(p);
+        else if (outfitProvider.setHairOverride != nullptr)
+            outfitProvider.setHairOverride(p.side, static_cast<int>(p.hair));
         return false;
     }
     return true;
