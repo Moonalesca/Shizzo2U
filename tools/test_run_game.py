@@ -925,6 +925,9 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 call.return_value = 1
                 with self.assertRaisesRegex(ValueError, "update to 0.6.0 failed"):
                     rebuild_after_update(receipt_path)
+                call.return_value = 0  # built the other game only
+                with self.assertRaisesRegex(ValueError, "did not build in the update to 0.6.0"):
+                    rebuild_after_update(receipt_path)
                 # SteamOS has no compiler: its container script builds.
                 with patch("run_game.on_steamos", return_value=True), self.assertRaises(ValueError):
                     rebuild_after_update(receipt_path)
