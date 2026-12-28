@@ -973,6 +973,16 @@ static void test_costume_bones(const char *root)
         write_file(path, cat, sizeof cat);
         CHECK(recomp_mod_cat_bones(path) != bones);
     }
+    /* r80 and up are the extra outfits' IDs, which no stock replacement has. */
+    char beyond[2][600];
+    snprintf(beyond[0], sizeof beyond[0], "%s/m1/costumes/05/r80.xpr", mods);
+    snprintf(beyond[1], sizeof beyond[1], "%s/m1/costumes/05/r80.cat", mods);
+    CHECK(recomp_mod_loader_install(mods, disc));
+    const uint64_t without = recomp_mod_loader_digest();
+    write_file(beyond[0], xpr, sizeof xpr);
+    write_file(beyond[1], cat, sizeof cat);
+    CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == without);
+    CHECK(remove(beyond[0]) == 0 && remove(beyond[1]) == 0);
     /* Only a pair that installs counts: without a valid XPR the disc's outfit stays, as if no mod were on. */
     CHECK(recomp_mod_loader_install(mods, disc));
     const uint64_t whole = recomp_mod_loader_digest();

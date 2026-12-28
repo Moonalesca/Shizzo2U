@@ -8,6 +8,7 @@
 #include "atomic_file.h"
 #include "big_xpr.h"
 #include "costume_pair.h"
+#include "extra_costumes.h"
 #include "host_spinlock.h"
 #include "xbe_file.h"
 
@@ -1049,7 +1050,8 @@ static bool pairs_players(const char *disc_root, const char *key, const char *pa
     uint32_t stock;
     char stem[8], cat[32];
     CostumeFile pair[2];
-    if (sscanf(key, "costumes/%2u/r%2u", &character, &id) != 2 || character >= CHARACTERS) return false;
+    if (sscanf(key, "costumes/%2u/r%2u", &character, &id) != 2 || character >= CHARACTERS ||
+        id >= RECOMP_EXTRA_COSTUME_FIRST) return false;
     snprintf(stem, sizeof stem, "r%02u", id % 100u);
     snprintf(cat, sizeof cat, "costumes/%02u/%s.cat", character, stem);
     if (strcmp(key, cat) != 0 || !costume_pair_inspect(character, stem, NULL, pair)) return false;
