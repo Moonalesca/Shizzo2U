@@ -1108,6 +1108,7 @@ def _sync_doa4(source_path):
     if slopes_needed:
         print("Importing Christie DOA4 slope throws...", flush=True)
         try:
+            before = optional_discs._christie_identity(root)
             code = optional_discs._import_christie_slope_throws(root, disc_path, subprocess.call)
         except OSError as error:
             failed = True
@@ -1120,7 +1121,7 @@ def _sync_doa4(source_path):
                       "soundtrack was still imported.", flush=True)
             elif optional_discs._has_christie_slope_throws(root):
                 print("Christie DOA4 slope throws imported.", flush=True)
-            else:
+            elif optional_discs._christie_identity(root) == before:  # else a newer import won, as its line said
                 print("Warning: DOA4 slope throws need a DOA3 Japan (3.1) or Europe (3.2) disc; "
                       "soundtrack was still imported.", flush=True)
     if not failed:

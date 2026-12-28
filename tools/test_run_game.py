@@ -908,6 +908,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 self.assertEqual(call.call_count, 1)
 
     def test_sync_pending_doa4_extras_imports_from_remembered_disc_once(self):
+        from optional_discs import _christie_identity
         from test_optional_discs import fake_doa4_costume_import, make_doa3_iso, make_doa4_iso
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -946,7 +947,8 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     [str(root / "tools" / "import_doa4_costumes.py"), str(doa4.resolve()),
                      "--disc", str(disc), "--christie-dir", str(christie), "--out", str(root / "mods")],
                     [str(root / "tools" / "import_christie.py"), str(doa3.resolve()),
-                     "--doa4", str(doa4.resolve()), "--disc", str(disc)],
+                     "--doa4", str(doa4.resolve()), "--disc", str(disc),
+                     "--replacing", _christie_identity(root)],
                 ])
                 # Second launch skips once both DOA4 costume receipt and edges.bin exist.
                 sync_pending_doa4_extras(disc)

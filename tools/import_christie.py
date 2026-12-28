@@ -563,6 +563,15 @@ def _is_install_christie_out(out_path):
     return target == install
 
 
+def installed_identity(out_dir):
+    """A text that changes each time an import replaces the Christie in out_dir, even with the same files."""
+    try:
+        with open(os.path.join(out_dir, "christie.bin"), "rb") as file:
+            return f"{os.fstat(file.fileno()).st_mtime_ns}-{sha256(file.read())}"
+    except FileNotFoundError:
+        return "none"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("source", help="your DOA3 ISO or extracted disc folder (Japan or Europe release)")
@@ -571,6 +580,8 @@ def main(argv=None):
     parser.add_argument("--doa4", help="optional DOA4 ISO or extracted disc folder for her slope throws")
     parser.add_argument("--disc", default=os.path.join(ROOT, "private", "play-disc"), help="the built DOA2U disc folder")
     parser.add_argument("--out", default=os.path.join(ROOT, "private", "christie"))
+    # The installed_identity() a rebuild was decided for: an import that finished since then stays.
+    parser.add_argument("--replacing", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.doa4 is not None and args.doa4_pos is not None:
         parser.error("pass the DOA4 disc either as the second argument or with --doa4, not both")
@@ -606,6 +617,9 @@ def main(argv=None):
         if _is_install_christie_out(args.out):
             from game_process import christie_install_lock, refuse_if_running
             with christie_install_lock(ROOT):
+                if args.replacing not in (None, installed_identity(args.out)):
+                    print("Christie changed while this rebuild was converting; kept the newer import.", flush=True)
+                    return 0
                 if refuse_if_running(ROOT):
                     return 1
                 write_outputs(args.out, files, remove_stale=stale)

@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import contextlib
 import hashlib
+import io
 import os
 import struct
 import tempfile
@@ -780,6 +782,44 @@ class ImporterTests(unittest.TestCase):
                 discs.remember_discs.assert_not_called()
                 importer.main([root, "--disc", root])
                 discs.remember_discs.assert_called_once_with(root, {"doa3": os.path.realpath(root)})
+
+    def test_a_slope_throw_rebuild_gives_way_to_a_newer_import(self):
+        import optional_discs
+
+        rebuilt = {"christie.bin": b"rebuilt", "edges.bin": b"rebuilt"}
+        for case, newer, expected in (
+                ("nothing newer", None, rebuilt),
+                ("newer files", {"christie.bin": b"newer"}, {"christie.bin": b"newer"}),
+                ("the same files again", {"christie.bin": b"first"}, {"christie.bin": b"first"})):
+            with self.subTest(case), tempfile.TemporaryDirectory() as root, mock.patch.object(importer, "ROOT", root):
+                out = os.path.join(root, "private", "christie")
+                os.makedirs(os.path.join(root, "tools"))
+                for name in (os.path.join("tools", "import_christie.py"), "DOA2.xbe"):
+                    open(os.path.join(root, name), "wb").close()
+                core = {"voice.afs": b"voice", "cos00.xpr": b"costume"}
+                importer.write_outputs(out, {"christie.bin": b"first", **core})
+                os.utime(os.path.join(out, "christie.bin"), (1, 1))
+
+                def convert(*_discs):  # the player's own import finishes while this one converts
+                    if newer:
+                        importer.write_outputs(out, newer)
+                    return rebuilt, {}
+
+                output = io.StringIO()
+                with mock.patch.object(importer, "convert", convert), \
+                        mock.patch.object(optional_discs, "_doa3_supports_christie", return_value=True), \
+                        contextlib.redirect_stdout(output):
+                    code = optional_discs._import_christie_slope_throws(
+                        root, root, lambda command: importer.main(command[2:]), {"doa3": root}, disc_dir=root)
+                self.assertEqual(code, 0)
+                installed = {}
+                for name in os.listdir(out):
+                    with open(os.path.join(out, name), "rb") as file:
+                        installed[name] = file.read()
+                self.assertEqual(installed, {**core, **expected})
+                if newer:
+                    self.assertEqual(output.getvalue().count("\n"), 1)
+                    self.assertIn("changed while", output.getvalue())
 
     def test_archive_entries_are_found_by_name_and_by_content(self):
         with tempfile.TemporaryDirectory() as disc:

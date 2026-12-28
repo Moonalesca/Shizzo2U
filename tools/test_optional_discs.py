@@ -472,7 +472,8 @@ class ImportAndCliTests(unittest.TestCase):
             self.assertEqual(
                 [c.args[0][1:] for c in run2.call_args_list],
                 [[str(self.root / "tools" / "import_christie.py"), str(doa3.resolve()),
-                  "--doa4", str(doa4), "--disc", str(self.root / "private" / "play-disc")]],
+                  "--doa4", str(doa4), "--disc", str(self.root / "private" / "play-disc"),
+                  "--replacing", optional_discs._christie_identity(self.root)]],
             )
 
     def test_doa3_usa_disc_skips_christie_with_notice_and_imports_other_assets(self):

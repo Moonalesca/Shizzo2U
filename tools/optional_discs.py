@@ -116,6 +116,12 @@ def _has_christie(root):
             and _christie_current(root))
 
 
+def _christie_identity(root):
+    import import_christie
+
+    return import_christie.installed_identity(Path(root) / "private" / "christie")
+
+
 def _has_christie_slope_throws(root):
     if not _christie_available(root):
         return True
@@ -313,7 +319,11 @@ def _import_doa4_voices(root, disc_path, run, _all_discs=None, *, enable_voices=
 
 
 def _import_christie_slope_throws(root, disc_path, run, all_discs=None, *, disc_dir=None):
-    if not _christie_available(root) or _has_christie_slope_throws(root):
+    if not _christie_available(root):
+        return 0
+    # Read before the check: the conversion takes minutes, and an import that finishes meanwhile must stay.
+    replacing = _christie_identity(root)
+    if _has_christie_slope_throws(root):
         return 0
     doa3 = (all_discs or {}).get("doa3")
     if not doa3:
@@ -331,6 +341,8 @@ def _import_christie_slope_throws(root, disc_path, run, all_discs=None, *, disc_
         str(disc_path),
         "--disc",
         str(disc_dir if disc_dir is not None else _christie_disc_dir(root)),
+        "--replacing",
+        replacing,
     ])
 
 

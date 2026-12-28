@@ -1335,6 +1335,7 @@ class JukeboxSyncTests(unittest.TestCase):
         self.assertEqual(commands[2][1:], [
             str(root / "tools" / "import_christie.py"), str(doa3.resolve()),
             "--doa4", str(doa4.resolve()), "--disc", str(root / "private" / "play-disc"),
+            "--replacing", soundtrack.optional_discs._christie_identity(root),
         ])
 
         # A second import finds every asset already present and imports nothing again.
@@ -1598,6 +1599,19 @@ class JukeboxSyncTests(unittest.TestCase):
             self.assertEqual(soundtrack.main(), 0)
         self.assertNotIn("Christie DOA4 slope throws imported.", buf.getvalue())
         self.assertIn("Warning: DOA4 slope throws need a DOA3 Japan (3.1) or Europe (3.2) disc", buf.getvalue())
+
+        # A newer Christie import that won over this one is no missing disc.
+        def newer_import(*_args):
+            (root / "private" / "christie" / "christie.bin").write_bytes(b"newer")
+            return 0
+
+        with mock.patch.object(soundtrack, "ROOT", str(root)), \
+                mock.patch.dict(soundtrack.sys.modules,
+                                {"game_process": SimpleNamespace(game_running=lambda _root: False)}), \
+                mock.patch.object(soundtrack.optional_discs, "_import_christie_slope_throws", newer_import), \
+                contextlib.redirect_stdout(io.StringIO()) as buf:
+            soundtrack._sync_doa4(str(doa4))
+        self.assertNotIn("Warning", buf.getvalue())
 
     def test_doaxbv_jukebox_import_remembers_disc_and_writes_swimsuit_path(self):
         import contextlib
