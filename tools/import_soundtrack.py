@@ -1029,8 +1029,18 @@ def _sync_doa4(source_path):
 
     if not optional_discs._has_doa4_voices(root):
         print("Importing DOA4 hit voices...", flush=True)
+        settings = root / "private" / "launcher.json"
+
+        def settings_stamp():
+            # Changes on every save, even one that keeps Hit Voices Off.
+            info = settings.stat() if settings.is_file() else None
+            return info and (info.st_mtime_ns, info.st_size)
+
         try:
-            code = optional_discs._import_doa4_voices(root, disc_path, subprocess.call)
+            before = settings_stamp()
+            code = optional_discs._import_doa4_voices(root, disc_path, subprocess.call, enable_voices=False)
+            if code == 0 and settings_stamp() == before:
+                optional_discs.enable_hit_voices(root)
         except OSError as error:
             print(f"Warning: DOA4 hit voices import failed ({error}); soundtrack was still imported.", flush=True)
         else:

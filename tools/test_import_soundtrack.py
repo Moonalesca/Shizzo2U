@@ -1242,6 +1242,45 @@ class JukeboxSyncTests(unittest.TestCase):
             return 0
         return call
 
+    def test_doa4_voice_import_keeps_a_save_made_while_decoding(self):
+        import contextlib
+        import io
+        import json
+        import os
+        import shutil
+
+        root = self.root
+        doa4 = self.make_doa4_disc()
+        settings = root / "private" / "launcher.json"
+
+        for before, saved_during, expected in ((None, None, True), (False, None, True),
+                                               (True, False, False), (False, False, False)):
+            with self.subTest(before=before, saved_during=saved_during):
+                shutil.rmtree(root / "private" / "doa4-voice-all", ignore_errors=True)
+                settings.write_text("{}" if before is None else json.dumps({"hitVoices": before}),
+                                    encoding="utf-8")
+                # Remember the disc up front, so the import itself leaves the file's stamp to this test.
+                soundtrack.optional_discs.remember_discs(root, {"doa4": doa4.resolve()})
+
+                def call(cmd):
+                    if saved_during is not None:
+                        stamp = settings.stat().st_mtime_ns + 1_000_000_000
+                        data = json.loads(settings.read_text(encoding="utf-8"))
+                        data["hitVoices"] = saved_during
+                        settings.write_text(json.dumps(data), encoding="utf-8")
+                        os.utime(settings, ns=(stamp, stamp))
+                    return self.fake_voice_import()(cmd)
+
+                with mock.patch.object(soundtrack, "ROOT", str(root)), \
+                        mock.patch.object(soundtrack.optional_discs, "_doa4_costumes_available",
+                                          return_value=False), \
+                        mock.patch.object(soundtrack.optional_discs, "_has_christie_slope_throws",
+                                          return_value=True), \
+                        mock.patch.object(soundtrack.subprocess, "call", side_effect=call), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    soundtrack._sync_doa4(str(doa4))
+                self.assertIs(json.loads(settings.read_text(encoding="utf-8"))["hitVoices"], expected)
+
     def test_doa4_jukebox_import_syncs_voices_costumes_and_slope_throws(self):
         import contextlib
         import io

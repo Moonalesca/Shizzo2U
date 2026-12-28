@@ -57,6 +57,8 @@ const char *const kDumpLabels[] = {"Off", "PNG", "DDS"};
 const char *const kDisplayLabels[] = {"Windowed", "Borderless", "Fullscreen"};
 const char *const kHitVoiceLabels[] = {"Off", "Quiet", "Normal", "Loud"};
 const char *const kHitVoicesOffUnsaved = "Voices imported, but Hit Voices Off could not be saved to private/launcher.json";
+// Short, so it and the notice it follows fit the two-line footer.
+const char *const kHitVoicesOffSuffix = ". Hit Voices Off could not be saved";
 const char *const kKeyboardPortLabels[] = {"P1", "P2", "P3", "P4"};
 
 enum Item {
@@ -2223,7 +2225,7 @@ struct Launcher {
                     notice = extras.empty() ? "Imported. Open JUKEBOX in the game's main menu"
                                             : "DOA4 soundtrack imported with " + extras + ". Open JUKEBOX in the game's main menu";
                 }
-                if (!voices_saved) notice = kHitVoicesOffUnsaved;
+                if (!voices_saved) notice += kHitVoicesOffSuffix;
             } else {
                 const std::string tail = logTail("/private/import.log");
                 const std::string head = tail.empty() ? "Import failed" : "Import failed: " + tail;
@@ -2312,6 +2314,9 @@ struct Launcher {
             : task_kind == TaskKind::Voices ? "Voice import cancelled"
             : "Build cancelled";
         task_kind = TaskKind::Build;
+        // The stopped task may already have saved Hit Voices On over the player's Off.
+        if (hit_voices_edited_during_task && !settleHitVoices(0))
+            notice += kHitVoicesOffSuffix;
     }
 
     int exitRequested()

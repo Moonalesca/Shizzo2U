@@ -1748,6 +1748,8 @@ class LauncherForm : Form
         build = null;
         taskProgress = null;
         updateBuild = false;
+        // The stopped task may already have saved Hit Voices On over the player's Off.
+        if (hitVoicesEditedDuringTask && voiceSetting.Index == 0) TrySaveSettings(false);
         pages[GamePage].Info = BuildStatus();
         notice = task == "build" ? "Build cancelled" : "Import cancelled";
         task = "build";

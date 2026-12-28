@@ -771,6 +771,10 @@ final class LauncherView: NSView {
             : kind == .soundtrack ? "Disc import cancelled"
             : kind == .voices ? "Voice import cancelled"
             : "Build cancelled"
+        // The stopped task may already have saved Hit Voices On over the player's Off.
+        if hitVoicesEditedDuringTask && hitVoices.index == 0, let error = saveHitVoicesOff() {
+            notice = (notice ?? "") + ", but " + error
+        }
         if kind == .soundtrack || kind == .costumes { syncSavedDiscSources(); showCostumes() }
         needsDisplay = true
     }
