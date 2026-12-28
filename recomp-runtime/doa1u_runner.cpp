@@ -473,10 +473,10 @@ int main(int argc, char **argv)
     recomp_xapi_frame_clock_set_enabled(false);
     recomp_kernel_file_set_synchronous_reads(false);
     recomp_dsound_buffer_set_frame_clock(false);
+    recomp_xapi_frame_clock_set_live(live);
     recomp_xapi_frame_clock_reset();
     if (syncTest || rollbackEnabled) {
-        const char *clockEnv = std::getenv("RECOMP_FRAME_CLOCK");
-        frameClockWanted = clockEnv == nullptr || std::strcmp(clockEnv, "0") != 0;
+        frameClockWanted = recomp_xapi_frame_clock_wanted();
         recomp_synctest_set_guest_ram(guestRam, RECOMP_XBOX_RAM_SIZE, guestRamWriteWatch);
         recomp_synctest_install_core_modules(nullptr, 0u);
         if (!rollbackEnabled) {

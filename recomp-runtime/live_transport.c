@@ -1936,6 +1936,14 @@ int recomp_live_transport_guest_send(uint32_t virtual_ina, uint16_t port, const 
             peer->start.size = 0u;
         }
     }
+    const bool batch = lockstep_batch(data, size);
+    if (batch) {
+        LiveQueued *kept = &peer->batches[get32(data + 3u + 8u) % LIVE_LOCKSTEP_KEPT];
+        memcpy(kept->data, data, size);
+        kept->port = port;
+        kept->size = (uint16_t)size;
+    }
+    peer_keep_first_batch(peer, port, data, size);
     if (!peer->relay && !peer->connected) {
         /* No path yet: the datagram waits until the peer answers a punch. */
         peer_queue(peer, port, data, size);
@@ -1945,13 +1953,11 @@ int recomp_live_transport_guest_send(uint32_t virtual_ina, uint16_t port, const 
        place ahead of the lockstep's next batch, stop or start. */
     if (size > 2u && data[2] == 9u) peer_send_again(peer);
     peer_send(peer, port, data, size);
-    peer_keep_first_batch(peer, port, data, size);
-    if (lockstep_batch(data, size)) {
+    if (batch) {
         memcpy(peer->again.data, data, size);
         peer->again.port = port;
         peer->again.size = (uint16_t)size;
         peer->again_ms = peer->sent_ms + LIVE_LOCKSTEP_AGAIN_MS;
-        peer->batches[get32(data + 3u + 8u) % LIVE_LOCKSTEP_KEPT] = peer->again;
     }
     return (int)size;
 }

@@ -1018,6 +1018,11 @@ int main(void)
        it; a new session drops it and keeps the game's datagram. */
     check("a rollback packet is queued too", recomp_live_transport_guest_send(ina_b, port_1000,
         (const uint8_t *)"D2R2old", 7u) == 7);
+    uint8_t queued_batch[0xfu + 20u] = {0x20u, 0x00u, 9u, 0x5au};
+    queued_batch[3u + 8u] = 12u;
+    queued_batch[0xfu] = 0x66u;
+    check("so is a lockstep batch", recomp_live_transport_guest_send(ina_b, port_1000, queued_batch,
+        sizeof queued_batch) == (int)sizeof queued_batch);
     recomp_live_transport_session_begin();
     check("the backend is asked to pair once", connects == 1u && connected_ina == ina_b);
     check("not reachable while queued", !reachable(ina_b));
@@ -1075,6 +1080,7 @@ int main(void)
     size = read_socket(peer_socket, packet, sizeof packet, &source, 1000u);
     check("the queued datagram arrives once", size > 0 && parse_guest(packet, (size_t)size, &from_ina, &from_port,
         &payload, &payload_size) && memcmp(payload, "queued", 6u) == 0 && payload_size == 6u && parsed_kind == 1u);
+    check("then the queued batch", reads_datagram(peer_socket, queued_batch, sizeof queued_batch));
     check("the last session's rollback packet does not follow",
         read_socket(peer_socket, packet, sizeof packet, &source, QUIET_MS) < 0);
 
@@ -1464,6 +1470,12 @@ int main(void)
     check("in a session the guest does not see a request for a batch",
         guest_read(data, sizeof data, &from_ina, &from_port) < 0);
     check("and the transport answers it", reads_datagram(peer_socket, lost_batch, sizeof lost_batch));
+    ask[3u + 8u] = 12u;
+    size = (int)guest_wire(packet, ina_b, port_1000, ask, sizeof ask);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("a batch first queued for the route is answered too",
+        guest_read(data, sizeof data, &from_ina, &from_port) < 0 &&
+        reads_datagram(peer_socket, queued_batch, sizeof queued_batch));
     ask[3u + 8u] = 6u;
     size = (int)guest_wire(packet, ina_b, port_1000, ask, sizeof ask);
     send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
