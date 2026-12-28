@@ -1366,6 +1366,7 @@ static void test_fighters(void)
     CHECK(recomp_game_live_sides(side) && side[0] == second_ina && side[1] == first_ina);
     *recomp_memory(0x00f09754u, 1u) = 0u;
     CHECK(recomp_game_live_sides(side) && side[0] == first_ina && side[1] == second_ina);
+    CHECK(recomp_game_live_member(second_ina) && !recomp_game_live_member(second_ina + 100u));
     set_slot_count(1u);
     CHECK(!recomp_game_live_sides(side));
     set_slot_count(2u);

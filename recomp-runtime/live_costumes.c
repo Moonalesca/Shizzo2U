@@ -24,11 +24,11 @@
      held  [3][answer wanted][sender's revision u32][the revision it holds whole u32]
      blend [4][part][parts][revision u32][joint blending u32 of each costume in the list]
      suits [5][the DOAXBV swimsuit i16 each girl of the sender's wears, 0 or less for none]
-   A spectator asks for the last, with BLENDS_ASK on the part, since a stand-in
+   A spectator asks for blend, with BLENDS_ASK on the part, since a stand-in
    for an outfit both fighters have moves as theirs. A unit is 18 bytes. The
    sender's revision tells the other player that its copy of the sender's list
    is from an earlier run. Swimsuits are only drawn, so they may differ between
-   players at any time: they go to everyone on each change, and again every
+   players at any time: they go to the room on each change, and again every
    second in case one was lost. */
 enum {
     ASK = 1u, PART = 2u, HELD = 3u, BLENDS = 4u, SUITS = 5u, ASK_BYTES = 6u, HELD_BYTES = 10u, PART_HEAD = 15u, UNIT_BYTES = 18u,
@@ -39,6 +39,7 @@ enum {
     BLENDS_ASK = 0x80u, BLENDS_HEAD = 7u, PART_BLENDS = (RECOMP_LIVE_CONTENT_BYTES - BLENDS_HEAD) / 4u,
     MAX_BLEND_PARTS = (RECOMP_COSTUME_IDS + PART_BLENDS - 1u) / PART_BLENDS,
     SUITS_BYTES = 1u + 2u * RECOMP_COSTUME_GIRLS, SUITS_AGAIN_MS = 1000u,
+    SUITS_WEAR_MS = 250u, /* each new suit is read from the disc in the frame that draws it */
     PEERS = 8u, ASK_AGAIN_MS = 250u, SELECT_WAIT_MS = 5000u, STOP_AGAIN_MS = 500u,
     /* What a fight's end (0xd1280) calls until the room's next pair is set: whether players are
        still leaving, then the host's part of the change, or the wait for it. */
@@ -78,7 +79,7 @@ static uint32_t stopping;    /* the opponent of a match that must stop, until th
 static uint64_t stop_sent_ms;
 static int16_t my_suits[RECOMP_COSTUME_GIRLS]; /* this player's swimsuits, whichever side they fight on */
 static int suit_side;        /* theirs: 0 or 1, RECOMP_COSTUME_TEAMS as a spectator, -1 out of a fight's pair */
-static uint64_t suits_sent_ms;
+static uint64_t suits_sent_ms, suits_worn_ms;
 
 static void put_unit(uint8_t out[UNIT_BYTES], const RecompCostumeUnit *unit)
 {
@@ -227,6 +228,7 @@ static void on_content(uint32_t ina, const uint8_t *data, size_t size)
     if (size == ASK_BYTES && data[0] == ASK) {
         if (peer != NULL && peer->parts != 0u && peer->revision != get32(data + 2u)) restart(peer);
         if (peer != NULL && data[1] < BLENDS_ASK) peer->holds_mine = false; /* another run of it, with the same list */
+        if (peer != NULL && data[1] == 0u) memset(peer->suits, 0, sizeof peer->suits); /* which may have none */
         uint8_t message[RECOMP_LIVE_CONTENT_BYTES];
         const size_t length = write_part(data[1], message);
         if (length != 0u) (void)recomp_live_transport_content_send(ina, message, length);
@@ -439,9 +441,12 @@ static void follow_suits(const uint32_t *present, unsigned count, bool in_sessio
         const int side = fighter[0] == me ? 0 : fighter[1] == me ? 1 : RECOMP_COSTUME_TEAMS;
         if (side != suit_side) {
             suit_side = side;
+            suits_worn_ms = 0u;
             recomp_costume_menu_set_editable(side);
             if (side < RECOMP_COSTUME_TEAMS) recomp_costume_menu_wear_suits((unsigned)side, my_suits);
         }
+        const bool wear = suits_worn_ms == 0u || now_ms - suits_worn_ms >= SUITS_WEAR_MS;
+        if (wear) suits_worn_ms = now_ms;
         for (unsigned s = 0u; s < RECOMP_COSTUME_TEAMS; ++s) {
             int16_t suits[RECOMP_COSTUME_GIRLS];
             if ((int)s == side) {
@@ -450,6 +455,7 @@ static void follow_suits(const uint32_t *present, unsigned count, bool in_sessio
                 memcpy(my_suits, suits, sizeof my_suits);
                 continue;
             }
+            if (!wear) continue;
             const Peer *peer = peer_of(fighter[s]);
             for (unsigned g = 0u; g < RECOMP_COSTUME_GIRLS; ++g)
                 suits[g] = peer != NULL && peer->suits[g] > 0 ? peer->suits[g] : -1;
@@ -463,7 +469,9 @@ static void follow_suits(const uint32_t *present, unsigned count, bool in_sessio
         message[1u + 2u * g] = (uint8_t)my_suits[g];
         message[2u + 2u * g] = (uint8_t)((uint16_t)my_suits[g] >> 8);
     }
-    for (unsigned k = 0u; k < count; ++k) (void)recomp_live_transport_content_send(present[k], message, sizeof message);
+    for (unsigned k = 0u; k < count; ++k)
+        if (recomp_game_live_member(present[k]))
+            (void)recomp_live_transport_content_send(present[k], message, sizeof message);
 }
 
 static void no_suits(void)

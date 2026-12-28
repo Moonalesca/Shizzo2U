@@ -302,6 +302,7 @@ static void toggle_favorite(unsigned team, uint64_t now)
 
 static void toggle_favorites_only(uint64_t now)
 {
+    if (menu.editable == RECOMP_COSTUME_TEAMS) return;
     menu.fav_only[0] = menu.fav_only[1] = !menu.fav_only[0];
     menu.overlay_until = now + 2000u;
 }
@@ -378,15 +379,16 @@ static void suit_line_bank(unsigned bank, char *line, size_t size)
     const unsigned team = bank % RECOMP_COSTUME_TEAMS;
     const int i = menu.pending[bank], g = bank_girl(bank);
     const bool is_pending = menu.pending[bank] != menu.choice[bank];
+    const bool fav_only = menu.fav_only[team] && edited(team) == team;
     const char *tag = bank >= RECOMP_COSTUME_TEAMS && teams.bank_girl[bank] >= 0 &&
         teams.bank_girl[bank] != teams.team_girl[team] ? "b" : "";
     int pos = 0, total = 0;
     for (uint32_t k = 0; k < menu.count; ++k)
-        if (g >= 0 && menu.girl[k] == g && (!menu.fav_only[team] || menu.fav[k])) {
+        if (g >= 0 && menu.girl[k] == g && (!fav_only || menu.fav[k])) {
             ++total;
             if ((int)k == i) pos = total;
         }
-    const char *mode = menu.fav_only[team] ? " fav" : "";
+    const char *mode = fav_only ? " fav" : "";
     const char *pend = is_pending ? " ..." : "";
     if (g < 0) snprintf(line, size, "P%u%s  no suits for this fighter", team + 1u, tag);
     else if (!total) snprintf(line, size, "P%u%s%s  no favorites yet (X / B in the L3 menu)", team + 1u, tag, mode);
@@ -606,7 +608,11 @@ bool recomp_costume_menu_select(unsigned team, int girl, int index)
     return true;
 }
 
-void recomp_costume_menu_set_editable(int team) { menu.editable = team; }
+void recomp_costume_menu_set_editable(int team)
+{
+    menu.editable = team;
+    memcpy(menu.pending, menu.choice, sizeof menu.pending); /* the fighter there may now be another player's */
+}
 
 void recomp_costume_menu_get_suits(unsigned team, int16_t suits[RECOMP_COSTUME_GIRLS])
 {

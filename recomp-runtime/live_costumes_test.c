@@ -161,6 +161,8 @@ bool recomp_game_live_sides(uint32_t side[2])
     side[!second_side] = THEM;
     return true;
 }
+static bool in_room = true;
+bool recomp_game_live_member(uint32_t ina) { return in_room && ina == THEM; }
 void recomp_live_transport_set_content_handler(RecompLiveContentHandler handler) { content = handler; }
 void recomp_live_transport_set_guest_filter(RecompLiveGuestFilter with) { filter = with; }
 uint32_t recomp_live_transport_local(void) { return ME; }
@@ -467,7 +469,23 @@ static void test_suits(void)
     CHECK(worn[1][1] == -1);
     content(THEM, message, sizeof message);
     recomp_live_costumes_tick(now);
+    CHECK(worn[1][1] == -1); /* a flood of suits cannot load one every frame */
+    now += 250u;
+    recomp_live_costumes_tick(now);
     CHECK(worn[1][1] == 320 && worn[1][0] == -1 && worn[0][3] == 40);
+    uint8_t first_ask[6] = {1u, 0u}; /* they started again, and may have no suits now */
+    memcpy(first_ask + 2u, &their_revision, 4u);
+    content(THEM, first_ask, sizeof first_ask);
+    now += 250u;
+    recomp_live_costumes_tick(now);
+    CHECK(worn[1][1] == -1);
+    content(THEM, message, sizeof message);
+    now += 1000u;
+    in_room = false; /* still connected from an earlier room */
+    suits_sends = 0u;
+    recomp_live_costumes_tick(now);
+    in_room = true;
+    CHECK(suits_sends == 0u && worn[1][1] == 320);
 
     second_side = true; /* the next fight, on the other side */
     recomp_live_costumes_tick(now);

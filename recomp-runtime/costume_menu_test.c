@@ -319,6 +319,15 @@ int main(void)
     recomp_costume_menu_poll(present++);
     CHECK(!recomp_costume_inject_pending(0u) && recomp_costume_inject_pending(1u));
     recomp_input_keyboard_event('1', false);
+    recomp_costume_menu_set_editable(0); /* the sides change before the pick settles */
+    CHECK(!recomp_costume_inject_pending(1u));
+    recomp_costume_menu_set_editable(1);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    recomp_costume_menu_poll(present++);
+    recomp_input_keyboard_event('1', true);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    recomp_costume_menu_poll(present++);
+    recomp_input_keyboard_event('1', false);
     SDL_Delay(170u);
     recomp_costume_menu_poll(present++);
     recomp_costume_menu_get_suits(1u, suits);

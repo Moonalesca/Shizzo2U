@@ -350,6 +350,17 @@ static bool live_players(uint32_t at[2])
     return at[0] != 0u && at[1] != 0u && at[0] != at[1];
 }
 
+bool recomp_game_live_member(uint32_t ina)
+{
+    uint32_t count = *recomp_memory_u32(SESSION_PLAYER_COUNT);
+    if (count > SESSION_SLOTS) count = SESSION_SLOTS;
+    for (uint32_t slot = 0u; slot < count; ++slot) {
+        const uint32_t member = *recomp_memory_u32(SESSION_PLAYERS + 4u * slot);
+        if (member != 0u && *recomp_memory_u32(member + SESSION_PLAYER_SOCKADDR_INA) == ina) return true;
+    }
+    return false;
+}
+
 bool recomp_game_live_sides(uint32_t side[2])
 {
     uint32_t at[2];
