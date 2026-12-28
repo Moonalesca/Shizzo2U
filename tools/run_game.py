@@ -384,6 +384,15 @@ def sync_pending_doa3_costumes(disc):
         print(f"DOA3 costumes import exited with {code}; the game still plays.", file=sys.stderr, flush=True)
 
 
+def _doa4_import_pending(key, label, saved):
+    """Whether to import label from the saved disc now: an import that failed is not repeated at each start."""
+    if not optional_discs.doa4_import_failed(ROOT, key, saved):
+        return True
+    print(f"{label} skipped: the last import from {saved.name} failed. To try again, choose your DOA4 disc "
+          "with Import Disc in the launcher or the game's Jukebox.", file=sys.stderr, flush=True)
+    return False
+
+
 def sync_pending_doa4_extras(disc):
     """Import missing DOA4 costumes and Christie slope throws from a remembered DOA4 source before boot.
 
@@ -399,6 +408,10 @@ def sync_pending_doa4_extras(disc):
         return
     saved = optional_discs.remembered_discs(ROOT, needed=("doa4",)).get("doa4")
     if saved is None:
+        return
+    costumes_needed = costumes_needed and _doa4_import_pending("costumes", "DOA4 costumes", saved)
+    slopes_needed = slopes_needed and _doa4_import_pending("christie-slopes", "DOA4 slope throws", saved)
+    if not costumes_needed and not slopes_needed:
         return
     if not _can_write_pending_mods("DOA4 extras"):
         return

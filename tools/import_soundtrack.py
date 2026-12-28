@@ -1102,7 +1102,7 @@ def _sync_doa4(source_path, settings_before):
         _save_doa4_disc(root, disc_path, replace=True)
         print(f"DOA4 soundtrack imported; build the game to finish importing {label}.", flush=True)
         return
-    failed = False
+    failed = False  # a refusal because the game runs is none: the next start imports from this disc
     if costumes_needed:
         print("Importing DOA4 costumes...", flush=True)
         try:
@@ -1114,7 +1114,7 @@ def _sync_doa4(source_path, settings_before):
             if code == 0:
                 print("DOA4 costumes imported.", flush=True)
             else:
-                failed = True
+                failed = code != optional_discs.RUNNING_EXIT
                 print(f"Warning: DOA4 costumes import exited with {code}; "
                       "soundtrack was still imported.", flush=True)
     if slopes_needed:
@@ -1128,7 +1128,7 @@ def _sync_doa4(source_path, settings_before):
                   "soundtrack was still imported.", flush=True)
         else:
             if code != 0:
-                failed = True
+                failed = failed or code != optional_discs.RUNNING_EXIT
                 print(f"Warning: DOA4 slope throws import exited with {code}; "
                       "soundtrack was still imported.", flush=True)
             elif optional_discs._has_christie_slope_throws(root):
@@ -1225,6 +1225,7 @@ def _sync_doa3_costumes(source_path):
     root = Path(ROOT)
     disc_path = Path(source_path).resolve()
     optional_discs.remember_discs(root, {"doa3": disc_path})
+    optional_discs.retry_doa4_imports(root, ("christie-slopes",))  # they are converted from both discs
     if not optional_discs._doa3_costumes_available(root) or optional_discs._has_doa3_costumes(root):
         return
     try:
@@ -1314,6 +1315,7 @@ def main():
                     _save_doa4_disc(Path(ROOT), Path(args.source).resolve(), replace=False)
                 except OSError:
                     pass
+                optional_discs.retry_doa4_imports(ROOT)
                 settings_before = _settings_stamp(ROOT)
             import_doa4(source, args.out, ffmpeg, find_encoder(args.adx_encoder))
         elif game == "doa2u":

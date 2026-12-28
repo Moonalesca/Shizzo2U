@@ -1512,6 +1512,8 @@ class JukeboxSyncTests(unittest.TestCase):
             ("cancelled costumes", first, imported, False, killed, first),
             ("unstartable costumes", first, imported, False, mock.Mock(side_effect=OSError("blocked")), first),
             ("left for the next start", first, imported, True, None, second),
+            ("refused for a game started meanwhile", first, imported, False,
+             lambda _cmd: soundtrack.optional_discs.RUNNING_EXIT, second),
             ("finished", first, imported, False, fake_doa4_costume_import, second),
             ("cancelled, saved disc gone", gone, killed, False, None, second),
             ("failed costumes, saved disc gone", gone, imported, False, lambda _cmd: 2, second),

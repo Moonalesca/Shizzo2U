@@ -1009,6 +1009,73 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 sync_pending_doa4_extras(disc)
                 call.assert_not_called()
 
+    def test_a_failed_doa4_import_is_not_repeated_at_each_start(self):
+        import optional_discs
+        from test_optional_discs import make_doa3_iso, make_doa4_iso
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            (root / "tools").mkdir()
+            for name in ("import_doa3_costumes.py", "import_doa4_costumes.py", "import_christie.py"):
+                (root / "tools" / name).write_text("# stub\n", encoding="utf-8")
+            disc, christie = root / "private/play-disc", root / "private/christie"
+            (disc / "DOA2").mkdir(parents=True)
+            (disc / "DOA2.xbe").write_bytes(b"XBEH")
+            (disc / "DOA2/datahdd2.afs").write_bytes(b"AFS\0")
+            christie.mkdir()
+            for name in ("christie.bin", "voice.afs", "cos00.xpr"):
+                (christie / name).write_bytes(b"data")
+            doa3, doa4, other = (root / name for name in ("doa3.iso", "doa4.iso", "other.iso"))
+            make_doa3_iso(doa3)
+            make_doa4_iso(doa4)
+            make_doa4_iso(other)
+
+            def save(source):
+                (root / "private/launcher.json").write_text(
+                    json.dumps({"doa3_source": str(doa3), "doa4_source": str(source)}), encoding="utf-8")
+
+            codes = {}
+
+            def start():
+                """The importers one start runs, and what it prints."""
+                with patch("run_game.subprocess.call",
+                           side_effect=lambda cmd: codes[Path(cmd[1]).stem]) as call, \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as err:
+                    sync_pending_doa4_extras(disc)
+                return [Path(c.args[0][1]).stem for c in call.call_args_list], err.getvalue()
+
+            both = ["import_doa4_costumes", "import_christie"]
+            save(doa4)
+            with patch("run_game.ROOT", root), patch("game_process.game_running", return_value=False), \
+                    patch("optional_discs.time.sleep"), \
+                    patch("optional_discs._doa3_supports_christie", return_value=True):
+                # A refusal, a cancel and a newer Christie import (0, without her slope throws) stay pending.
+                for costumes, slopes in ((optional_discs.RUNNING_EXIT, 0), (-15, optional_discs.RUNNING_EXIT),
+                                         (0xC000013A, -2)):
+                    codes.update(import_doa4_costumes=costumes, import_christie=slopes)
+                    self.assertEqual(start()[0], both)
+
+                codes.update(import_doa4_costumes=1, import_christie=0)
+                self.assertEqual(start()[0], both)
+                ran, err = start()
+                self.assertEqual(ran, ["import_christie"])  # tracked apart from the costumes
+                self.assertEqual(err.count("To try again, choose your DOA4 disc"), 1)
+                codes.update(import_christie=1)
+                start()
+                self.assertEqual(start()[0], [])
+
+                # Another disc has not failed, and choosing one again clears both, even the same one.
+                save(other)
+                self.assertEqual(start()[0], both)
+                self.assertEqual(start()[0], [])
+                optional_discs.import_costumes(root, other, run=MagicMock(return_value=1), output=io.StringIO())
+                self.assertEqual(start()[0], ["import_christie"])
+                optional_discs.import_costumes(root, doa3, run=MagicMock(return_value=1), output=io.StringIO())
+                self.assertEqual(start()[0], ["import_christie"])
+
+                # So does a success.
+                optional_discs._note_doa4_import(root, "costumes", other, 0)
+                self.assertEqual(start()[0], ["import_doa4_costumes"])
+
     @contextlib.contextmanager
     def play_root(self):
         """A built game whose runner is a double; yields (root, lock attempts, patched Popen)."""

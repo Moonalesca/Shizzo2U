@@ -586,9 +586,9 @@ def main(argv=None):
     if args.doa4 is not None and args.doa4_pos is not None:
         parser.error("pass the DOA4 disc either as the second argument or with --doa4, not both")
     if _is_install_christie_out(args.out):
-        from game_process import refuse_if_running
+        from game_process import RUNNING_EXIT, refuse_if_running
         if refuse_if_running(ROOT):
-            return 1
+            return RUNNING_EXIT
     doa4_source = args.doa4 if args.doa4 is not None else args.doa4_pos
     doa2u = Folder(args.disc)
     if doa2u.find("DOA2.xbe") is None:
@@ -615,13 +615,13 @@ def main(argv=None):
     stale = ("continue.bin", "edges.bin") if doa4 is None else ("continue.bin",)
     try:
         if _is_install_christie_out(args.out):
-            from game_process import christie_install_lock, refuse_if_running
+            from game_process import RUNNING_EXIT, christie_install_lock, refuse_if_running
             with christie_install_lock(ROOT):
                 if args.replacing not in (None, installed_identity(args.out)):
                     print("Christie changed while this rebuild was converting; kept the newer import.", flush=True)
                     return 0
                 if refuse_if_running(ROOT):
-                    return 1
+                    return RUNNING_EXIT
                 write_outputs(args.out, files, remove_stale=stale)
         else:
             write_outputs(args.out, files, remove_stale=stale)
@@ -633,6 +633,7 @@ def main(argv=None):
 
         try:
             optional_discs.remember_discs(ROOT, {"doa3": os.path.realpath(args.source)})
+            optional_discs.retry_doa4_imports(ROOT, ("christie-slopes",))
         except OSError as error:
             print(f"Warning: could not remember the DOA3 disc in private/launcher.json: {error}")
     print(f"Wrote Christie's {len(files)} files to {os.path.abspath(args.out)}: "

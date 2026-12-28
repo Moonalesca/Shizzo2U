@@ -12,13 +12,15 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 
 from disc_source import detect, open_source, resolve_disc_file
-from game_process import RUNNING_MESSAGE, costume_publish_guard
+from game_process import RUNNING_EXIT, RUNNING_MESSAGE, costume_publish_guard
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -249,6 +251,46 @@ def _has_doa4_costumes(root):
     return False
 
 
+# The DOA4 disc whose costumes or slope throws failed, so the next starts do not each try it again.
+FAILED_DOA4 = {"costumes": "private/doa4-costumes-failed.txt",
+               "christie-slopes": "private/doa4-slope-throws-failed.txt"}
+PACKAGES_EXIT = 69  # NumPy or Pillow could not be installed (EX_UNAVAILABLE), such as while offline
+# Ends that say nothing about the disc; the last one is Windows' Ctrl+C or closed window.
+_UNFINISHED_EXITS = (RUNNING_EXIT, PACKAGES_EXIT, -signal.SIGINT, -signal.SIGTERM, 0xC000013A)
+
+
+def doa4_import_failed(root, key, disc_path):
+    """True when key's import from disc_path failed and the player has not chosen a disc since."""
+    try:
+        failed = (Path(root) / FAILED_DOA4[key]).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return False
+    return failed == str(Path(disc_path).resolve())
+
+
+def retry_doa4_imports(root, keys=tuple(FAILED_DOA4)):
+    """Let the next start import keys from the saved DOA4 disc again."""
+    for key in keys:
+        try:
+            (Path(root) / FAILED_DOA4[key]).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _note_doa4_import(root, key, disc_path, code):
+    """Record how key's conversion ended, for doa4_import_failed."""
+    if code == 0:
+        retry_doa4_imports(root, (key,))
+    elif code not in _UNFINISHED_EXITS:
+        # A cancel can end the converter, with a failure's exit code, just before it ends this process.
+        time.sleep(1)
+        try:
+            (Path(root) / FAILED_DOA4[key]).write_text(f"{Path(disc_path).resolve()}\n", encoding="utf-8",
+                                                       newline="\n")
+        except OSError:
+            pass
+
+
 def _has_doa4_voices(root):
     voices = Path(root) / "private" / "doa4-voice-all"
     if not voices.is_dir():
@@ -333,7 +375,7 @@ def _import_christie_slope_throws(root, disc_path, run, all_discs=None, *, disc_
             doa3 = Path(saved).resolve()
     if not doa3 or not _doa3_supports_christie(doa3):
         return 0
-    return run([
+    code = run([
         sys.executable,
         str(Path(root) / "tools" / "import_christie.py"),
         str(doa3),
@@ -344,6 +386,8 @@ def _import_christie_slope_throws(root, disc_path, run, all_discs=None, *, disc_
         "--replacing",
         replacing,
     ])
+    _note_doa4_import(root, "christie-slopes", disc_path, code)
+    return code
 
 
 PILLOW_VERSION = "11.2.1"
@@ -394,9 +438,9 @@ def run_costume_import(root, run, args):
     if (sys.platform != "win32" and sys.prefix != sys.base_prefix
             and Path(sys.prefix).resolve() == (Path(root) / "private/venv").resolve()):
         if not ensure_numpy(run):
-            return 1
+            return PACKAGES_EXIT
         if _is_doa4_costume_import(args) and not ensure_pillow(run):
-            return 1
+            return PACKAGES_EXIT
     return run([sys.executable, *args])
 
 
@@ -406,7 +450,7 @@ def _publish_costumes(root, present, publish):
     with costume_publish_guard(root) as game_closed:
         if not game_closed:
             print(RUNNING_MESSAGE, file=sys.stderr, flush=True)
-            return 1
+            return RUNNING_EXIT
         return 0 if missing and present(root) else publish()
 
 
@@ -477,7 +521,8 @@ def _import_doa4_costumes_locked(root, disc_path, run, disc_dir):
         receipt.write_bytes(previous)
     # Only the importer knows whether the installed set is complete.
     if code == 0 and not _has_doa4_costumes(root):
-        return 1
+        code = 1
+    _note_doa4_import(root, "costumes", disc_path, code)
     return code
 
 
@@ -1275,6 +1320,8 @@ def import_costumes(root, path, *, run=subprocess.call, output=None):
         print(f"DOAXBV swimsuits disc set to {resolved.name}.", file=out, flush=True)
         return 0
 
+    # Her slope throws are converted from both discs.
+    retry_doa4_imports(root, FAILED_DOA4 if disc_id == "doa4" else ("christie-slopes",))
     disc_dir = _christie_disc_dir(root)
     if resolve_disc_file(disc_dir, "DOA2/datahdd2.afs") is None:
         title = "DOA3" if disc_id == "doa3" else "DOA4"

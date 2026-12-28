@@ -733,7 +733,8 @@ class ImportAndCliTests(unittest.TestCase):
             out = io.StringIO()
             with patch.dict("sys.modules", {"numpy": Mock(), "PIL": None}), \
                     contextlib.redirect_stdout(out):
-                self.assertEqual(optional_discs._import_doa4_costumes(self.root, "doa4.iso", failed), 1)
+                self.assertNotEqual(optional_discs._import_doa4_costumes(self.root, "doa4.iso", failed), 0)
+            self.assertFalse(optional_discs.doa4_import_failed(self.root, "costumes", "doa4.iso"))
             self.assertEqual(failed.call_args_list[0].args[0],
                              [python, "-m", "pip", "install", "--only-binary", "pillow", "pillow>=11.2.1"])
             self.assertIn("Could not install Pillow", out.getvalue())
@@ -783,8 +784,10 @@ class ImportAndCliTests(unittest.TestCase):
         run = Mock(return_value=0)
         err = io.StringIO()
         with patch("game_process.game_running", return_value=True), contextlib.redirect_stderr(err):
-            self.assertEqual(optional_discs._import_doa3_costumes(self.root, "doa3.iso", run), 1)
-            self.assertEqual(optional_discs._import_doa4_costumes(self.root, "doa4.iso", run), 1)
+            for costumes, disc in ((optional_discs._import_doa3_costumes, "doa3.iso"),
+                                   (optional_discs._import_doa4_costumes, "doa4.iso")):
+                self.assertEqual(costumes(self.root, disc, run), optional_discs.RUNNING_EXIT)
+        self.assertFalse(optional_discs.doa4_import_failed(self.root, "costumes", "doa4.iso"))
         run.assert_not_called()
         self.assertEqual(receipt.read_bytes(), b"earlier import")
         self.assertIn("Close DOA2U", err.getvalue())
