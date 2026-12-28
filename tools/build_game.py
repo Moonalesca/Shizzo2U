@@ -879,6 +879,37 @@ def update_booster_costumes():
           f" Run {retry} to retry.")
 
 
+def _doa1u_import_done(manifest):
+    """False only for an active mod whose import published no costumes (no free slots then)."""
+    if manifest.parents[1].name.startswith("_"):
+        return True
+    try:
+        return json.loads(manifest.read_text(encoding="utf-8"))["stems"] != {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+
+
+def update_doa1u_costumes():
+    """Import the DOA1U costumes on DOA2U's own disc into mods/, once per install.
+
+    A renamed or disabled (`_` prefix) mod folder counts as installed; an active one
+    with no costumes is imported again.
+    """
+    script = ROOT / "tools" / "import_doa1_costumes.py"
+    mods = ROOT / "mods"
+    disc = extracted_disc(ROOT / "private/imported-disc")
+    if (not script.is_file() or not (disc / "Doa1.xbe").is_file()
+            or any(map(_doa1u_import_done, mods.glob("*/costumes/._doa1_manifest.json")))):
+        return
+    print("Importing DOA1U costumes from DOA2U disc...", flush=True)
+    result = run_costume_import(ROOT, subprocess.call, [
+        str(script), "--disc", str(disc), "--out", str(mods),
+    ])
+    if result:
+        print(f"Could not finish DOA1U costumes: import_doa1_costumes.py exited with {result};"
+              " the game still plays.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path, nargs="?",
@@ -920,6 +951,7 @@ def main():
             )
         update_soundtrack()
         update_booster_costumes()
+        update_doa1u_costumes()
     if args.iso is not None:
         print("Build complete. " + ("Run DOA2U.exe to play." if sys.platform == "win32"
                                     else "Run ./launcher.sh to play."))
