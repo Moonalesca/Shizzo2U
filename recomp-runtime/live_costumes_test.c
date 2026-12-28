@@ -178,6 +178,13 @@ static void fill(RecompCostumeUnit *units, unsigned count, uint64_t base, uint8_
             .group = i % 2u != 0u ? 3u : RECOMP_COSTUME_STANDALONE, .variants = 1u, .source = source};
 }
 
+/* Field by field: the struct's padding does not travel. */
+static bool same_unit(const RecompCostumeUnit *a, const RecompCostumeUnit *b)
+{
+    return a->hash == b->hash && a->bones == b->bones && a->hairs == b->hairs && a->character == b->character &&
+        a->group == b->group && a->variants == b->variants && a->source == b->source;
+}
+
 int main(void)
 {
     /* The other has three parts of DOA4 outfits; one part is lost and asked for again. */
@@ -211,7 +218,7 @@ int main(void)
     CHECK(shared.units[0] == NULL); /* not an online select */
     grid_hook(0x12u);
     CHECK(shared.local == 1 && shared.count[0] == UNITS && shared.count[1] == 2u && shared.units[1] == mine);
-    CHECK(memcmp(&shared.units[0][129], &theirs[129], sizeof theirs[0]) == 0 && !shared.christie);
+    CHECK(same_unit(&shared.units[0][129], &theirs[129]) && !shared.christie);
     /* Out of the room, the player's own list is back. */
     session_players = 0u;
     recomp_live_costumes_tick(now);
@@ -300,7 +307,7 @@ int main(void)
     const uint8_t picks[4] = {5u, 83u, 6u, 2u}, her[4] = {20u, 0u, 6u, 2u};
     size_t size = recomp_live_costumes_tv_note(picks, 2u, note);
     CHECK(recomp_live_costumes_tv_show(picks, 2u, note, size) && pins == 1u && pin.first == 3u);
-    CHECK(memcmp(&pin.unit, &mine[0], sizeof mine[0]) == 0 && pin.id == 83u && pin.blends == 0x01000203u && pinned_christie);
+    CHECK(same_unit(&pin.unit, &mine[0]) && pin.id == 83u && pin.blends == 0x01000203u && pinned_christie);
     CHECK(recomp_live_costumes_tv_show(her, 2u, note, size));
     CHECK(!recomp_live_costumes_tv_show(her, 2u, note, size - 1u));
     note[0] ^= 1u;
