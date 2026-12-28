@@ -1670,27 +1670,33 @@ class JukeboxSyncTests(unittest.TestCase):
         self.assertEqual((root / "private" / "doaxbv-path.txt").read_text(encoding="utf-8").strip(),
                          str(image.resolve()))
         self.assertIn("music only", buf.getvalue())
+        settings = root / "private" / "launcher.json"
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["doaxbv_source"], str(bad_image.resolve()))
 
-        # A Gameplay disc choice saved while import_doax runs is not overwritten.
+        # A Gameplay disc choice saved while import_doax runs is not overwritten, in either file.
         path_file = root / "private" / "doaxbv-path.txt"
         newer = self.base / "newer.iso"
 
         def choose_newer_during_import(*_args):
             path_file.write_text(str(newer) + "\n", encoding="utf-8")
+            settings.write_text(json.dumps({"doaxbv_source": str(newer)}), encoding="utf-8")
             return 1
 
-        buf = io.StringIO()
-        argv = ["import_soundtrack.py", str(image), "--out", str(root / "jukebox")]
-        with mock.patch.object(soundtrack, "ROOT", str(root)), \
-                mock.patch.object(soundtrack, "find_encoder", return_value=None), \
-                mock.patch.object(soundtrack, "open_source", return_value=valid_iso), \
-                mock.patch.object(soundtrack, "detect", return_value="doaxbv"), \
-                mock.patch.object(soundtrack, "import_doax", side_effect=choose_newer_during_import), \
-                mock.patch.object(soundtrack.sys, "argv", argv), \
-                contextlib.redirect_stdout(buf):
-            self.assertEqual(soundtrack.main(), 0)
-        self.assertEqual(path_file.read_text(encoding="utf-8").strip(), str(newer))
-        self.assertIn("kept the newer DOAXBV disc choice", buf.getvalue())
+        for source, message in ((valid_iso, "kept the newer DOAXBV disc choice"), (bad_iso, "music only")):
+            path_file.write_text("/older.iso\n", encoding="utf-8")
+            buf = io.StringIO()
+            argv = ["import_soundtrack.py", str(image), "--out", str(root / "jukebox")]
+            with mock.patch.object(soundtrack, "ROOT", str(root)), \
+                    mock.patch.object(soundtrack, "find_encoder", return_value=None), \
+                    mock.patch.object(soundtrack, "open_source", return_value=source), \
+                    mock.patch.object(soundtrack, "detect", return_value="doaxbv"), \
+                    mock.patch.object(soundtrack, "import_doax", side_effect=choose_newer_during_import), \
+                    mock.patch.object(soundtrack.sys, "argv", argv), \
+                    contextlib.redirect_stdout(buf):
+                self.assertEqual(soundtrack.main(), 0)
+            self.assertEqual(path_file.read_text(encoding="utf-8").strip(), str(newer))
+            self.assertEqual(json.loads(settings.read_text(encoding="utf-8"))["doaxbv_source"], str(newer))
+            self.assertIn(message, buf.getvalue())
 
     def test_doaxbv_jukebox_import_does_not_clobber_path_for_loose_bank_or_partial_folder(self):
         import contextlib
@@ -1720,8 +1726,9 @@ class JukeboxSyncTests(unittest.TestCase):
                 mock.patch.object(soundtrack, "find_encoder", return_value=None), \
                 mock.patch.object(soundtrack, "import_doax", return_value=1), \
                 mock.patch.object(soundtrack.sys, "argv", argv), \
-                contextlib.redirect_stdout(io.StringIO()):
+                contextlib.redirect_stdout(io.StringIO()) as buf:
             self.assertEqual(soundtrack.main(), 0)
+        self.assertIn("DOAXBV soundtrack imported (music only)", buf.getvalue())
         self.assertEqual(path_file.read_text(encoding="utf-8"), "/existing/doaxbv.iso\n")
         saved = json.loads((root / "private" / "launcher.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["doaxbv_source"], str(partial.resolve()))

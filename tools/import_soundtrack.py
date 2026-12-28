@@ -1185,26 +1185,27 @@ def _sync_doaxbv(source_path, *, before_path_state=_NO_SNAPSHOT, swimsuit_disc_o
     """Remember a DOAXBV disc added via Jukebox and point the swimsuit switch at it."""
     root = Path(ROOT)
     disc_path = Path(source_path).resolve()
-    optional_discs.remember_discs(root, {"doaxbv": disc_path})
     disc = _doaxbv_disc_path(disc_path)
-    if disc is None:
-        return
-    if swimsuit_disc_ok is False:
+    music_only = disc is None or swimsuit_disc_ok is False
+    if music_only:
         print("DOAXBV soundtrack imported (music only); disc is missing readable swimsuit archives.",
               flush=True)
-        return
+    # launcher.json and doaxbv-path.txt must name one disc, so a choice to keep stops both writes.
+    kept = None
     if before_path_state is _UNREADABLE:
-        print("DOAXBV soundtrack imported; kept the existing DOAXBV disc choice.", flush=True)
+        kept = "existing"
+    elif before_path_state is not _NO_SNAPSHOT and _read_doaxbv_path_state(root) != before_path_state:
+        kept = "newer"
+    if kept:
+        if not music_only:
+            print(f"DOAXBV soundtrack imported; kept the {kept} DOAXBV disc choice.", flush=True)
         return
-    if before_path_state is not _NO_SNAPSHOT:
-        current = _read_doaxbv_path_state(root)
-        if current is _UNREADABLE or current != before_path_state:
-            print("DOAXBV soundtrack imported; kept the newer DOAXBV disc choice.", flush=True)
-            return
-    path_file = root / "private" / "doaxbv-path.txt"
-    path_file.parent.mkdir(parents=True, exist_ok=True)
-    atomic_text(str(path_file), str(disc))
-    print("DOAXBV soundtrack imported; swimsuits will use this disc.", flush=True)
+    if not music_only:
+        path_file = root / "private" / "doaxbv-path.txt"
+        path_file.parent.mkdir(parents=True, exist_ok=True)
+        atomic_text(str(path_file), str(disc))
+        print("DOAXBV soundtrack imported; swimsuits will use this disc.", flush=True)
+    optional_discs.remember_discs(root, {"doaxbv": disc_path})
 
 
 def _sync_doa3_costumes(source_path):
