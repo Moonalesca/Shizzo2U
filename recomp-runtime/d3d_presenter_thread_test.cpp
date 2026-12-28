@@ -4983,6 +4983,7 @@ int main(int argc, char **argv)
             std::chrono::steady_clock::now() - started).count();
         const char *tag = !ok ? "FAIL" : (skipped_tests > skips_before ? "SKIP" : "PASS");
         std::fprintf(ok ? stdout : stderr, "[%s] %s (%.1f ms)\n", tag, test.name, elapsed_ms);
+        std::fflush(stdout); // A timeout kill would lose the buffered lines.
         if (!ok) failed.push_back(test.name);
     }
     if (ran == 0u) {
