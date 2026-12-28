@@ -694,7 +694,8 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
             }
             p.browsing = p.peeking = false;
             p.search.clear();
-            if (filterSuitOrigin(p.filter) < 0) p.filter = Filter::All;
+            /* A search can find a suit outside the group it started in. */
+            if (filterSuitOrigin(p.filter) < 0 || groupOf(p.items[p.activeItem]) != p.filter) p.filter = Filter::All;
             filter(p);
             return true;
         }

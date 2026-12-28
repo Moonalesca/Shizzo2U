@@ -1288,6 +1288,14 @@ bool test_browser_filters()
     check(shows(stepList(RT).suits[1], "< Other >", 1u, "Charlie") && chosen[1] == 3,
         "RT skips empty groups and wraps");
     check(shows(stepList(LT).suits[1], "< Ayane's suits >", 1u, "Bravo"), "LT goes back over the wrap");
+    recomp_input_keyboard_event(0x71, true);
+    stepList(0);
+    recomp_input_keyboard_event(0x71, false);
+    for (const char ch : {'a', 'l', 'p', 'h', 'a', '\r'}) recomp_input_keyboard_char(static_cast<uint32_t>(ch));
+    stepList(0);
+    const auto searched = stepList(0x100).suits[1];
+    check(!searched.browsing && chosen[1] == 0 && std::strstr(searched.title, "< Alpha >") != nullptr,
+        "the row names a suit found by search in another group");
 
     /* 2) With the provider: 2 DOA2U, 2 colors of one DOA1U row, 1 DOA3, no
        DOA4, and an unlabelled mod whose game is never guessed. */
