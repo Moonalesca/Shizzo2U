@@ -2200,7 +2200,9 @@ struct Launcher {
                     choice[HIT_VOICES] = latest.hit_voice_volume == "quiet" ? 1 : latest.hit_voice_volume == "loud" ? 3 : 2;
                 }
             }
-            notice = "Build complete. Choose Play (or press F5) to start";
+            notice = logContains("/private/build.log", "Skipping playable Christie")
+                ? "Build complete. Christie skipped (needs DOA3 Japan 3.1/Europe 3.2)"
+                : "Build complete. Choose Play (or press F5) to start";
             if (menu == kGamePage) { in_page = true; row = kPlayRow; scroll_px = 0; }
         } else {
             const std::string tail = logTail();

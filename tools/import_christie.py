@@ -235,12 +235,19 @@ def camera_script(template, script3):
     return bytes(out)
 
 
+# An Xbox has 64 MiB of memory (a debug kit 128 MiB): no section of a real executable ends past it.
+MAX_IMAGE = 128 << 20
+
+
 def image(xbe):
     """An Xbox executable as it is loaded: its sections at their addresses."""
     if xbe is None or xbe[:4] != b"XBEH":
         raise ValueError("no Xbox executable")
     _base, sections = xbe_info.load(xbe)
-    out = bytearray(max(virtual + size for virtual, size, _on_disc, _offset, _name in sections))
+    end = max(virtual + size for virtual, size, _on_disc, _offset, _name in sections)
+    if end > MAX_IMAGE:
+        raise ValueError(f"the executable's sections end at {end:#x}, past an Xbox's memory")
+    out = bytearray(end)
     for virtual, _size, on_disc, offset, _name in sections:
         out[virtual:virtual + on_disc] = xbe[offset:offset + on_disc]
     return bytes(out)
@@ -336,7 +343,10 @@ def doa3_tables(x3):
             return (table, body, link_table, rows, [pointed(cam_tables[0] + 4 * script, 0x100) for script in CAMERAS3],
                     launch_rows, throw_cam_rows, helena_cam_row, cam_tables, cont_subs,
                     (cmd_pages_ptr, cmd_counts_ptr), cmd_pages - DOA3_TABLES[0][-1])
-    raise ValueError("the executable is not Dead or Alive 3's Japan or Europe release")
+    raise ValueError(
+        "the executable is not Dead or Alive 3's Japan (3.1) or Europe (3.2) release "
+        "(USA 3.0 is not supported for playable Christie)"
+    )
 
 
 def doa4_files(doa4):
@@ -551,7 +561,8 @@ def main(argv=None):
     if args.doa4 is not None and args.doa4_pos is not None:
         parser.error("pass the DOA4 disc either as the second argument or with --doa4, not both")
     doa4_source = args.doa4 if args.doa4 is not None else args.doa4_pos
-    if not os.path.isfile(os.path.join(args.disc, "DOA2.xbe")):
+    doa2u = Folder(args.disc)
+    if doa2u.find("DOA2.xbe") is None:
         sys.exit(f"{args.disc} has no DOA2U disc; build the game first")
     try:
         doa3 = open_source(args.source)
@@ -565,7 +576,7 @@ def main(argv=None):
             doa3.close()
             sys.exit(f"Cannot read {doa4_source}: {error}")
     try:
-        files, notes = convert(doa3, Folder(args.disc), doa4)
+        files, notes = convert(doa3, doa2u, doa4)
     except (ValueError, KeyError, IndexError, struct.error) as error:   # a disc that is not the expected one
         sys.exit(f"Christie was not imported: {error if isinstance(error, ValueError) else repr(error)}")
     finally:

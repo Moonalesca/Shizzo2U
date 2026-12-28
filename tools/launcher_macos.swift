@@ -1033,7 +1033,10 @@ final class LauncherView: NSView {
                     hitVoices.index = vol == "quiet" ? 1 : vol == "loud" ? 3 : hitVoices.defaultIndex
                 }
             }
-            notice = "Build complete. Choose Play (or press F5) to start"
+            let buildLogText = (try? String(contentsOf: root.appendingPathComponent("private/build.log"), encoding: .utf8)) ?? ""
+            notice = buildLogText.contains("Skipping playable Christie")
+                ? "Build complete. Christie skipped (needs DOA3 Japan 3.1/Europe 3.2)"
+                : "Build complete. Choose Play (or press F5) to start"
             if tab == LauncherView.gamePage { inPage = true; row = 0; scrollPx = 0 }
         } else {
             let tail = logTail()

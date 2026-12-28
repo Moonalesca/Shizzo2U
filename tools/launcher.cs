@@ -1586,7 +1586,8 @@ class LauncherForm : Form
                 {
                     args.Append(" --").Append(entry.Id).Append(' ').Append(Game.QuoteArg(entry.Path));
                     if (extra == null) extra = new Dictionary<string, object>();
-                    extra[entry.Id + "_source"] = entry.Path;
+                    // build_game.py saves doa3_source itself: it must see the old one to keep a Japan/Europe disc.
+                    if (entry.Id != "doa3") extra[entry.Id + "_source"] = entry.Path;
                 }
             }
         }
@@ -1938,7 +1939,10 @@ class LauncherForm : Form
                     voiceSetting.Index = vol == "quiet" ? 1 : vol == "loud" ? 3 : voiceSetting.Default;
                 }
             }
-            notice = "Build complete. Choose Start Game (or press F5) to play";
+            bool christieSkipped = lines.Any(l => l.Contains("Skipping playable Christie"));
+            notice = christieSkipped
+                ? "Build complete. Christie skipped (needs DOA3 Japan 3.1/Europe 3.2)"
+                : "Build complete. Choose Start Game (or press F5) to play";
             // Only move the cursor if the player is still on the GAME page; never yank them out of settings.
             if (menu == GamePage) { inPage = true; row = 0; ClampScroll(); }
             return;
@@ -2115,7 +2119,7 @@ class LauncherForm : Form
         {
             if (build != null || installing || detecting) { notice = "Wait for the current task to finish"; return; }
             if (!built) { notice = "Build the game first, then import Christie"; return; }
-            using (var dialog = new OpenFileDialog { Title = "Import Christie from your Dead or Alive 3 ISO", Filter = "Xbox ISO|*.iso;*.xiso|All files|*.*" })
+            using (var dialog = new OpenFileDialog { Title = "Import Christie from your Dead or Alive 3 ISO (Japan or Europe)", Filter = "Xbox ISO|*.iso;*.xiso|All files|*.*" })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 string extra = null;
@@ -2851,7 +2855,8 @@ class OptionalDiscsDialog : Form
         BackColor = Color.FromArgb(24, 20, 18);
         ForeColor = Color.FromArgb(240, 232, 224);
 
-        int height = 148 + entries.Count * 70;
+        int rowHeight = 82;
+        int height = 148 + entries.Count * rowHeight;
         ClientSize = new Size(540, height);
 
         var introFont = new Font("Arial", 9.5f);
@@ -2868,7 +2873,7 @@ class OptionalDiscsDialog : Form
         for (int i = 0; i < entries.Count; i++)
         {
             int index = i;
-            int y = 64 + i * 70;
+            int y = 64 + i * rowHeight;
             OptionalDiscEntry entry = entries[i];
 
             Controls.Add(new Label {
@@ -2877,10 +2882,10 @@ class OptionalDiscsDialog : Form
             });
             Controls.Add(new Label {
                 Text = entry.Summary, Font = metaFont, ForeColor = Color.FromArgb(182, 168, 156),
-                Location = new Point(18, y + 21), Size = new Size(370, 16)
+                Location = new Point(18, y + 21), Size = new Size(370, 28)
             });
             var status = new Label {
-                Font = metaFont, Location = new Point(18, y + 39), Size = new Size(370, 16)
+                Font = metaFont, Location = new Point(18, y + 51), Size = new Size(370, 16)
             };
             statusLabels[i] = status;
             Controls.Add(status);
@@ -2888,7 +2893,7 @@ class OptionalDiscsDialog : Form
             var btn = new Button {
                 Font = btnFont, FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(44, 36, 32), ForeColor = Color.FromArgb(248, 240, 230),
-                Location = new Point(402, y + 12), Size = new Size(120, 30), TabStop = true, TabIndex = index
+                Location = new Point(402, y + 18), Size = new Size(120, 30), TabStop = true, TabIndex = index
             };
             btn.FlatAppearance.BorderColor = Color.FromArgb(110, 92, 80);
             btn.Click += delegate { PickDisc(index); };

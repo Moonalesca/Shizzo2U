@@ -917,6 +917,73 @@ class OptionalDiscBuildTests(unittest.TestCase):
         settings2 = json.loads(settings_path.read_text(encoding="utf-8"))
         self.assertTrue(settings2["hitVoices"])
 
+    def test_update_skips_remembered_usa_doa3_when_only_christie_missing_and_allows_jp_later(self):
+        import optional_discs
+        from test_optional_discs import fake_doa3_costume_import, make_doa3_iso
+
+        doa3_usa = self.root / "doa3_usa.iso"
+        doa3_jp = self.root / "doa3_jp.iso"
+        make_doa3_iso(doa3_usa)
+        make_doa3_iso(doa3_jp)
+        for album in ("doa1u", "doa2u-movies", "doa3"):
+            (self.root / "jukebox" / album).mkdir(exist_ok=True)
+            (self.root / "jukebox" / album / "tracks.txt").write_text("#title\tsynthetic\n")
+        (self.root / "tools").mkdir(exist_ok=True)
+        (self.root / "tools" / "import_christie.py").write_text("# stub\n")
+        (self.root / "tools" / "import_doa3_costumes.py").write_text("# stub\n")
+        (self.root / "private" / "play-disc" / "DOA2.xbe").write_bytes(b"XBEH")
+        fake_doa3_costume_import(["--out", str(self.root / "mods")])
+        (self.root / "private" / "launcher.json").write_text(
+            json.dumps({"doa3_source": str(doa3_usa)}) + "\n", encoding="utf-8"
+        )
+
+        eligible = {doa3_jp.resolve()}
+        with patch.object(optional_discs, "_doa3_supports_christie", side_effect=lambda p: Path(p).resolve() in eligible):
+            # 1. With OST + costumes present and only Christie missing, --update skips remembered USA 3.0 without scanning.
+            call = Mock(return_value=0)
+            with patch("build_game.discover_discs", side_effect=AssertionError("should not scan for remembered USA disc")):
+                result, output = self.run_main(["--update"], call)
+            self.assertEqual(result, 0)
+            commands = [c.args[0][1:] for c in call.call_args_list]
+            self.assertFalse(any("import_christie.py" in " ".join(cmd) for cmd in commands))
+            self.assertNotIn("Skipping playable Christie", output)
+
+            # 2. If DOA3 costumes need an upgrade too, --update still uses remembered USA 3.0 for costumes and skips Christie cleanly.
+            receipt = self.root / "mods" / optional_discs.DOA3_COSTUMES_RECEIPT
+            receipt.write_text(json.dumps({"layout": 1}) + "\n", encoding="utf-8")
+            call2 = Mock(side_effect=lambda cmd: fake_doa3_costume_import(cmd) if cmd[1].endswith("import_doa3_costumes.py") else 0)
+            result2, output2 = self.run_main(["--update"], call2)
+            self.assertEqual(result2, 0)
+            commands2 = [c.args[0][1:] for c in call2.call_args_list]
+            self.assertFalse(any("import_christie.py" in " ".join(cmd) for cmd in commands2))
+            self.assertTrue(any("import_doa3_costumes.py" in " ".join(cmd) for cmd in commands2))
+            self.assertIn("Skipping playable Christie", output2)
+            self.assertIn("Japan (3.1) or Europe (3.2)", output2)
+
+            # 3. Supplying a Japan/Europe DOA3 disc later imports Christie and upgrades remembered doa3_source.
+            call3 = Mock(return_value=0)
+            result3, _output3 = self.run_main(["--update", "--doa3", str(doa3_jp)], call3)
+            self.assertEqual(result3, 0)
+            commands3 = [c.args[0][1:] for c in call3.call_args_list]
+            self.assertIn([
+                str(self.root / "tools/import_christie.py"),
+                str(doa3_jp.resolve()),
+                "--disc", str(self.root / "private/play-disc"),
+            ], commands3)
+            saved = json.loads((self.root / "private" / "launcher.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["doa3_source"], str(doa3_jp.resolve()))
+
+            # 4. Legacy partial DOA3 install without doa3_source only auto-selects Christie-capable DOA3 discs when only Christie is missing.
+            (self.root / "private" / "launcher.json").write_text("{}\n", encoding="utf-8")
+            call4 = Mock(return_value=0)
+            with patch("build_game.discover_discs", return_value={"doa3": doa3_usa.resolve()}) as disc_search:
+                result4, _output4 = self.run_main(["--update"], call4)
+            self.assertEqual(result4, 0)
+            disc_search.assert_called_once()
+            self.assertTrue(disc_search.call_args.kwargs.get("doa3_require_christie"))
+            commands4 = [c.args[0][1:] for c in call4.call_args_list]
+            self.assertFalse(any("import_christie.py" in " ".join(cmd) for cmd in commands4))
+
 
 if __name__ == "__main__":
     unittest.main()
