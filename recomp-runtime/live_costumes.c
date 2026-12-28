@@ -39,6 +39,7 @@ enum {
     BLENDS_ASK = 0x80u, BLENDS_HEAD = 7u, PART_BLENDS = (RECOMP_LIVE_CONTENT_BYTES - BLENDS_HEAD) / 4u,
     MAX_BLEND_PARTS = (RECOMP_COSTUME_IDS + PART_BLENDS - 1u) / PART_BLENDS,
     SUITS_BYTES = 1u + 2u * RECOMP_COSTUME_GIRLS, SUITS_AGAIN_MS = 1000u,
+    SUITS_STALE_MS = 10000u, /* a player who started again without suits says nothing */
     SUITS_WEAR_MS = 250u, /* each new suit is read from the disc in the frame that draws it */
     PEERS = 8u, ASK_AGAIN_MS = 250u, SELECT_WAIT_MS = 5000u, STOP_AGAIN_MS = 500u,
     /* What a fight's end (0xd1280) calls until the room's next pair is set: whether players are
@@ -64,6 +65,7 @@ typedef struct Peer {
     uint8_t blends_got, blend_parts; /* as got and parts */
     bool told;
     int16_t suits[RECOMP_COSTUME_GIRLS];
+    uint64_t suits_ms;   /* when it last said so */
     RecompCostumeUnit units[MAX_UNITS];
     uint32_t blends[RECOMP_COSTUME_IDS];
 } Peer;
@@ -228,7 +230,6 @@ static void on_content(uint32_t ina, const uint8_t *data, size_t size)
     if (size == ASK_BYTES && data[0] == ASK) {
         if (peer != NULL && peer->parts != 0u && peer->revision != get32(data + 2u)) restart(peer);
         if (peer != NULL && data[1] < BLENDS_ASK) peer->holds_mine = false; /* another run of it, with the same list */
-        if (peer != NULL && data[1] == 0u) memset(peer->suits, 0, sizeof peer->suits); /* which may have none */
         uint8_t message[RECOMP_LIVE_CONTENT_BYTES];
         const size_t length = write_part(data[1], message);
         if (length != 0u) (void)recomp_live_transport_content_send(ina, message, length);
@@ -244,6 +245,7 @@ static void on_content(uint32_t ina, const uint8_t *data, size_t size)
     } else if (size == SUITS_BYTES && data[0] == SUITS && peer != NULL) {
         for (unsigned g = 0u; g < RECOMP_COSTUME_GIRLS; ++g)
             peer->suits[g] = (int16_t)(data[1u + 2u * g] | data[2u + 2u * g] << 8);
+        peer->suits_ms = netplay_now_ms();
     }
 }
 
@@ -457,8 +459,9 @@ static void follow_suits(const uint32_t *present, unsigned count, bool in_sessio
             }
             if (!wear) continue;
             const Peer *peer = peer_of(fighter[s]);
+            const bool said = peer != NULL && now_ms < peer->suits_ms + SUITS_STALE_MS;
             for (unsigned g = 0u; g < RECOMP_COSTUME_GIRLS; ++g)
-                suits[g] = peer != NULL && peer->suits[g] > 0 ? peer->suits[g] : -1;
+                suits[g] = said && peer->suits[g] > 0 ? peer->suits[g] : -1;
             recomp_costume_menu_wear_suits(s, suits);
         }
     }

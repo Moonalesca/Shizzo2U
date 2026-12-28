@@ -23,7 +23,9 @@
 struct RecompSuitDisc { int unused; };
 struct RecompSuitPack { int unused; };
 
+#ifdef _WIN32
 void recomp_input_host_test_set_async_keys(const uint8_t *keys);
+#endif
 
 static struct RecompSuitDisc stub_disc;
 static struct RecompSuitPack stub_pack;
@@ -118,8 +120,10 @@ static SDL_Joystick *attach_pad(const char *name, uint16_t vid, uint16_t pid, SD
 
 int main(void)
 {
+#ifdef _WIN32
     static const uint8_t no_keys[RECOMP_INPUT_KEY_COUNT];
     recomp_input_host_test_set_async_keys(no_keys); /* not what is typed on this PC */
+#endif
     disable_physical_pads();
     const char *fav_path = "costume-menu-test-favorites.txt";
     remove(fav_path);

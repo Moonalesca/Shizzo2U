@@ -465,6 +465,7 @@ static void test_suits(void)
 
     content(THEM, message, sizeof message - 1u);
     content(THEM + 5u, message, sizeof message);
+    now += 250u;
     recomp_live_costumes_tick(now);
     CHECK(worn[1][1] == -1);
     content(THEM, message, sizeof message);
@@ -473,10 +474,7 @@ static void test_suits(void)
     now += 250u;
     recomp_live_costumes_tick(now);
     CHECK(worn[1][1] == 320 && worn[1][0] == -1 && worn[0][3] == 40);
-    uint8_t first_ask[6] = {1u, 0u}; /* they started again, and may have no suits now */
-    memcpy(first_ask + 2u, &their_revision, 4u);
-    content(THEM, first_ask, sizeof first_ask);
-    now += 250u;
+    now += 10000u; /* they started again without suits */
     recomp_live_costumes_tick(now);
     CHECK(worn[1][1] == -1);
     content(THEM, message, sizeof message);
