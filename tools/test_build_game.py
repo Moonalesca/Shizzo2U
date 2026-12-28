@@ -717,10 +717,15 @@ class SoundtrackTests(unittest.TestCase):
             "--out", str(self.root / "mods"),
         ], [called.args[0][1:] for called in call.call_args_list])
 
-        # A mod folder the player disabled is not imported again.
-        manifest = self.root / "mods/_doa1u-costumes/costumes/._doa1_manifest.json"
+        # An active import that found no free slots is retried.
+        manifest = self.root / "mods/doa1u-costumes/costumes/._doa1_manifest.json"
         manifest.parent.mkdir(parents=True)
         manifest.write_text('{"stems": {}}\n')
+        _result, output = self.run_main([], Mock(return_value=0))
+        self.assertIn("Importing DOA1U costumes", output)
+
+        # A mod folder the player disabled is not imported again.
+        (self.root / "mods/doa1u-costumes").rename(self.root / "mods/_doa1u-costumes")
         _result, output = self.run_main([], Mock(return_value=0))
         self.assertNotIn("DOA1U costumes", output)
 
