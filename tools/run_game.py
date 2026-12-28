@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Play the game or run a bounded probe, preserving saves and private logs."""
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 
 from build_game import (ROOT, installed_version, on_steamos, program_manifest, runner_path,
@@ -191,12 +193,16 @@ def doaxbv_disc():
 def suit_pack():
     """The suit recipes ship as recipes/doaxbv-suits.pack.gz (a copy in
     private/ is used only when that is missing); the runtime reads them
-    unpacked, so unpack once into private/."""
+    unpacked, so unpack once into private/. The unpacked copy takes the archive's
+    time, so an update always replaces it, even one packaged before it was unpacked."""
     pack = ROOT / "private" / "doaxbv-suits.pack"
     packed = next((p for p in (ROOT / "recipes" / "doaxbv-suits.pack.gz",
                                ROOT / "private" / "doaxbv-suits.pack.gz") if p.is_file()),
                   ROOT / "recipes" / "doaxbv-suits.pack.gz")
-    if packed.is_file() and (not pack.is_file() or pack.stat().st_mtime < packed.stat().st_mtime):
+    # Read before unpacking, so an archive replaced meanwhile is unpacked next time.
+    stamp = packed.stat().st_mtime if packed.is_file() else None
+    # Copying a time can round it off slightly.
+    if stamp is not None and (not pack.is_file() or abs(pack.stat().st_mtime - stamp) > 1):
         import gzip
         import tempfile
         pack.parent.mkdir(parents=True, exist_ok=True)
@@ -205,6 +211,7 @@ def suit_pack():
         try:
             with gzip.open(packed, "rb") as source, staging.open("wb") as target:
                 shutil.copyfileobj(source, target)
+            os.utime(staging, (stamp, stamp))
             staging.replace(pack)
         except BaseException:
             staging.unlink(missing_ok=True)
@@ -328,6 +335,35 @@ def rebuild_after_update(receipt_path):
                              " in the launcher; if that fails too, report its last line")
 
 
+def _can_write_pending_mods(label):
+    try:
+        import game_process
+        running = game_process.game_running(ROOT)
+    except (ImportError, OSError) as error:
+        print(f"{label} skipped: could not check if the game is running ({error}); the game still plays.",
+              file=sys.stderr, flush=True)
+        return False
+    if running:
+        print(f"{label} skipped while another DOA2U instance is running; the game still plays.",
+              file=sys.stderr, flush=True)
+        return False
+    return True
+
+
+def _take_install_lock(held):
+    """Enter the install lock into held, waiting out an import that has it. Returns the error that kept
+    it away for 3 seconds: an antivirus lets go sooner, a read-only folder never does."""
+    from game_process import christie_install_lock
+    for wait in (0.5,) * 6 + (None,):
+        try:
+            held.enter_context(christie_install_lock(ROOT))
+            return None
+        except OSError as error:
+            if wait is None:
+                return error
+            time.sleep(wait)
+
+
 def sync_pending_doa3_costumes(disc):
     """Import missing DOA3 disc costumes from a remembered DOA3 source before boot.
 
@@ -341,7 +377,9 @@ def sync_pending_doa3_costumes(disc):
     if resolve_disc_file(disc, "DOA2/datahdd2.afs") is None:
         return
     saved = optional_discs.remembered_discs(ROOT, needed=("doa3",)).get("doa3")
-    if saved is None:
+    if saved is None or optional_discs.doa3_costumes_failed(ROOT, saved):
+        return
+    if not _can_write_pending_mods("DOA3 costumes"):
         return
     print(f"Importing DOA3 costumes from {saved.name}...", flush=True)
     try:
@@ -351,6 +389,59 @@ def sync_pending_doa3_costumes(disc):
         return
     if code:
         print(f"DOA3 costumes import exited with {code}; the game still plays.", file=sys.stderr, flush=True)
+
+
+def _doa4_import_pending(key, label, saved):
+    """Whether to import label from the saved disc now: an import that failed is not repeated at each start."""
+    if not optional_discs.doa4_import_failed(ROOT, key, saved):
+        return True
+    print(f"{label} skipped: the last import from {saved.name} failed. To try again, choose your DOA4 disc "
+          "with Import Disc in the launcher or the game's Jukebox.", file=sys.stderr, flush=True)
+    return False
+
+
+def sync_pending_doa4_extras(disc):
+    """Import missing DOA4 costumes and Christie slope throws from a remembered DOA4 source before boot.
+
+    Covers DOA4 discs added via the in-game Jukebox (where mods/ and private/christie/
+    cannot be updated while the runner is live) as well as invalidated DOA4 costume receipts.
+    """
+    costumes_needed = (optional_discs._doa4_costumes_available(ROOT)
+                       and not optional_discs._has_doa4_costumes(ROOT))
+    slopes_needed = not optional_discs._has_christie_slope_throws(ROOT)
+    if not costumes_needed and not slopes_needed:
+        return
+    if resolve_disc_file(disc, "DOA2/datahdd2.afs") is None:
+        return
+    saved = optional_discs.remembered_discs(ROOT, needed=("doa4",)).get("doa4")
+    if saved is None:
+        return
+    costumes_needed = costumes_needed and _doa4_import_pending("costumes", "DOA4 costumes", saved)
+    slopes_needed = slopes_needed and _doa4_import_pending("christie-slopes", "DOA4 slope throws", saved)
+    if not costumes_needed and not slopes_needed:
+        return
+    if not _can_write_pending_mods("DOA4 extras"):
+        return
+    if costumes_needed:
+        print(f"Importing DOA4 costumes from {saved.name}...", flush=True)
+        try:
+            code = optional_discs._import_doa4_costumes(ROOT, saved, subprocess.call, disc_dir=disc)
+        except OSError as error:
+            print(f"DOA4 costumes skipped: {error}", file=sys.stderr, flush=True)
+        else:
+            if code:
+                print(f"DOA4 costumes import exited with {code}; the game still plays.",
+                      file=sys.stderr, flush=True)
+    if slopes_needed:
+        print(f"Importing Christie DOA4 slope throws from {saved.name}...", flush=True)
+        try:
+            code = optional_discs._import_christie_slope_throws(ROOT, saved, subprocess.call, disc_dir=disc)
+        except OSError as error:
+            print(f"DOA4 slope throws skipped: {error}", file=sys.stderr, flush=True)
+        else:
+            if code:
+                print(f"DOA4 slope throws import exited with {code}; the game still plays.",
+                      file=sys.stderr, flush=True)
 
 
 def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), analog_polls=(),
@@ -388,6 +479,7 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
     # The Jukebox page's IMPORT DISC runs the launcher's importer with this Python.
     env["RECOMP_PYTHON"] = sys.executable
     env["RECOMP_SOUNDTRACK_IMPORT"] = str(ROOT / "tools/import_soundtrack.py")
+    env["RECOMP_EXTRAS_IMPORT"] = str(ROOT / "tools/optional_discs.py")
     # The Jukebox reads the player's own MP3/WAV/FLAC files from user_music/.
     env.setdefault("RECOMP_USER_MUSIC", str(ROOT / "user_music"))
     # Both presenters keep compiled draw shaders here and load them at the next start.
@@ -474,10 +566,30 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
             code = RELAUNCH
             # The game's soft reset relaunches its own XBE; a fresh runner is that cold boot.
             while code == RELAUNCH:
-                if not isolated:
-                    sync_pending_doa3_costumes(disc)
-                with subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                      env=settings_env(env, cli, saved, swimsuits), encoding="utf-8", errors="surrogateescape") as child:
+                with contextlib.ExitStack() as launch_lock:
+                    try:
+                        launch_lock.enter_context(optional_discs.start_lock(ROOT))
+                    except OSError as error:
+                        print(f"Start lock skipped: {error}; the game still plays.", file=sys.stderr, flush=True)
+                    lock_error = None
+                    if not isolated:
+                        with contextlib.ExitStack() as tried:  # the imports below take the lock themselves
+                            lock_error = _take_install_lock(tried)
+                        if lock_error is None:
+                            optional_discs.import_queued_extras(ROOT)
+                            sync_pending_doa3_costumes(disc)
+                            sync_pending_doa4_extras(disc)
+                    lock_error = lock_error or _take_install_lock(launch_lock)
+                    if lock_error is not None:
+                        import game_process
+                        if game_process.import_running(ROOT):
+                            raise ValueError("a disc import or build is still running, and the game could load its "
+                                             "unfinished files. Wait until it is done, then try again")
+                        print(f"Import lock skipped: {lock_error}; the game still plays. "
+                              "Unfinished disc imports wait for the next start.", file=sys.stderr, flush=True)
+                    child = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                             env=settings_env(env, cli, saved, swimsuits), encoding="utf-8", errors="surrogateescape")
+                with child:
                     copy = threading.Thread(target=lambda: log.writelines(map(redact_private, child.stdout)))
                     copy.start()
                     try:

@@ -17,6 +17,16 @@ let keyboardURL = root.appendingPathComponent("private/keyboard.json")
 let updaterAvailable = FileManager.default.fileExists(atPath: root.appendingPathComponent("VERSION").path)
 let doa3CostumesImporter = root.appendingPathComponent("tools/import_doa3_costumes.py").path
 let doa3CostumesAvailable = FileManager.default.fileExists(atPath: doa3CostumesImporter)
+let doa4CostumesImporter = root.appendingPathComponent("tools/import_doa4_costumes.py").path
+let doa4CostumesAvailable = FileManager.default.fileExists(atPath: doa4CostumesImporter)
+let importDiscExtras: String = {
+    var extras: [String] = []
+    if doa3CostumesAvailable { extras.append("DOA3 costumes") }
+    if doa4CostumesAvailable { extras.append("DOA4 costumes") }
+    extras.append("DOA4 hit voices")
+    extras.append("DOAXBV swimsuits")
+    return extras.joined(separator: ", ")
+}()
 
 let heights = [480, 720, 1080, 1440, 2160]
 let samples = [1, 2, 4, 8]
@@ -91,6 +101,11 @@ func boolSetting(_ key: String, _ fallback: Bool) -> Bool {
 }
 func stringSetting(_ key: String, _ fallback: String) -> String {
     settings[key] as? String ?? fallback
+}
+func hitVoicesIndex(_ saved: [String: Any]) -> Int {
+    guard (saved["hitVoices"] as? NSNumber)?.boolValue ?? true else { return 0 }
+    let volume = saved["hitVoiceVolume"] as? String
+    return volume == "quiet" ? 1 : volume == "loud" ? 3 : 2
 }
 func screenSetting() -> String {
     settings["screen"] as? String ?? (boolSetting("widescreen", true) ? "16:9" : "4:3")
@@ -259,13 +274,9 @@ final class LauncherView: NSView {
                   ["Off", "On"], boolSetting("vrr", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
     let surround = Row("Output", "5.1 plays the game's native surround mix", ["Stereo", "5.1"],
                        boolSetting("surround", false) ? 1 : 0, defaultIndex: 0, section: "Sound")
-    let hitVoices: Row = {
-        let on = boolSetting("hitVoices", true)
-        let vol = stringSetting("hitVoiceVolume", "normal")
-        let idx = !on ? 0 : vol == "quiet" ? 1 : vol == "loud" ? 3 : 2
-        return Row("Hit Voices", "Imported DOA4 hit grunts and KO voices in offline fights",
-                   ["Off", "Quiet", "Normal", "Loud"], idx, defaultIndex: 2, section: "DOA4 Hit Voices")
-    }()
+    let hitVoices = Row("Hit Voices", "Imported DOA4 hit grunts and KO voices in offline fights",
+                        ["Off", "Quiet", "Normal", "Loud"], hitVoicesIndex(settings), defaultIndex: 2,
+                        section: "DOA4 Hit Voices")
     let importVoicesRow = Row("Import DOA4 Voices", "Choose your Dead or Alive 4 ISO; existing clip selections are kept", ["Choose ISO"], 0)
     let musicFolder = Row("Music Folder", "Open the user_music folder for your own MP3, WAV and FLAC songs; they appear in the Jukebox as USER",
                           ["Open"], 0)
@@ -277,8 +288,8 @@ final class LauncherView: NSView {
     let christieRow = Row("Import DOA3 Christie", "Choose your Dead or Alive 3 ISO (Japan or Europe), plus an optional DOA4 ISO for slope throws",
                           ["Choose ISO"], 0)
     let chooseGame = Row("Disc 2 ISO", "", ["Choose ISO"], 0)
-    let importDiscRow = Row("Import Disc", "Choose or drop a DOA3, DOA4, DOAXBV ISO or DOA Dimensions .cci to import music" +
-                            (doa3CostumesAvailable ? "; DOA4 adds hit voices and DOA3 also adds costumes" : "; DOA4 adds hit voices"),
+    let importDiscRow = Row("Import Disc", "Choose or drop a DOA3, DOA4, DOAXBV ISO or DOA Dimensions .cci to import music; also adds " +
+                            importDiscExtras,
                             ["Choose ISO"], 0, defaultIndex: 0, section: "Custom Soundtracks")
     let updateRow = Row("Release Check", updaterAvailable ? "Choose Check to look for a newer release"
                         : "Updates are for the release ZIP; this is a source checkout", ["Check"], 0, section: "Release Updates")
@@ -297,6 +308,8 @@ final class LauncherView: NSView {
                           boolSetting("randomCpuCostumes", false) ? 1 : 0, defaultIndex: 0)
     let dedication = Row("Dedication Card", "Tomonobu Itagaki memorial card before the Story Mode credits", ["Show", "Hide"],
                          boolSetting("dedicationCard", true) ? 0 : 1, defaultIndex: 0)
+    let stageSelect = Row("Stage Select", "Wide Hero shows a large live preview and every stage; Original keeps the game's strip", ["Wide Hero", "Original"],
+                          boolSetting("classicStageSelect", false) ? 1 : 0, defaultIndex: 0)
     let textureDump = Row("Texture Dump", "Writes each texture once to textures/dumps for editing; may stutter while writing",
                           ["Off", "PNG", "DDS"], dumps.firstIndex(of: stringSetting("textureDump", "off")) ?? 0, defaultIndex: 0)
     let keyboardPort = Row("Keyboard Player", "Which player port the keyboard controls when a controller is also plugged in",
@@ -313,7 +326,7 @@ final class LauncherView: NSView {
         Page(name: "Audio", info: "Surround output and DOA4 hit voices",
              rows: [surround, hitVoices, importVoicesRow], hasDefaults: true),
         Page(name: "Gameplay", info: "Boot behavior, unlocks, costumes, swimsuits, free camera, texture dumping, and keyboard port",
-             rows: [intro, mainMenu, unlock, cpuCostumes, dedication, freeCamera, swimsuits, startFavorite, importCostumes, textureDump, keyboardPort, keyBindingsRow, christieRow], hasDefaults: true),
+             rows: [intro, mainMenu, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, importCostumes, textureDump, keyboardPort, keyBindingsRow, christieRow], hasDefaults: true),
         Page(name: "Jukebox", info: jukeboxStatus(),
              rows: [importDiscRow, musicFolder], hasDefaults: false),
         Page(name: "Updates", info: updaterAvailable ? "Checks GitHub for a newer release and installs it"
@@ -346,11 +359,9 @@ final class LauncherView: NSView {
     var buildStart = Date()
     var stopDeadline = Date.distantPast
     var pending: String?
-    // A DOA4 disc imported for its music then gives its hit voices too, in one go.
-    var voicesNext: String?
     var updating = false, installing = false, planningOptional = false
     var voiceReceiptBeforeBuild: String?
-    var hitVoicesAtBuildStart = 0
+    var hitVoicesEditedDuringTask = false
     let voiceReceiptURL = root.appendingPathComponent("private/doa4-voice-all/.import-complete")
 
     func readVoiceReceiptStamp() -> String? {
@@ -475,6 +486,7 @@ final class LauncherView: NSView {
             "swimsuits": swimsuits.index == 1,
             "swimsuit_start_favorite": startFavorite.index == 1,
             "dedicationCard": dedication.index == 0,
+            "classicStageSelect": stageSelect.index == 1,
             "textureDump": dumps[textureDump.index],
             "keyboardPort": keyboardPort.index,
         ]
@@ -498,6 +510,20 @@ final class LauncherView: NSView {
         latest.merge(chosen(over: latest, forPlay: false)) { $1 }
         try? FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONSerialization.data(withJSONObject: latest, options: [.prettyPrinted, .sortedKeys]).write(to: settingsURL, options: .atomic)
+    }
+
+    // Saves only Hit Voices Off over a fresh read, as an import may have turned it on; returns the error, if any.
+    func saveHitVoicesOff() -> String? {
+        guard var latest = readSettings() else { return "could not read private/launcher.json to save Hit Voices Off" }
+        latest["hitVoices"] = false
+        do {
+            try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONSerialization.data(withJSONObject: latest, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: settingsURL, options: .atomic)
+            return nil
+        } catch {
+            return "could not save Hit Voices Off: \(error.localizedDescription)"
+        }
     }
 
     func showCostumes() {
@@ -660,7 +686,7 @@ final class LauncherView: NSView {
             }
             switch lastLine {
             case "doa3", "doa4", "doaxbv", "doad":
-                self.startDiscImport(path, thenVoices: lastLine == "doa4")
+                self.startDiscImport(path)
             case "doa2u" where fallbackToBuild:
                 self.useGame(path)
             default:
@@ -675,7 +701,7 @@ final class LauncherView: NSView {
         }
     }
 
-    func startDiscImport(_ path: String, thenVoices: Bool = false) {
+    func startDiscImport(_ path: String) {
         tab = LauncherView.jukeboxPage
         inPage = true
         row = 0
@@ -684,7 +710,6 @@ final class LauncherView: NSView {
         let python = FileManager.default.isExecutableFile(atPath: venv) ? venv : "python3"
         startTask("/usr/bin/env", [python, root.appendingPathComponent("tools/import_soundtrack.py").path, path],
                   kind: .soundtrack)
-        voicesNext = buildProcess != nil && thenVoices ? path : nil
     }
 
     func useGame(_ path: String) {
@@ -730,7 +755,6 @@ final class LauncherView: NSView {
     }
 
     func cancelBuild() {
-        voicesNext = nil
         if buildProcess == nil {
             guard planningOptional else { return }
             stopOptionalPlan()
@@ -754,6 +778,10 @@ final class LauncherView: NSView {
             : kind == .soundtrack ? "Disc import cancelled"
             : kind == .voices ? "Voice import cancelled"
             : "Build cancelled"
+        // The stopped task may already have saved Hit Voices On over the player's Off.
+        if hitVoicesEditedDuringTask && hitVoices.index == 0, let error = saveHitVoicesOff() {
+            notice = (notice ?? "") + ", but " + error
+        }
         if kind == .soundtrack || kind == .costumes { syncSavedDiscSources(); showCostumes() }
         needsDisplay = true
     }
@@ -921,9 +949,9 @@ final class LauncherView: NSView {
             return
         }
         taskKind = kind
+        hitVoicesEditedDuringTask = false
         if kind == .build {
             voiceReceiptBeforeBuild = readVoiceReceiptStamp()
-            hitVoicesAtBuildStart = hitVoices.index
         }
         buildProcess = process
         stopDeadline = .distantPast
@@ -991,25 +1019,60 @@ final class LauncherView: NSView {
         }
         if kind == .soundtrack {
             syncSavedDiscSources()
+            showCostumes()
             pages[LauncherView.jukeboxPage].info = jukeboxStatus()
-            let nextVoices = voicesNext
-            voicesNext = nil
             if exited && status == 0 {
-                if let iso = nextVoices {
-                    startVoiceImport(iso)
-                    needsDisplay = true
-                    return
-                }
                 let logURL = root.appendingPathComponent("private/import.log")
                 let tail = logTail(logURL)
                 let logText = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
+                let lines = logText.split(whereSeparator: \.isNewline)
+                    .map { String($0).trimmingCharacters(in: .whitespaces) }
+                let voicesImported = logText.contains("DOA4 hit voices imported.")
+                var voiceSaveNotice: String?
+                if !hitVoicesEditedDuringTask && logText.contains("Kept the Hit Voices setting saved during the import.") {
+                    // The game or another launcher saved it, so it is newer than this row.
+                    if let latest = readSettings() { hitVoices.index = hitVoicesIndex(latest) }
+                } else if voicesImported && hitVoices.index == 0 {
+                    if !hitVoicesEditedDuringTask {
+                        hitVoices.index = hitVoices.defaultIndex
+                    } else if let error = saveHitVoicesOff() {
+                        voiceSaveNotice = "Voices imported, but " + error
+                    }
+                }
+                let doa4Status = lines.last(where: {
+                    $0.hasPrefix("DOA4 soundtrack imported; restart the game") ||
+                    $0.hasPrefix("DOA4 soundtrack imported; build the game")
+                })
                 if logText.contains("Warning: DOA3 costumes") {
                     notice = "Soundtrack imported, but DOA3 costumes failed; see private/import.log"
+                } else if logText.contains("Warning: DOAXBV disc path could not be saved") {
+                    notice = "Soundtrack imported, but the DOAXBV swimsuit disc path could not be saved; see private/import.log"
+                } else if logText.contains("DOAXBV soundtrack imported (music only)") {
+                    notice = "DOAXBV soundtrack imported (music only); disc is missing readable swimsuit archives"
+                } else if lines.contains(where: { $0.contains("Warning: DOA4") }) {
+                    var failed: [String] = []
+                    if lines.contains(where: { $0.contains("Warning: DOA4 hit voices") }) { failed.append("hit voices") }
+                    if lines.contains(where: { $0.contains("Warning: DOA4 costumes") }) { failed.append("costumes") }
+                    if lines.contains(where: { $0.contains("Warning: DOA4 slope throws") || $0.contains("Warning: DOA4 costumes and slope throws") }) { failed.append("slope throws") }
+                    var message = failed.isEmpty
+                        ? "Soundtrack imported, but a DOA4 extra failed; see private/import.log"
+                        : "Soundtrack imported, but DOA4 " + failed.joined(separator: " and ") + " failed; see private/import.log"
+                    if let doa4Status = doa4Status { message += ". " + doa4Status }
+                    notice = message
                 } else if tail.hasPrefix("DOA3 soundtrack") {
                     notice = tail
+                } else if let doa4Status = doa4Status {
+                    notice = doa4Status
                 } else {
-                    notice = "Soundtrack imported. Open the Jukebox in-game to play it"
+                    var extras: [String] = []
+                    if voicesImported { extras.append("hit voices") }
+                    if logText.contains("DOA4 costumes imported.") { extras.append("costumes") }
+                    if logText.contains("Christie DOA4 slope throws imported.") { extras.append("slope throws") }
+                    notice = extras.isEmpty
+                        ? "Soundtrack imported. Open the Jukebox in-game to play it"
+                        : "DOA4 soundtrack imported with " + extras.joined(separator: ", ") + ". Open the Jukebox in-game to play it"
                 }
+                if let voiceSaveNotice = voiceSaveNotice { notice = voiceSaveNotice }
             } else {
                 let tail = logTail(root.appendingPathComponent("private/import.log"))
                 notice = "Import failed" + (tail.isEmpty ? "" : ": " + tail) + " (see private/import.log)"
@@ -1019,10 +1082,12 @@ final class LauncherView: NSView {
         }
         if kind == .voices {
             if exited && status == 0 {
-                if hitVoices.index == 0 {
+                if hitVoices.index == 0 && !hitVoicesEditedDuringTask {
                     hitVoices.index = hitVoices.defaultIndex
                     saveSettings()
                     notice = "Voices imported. Hit Voices is on; adjust its volume on the Audio page"
+                } else if hitVoices.index == 0, let error = saveHitVoicesOff() {
+                    notice = "Voices imported, but " + error
                 } else {
                     notice = "Voices imported. Existing clip selections are kept"
                 }
@@ -1038,6 +1103,8 @@ final class LauncherView: NSView {
         needsRebuild = built && ((exited && status == 0) ? needsUpdateRebuild() : (needsRebuild || needsUpdateRebuild()))
         pages[LauncherView.jukeboxPage].info = jukeboxStatus()
         showGame()
+        showCostumes()
+        var buildNotice: String?
         if exited && status == 0 {
             if let data = try? Data(contentsOf: settingsURL),
                let latest = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -1047,14 +1114,20 @@ final class LauncherView: NSView {
                 let voiceReceiptAfter = readVoiceReceiptStamp()
                 if let after = voiceReceiptAfter,
                     after != voiceReceiptBeforeBuild,
-                    hitVoicesAtBuildStart == 0,
                     hitVoices.index == 0,
                     (latest["hitVoices"] as? Bool) == true {
-                    let vol = latest["hitVoiceVolume"] as? String ?? "normal"
-                    hitVoices.index = vol == "quiet" ? 1 : vol == "loud" ? 3 : hitVoices.defaultIndex
+                    if !hitVoicesEditedDuringTask {
+                        let vol = latest["hitVoiceVolume"] as? String ?? "normal"
+                        hitVoices.index = vol == "quiet" ? 1 : vol == "loud" ? 3 : hitVoices.defaultIndex
+                    } else if let error = saveHitVoicesOff() {
+                        buildNotice = "Build complete, but " + error
+                    }
                 }
             }
-            notice = "Build complete. Choose Play (or press F5) to start"
+            let buildLogText = (try? String(contentsOf: root.appendingPathComponent("private/build.log"), encoding: .utf8)) ?? ""
+            notice = buildNotice ?? (buildLogText.contains("Skipping playable Christie")
+                ? "Build complete. Christie skipped (needs DOA3 Japan 3.1/Europe 3.2)"
+                : "Build complete. Choose Play (or press F5) to start")
             if tab == LauncherView.gamePage { inPage = true; row = 0; scrollPx = 0 }
         } else {
             let tail = logTail()
@@ -1079,7 +1152,7 @@ final class LauncherView: NSView {
     func exitBlocked() -> Bool {
         if waitForInstall() { return true }
         guard buildProcess != nil else { return false }
-        if Date() < stopDeadline { voicesNext = nil; stopBuild(); return false }
+        if Date() < stopDeadline { stopBuild(); return false }
         stopDeadline = Date().addingTimeInterval(4)
         notice = taskKind == .christie ? "Quit again or click Cancel to stop importing Christie"
             : taskKind == .costumes ? "Quit again or click Cancel to stop importing costumes"
@@ -1137,7 +1210,10 @@ final class LauncherView: NSView {
         guard pages[tab].hasDefaults else { return }
         let now = Date()
         if resetArmedPage == tab && now < resetArmedUntil {
-            for r in rows where r.action == nil { r.index = r.defaultIndex }
+            for r in rows where r.action == nil {
+                r.index = r.defaultIndex
+                if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
+            }
             resetArmedPage = -1
             notice = "Defaults restored on \(pages[tab].name)"
         } else {
@@ -1152,6 +1228,7 @@ final class LauncherView: NSView {
         let r = rows[row]
         guard r.action == nil else { return false }
         r.index = wrapIndex(r.index + delta, r.names.count)
+        if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
         return true
     }
 
@@ -1408,7 +1485,10 @@ final class LauncherView: NSView {
         else if r.isToggle { change(1) }
         else {
             let seg = hitSeg(i, p)
-            if seg >= 0 && seg < r.names.count { r.index = seg }
+            if seg >= 0 && seg < r.names.count {
+                r.index = seg
+                if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
+            }
             else { change(1) }
         }
     }

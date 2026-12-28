@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import contextlib
 import io
 import json
 from pathlib import Path
@@ -646,6 +647,9 @@ class Doa3SkeletonAdaptationTests(unittest.TestCase):
         # Neck joint offset now measures target_neck_y (0.300) instead of old_neck_y (0.326).
         meas = dict(costume_doa4_rig.measure_stock_offsets(out_cat, out_xpr))
         self.assertAlmostEqual(float(meas[1][1]), target_neck_y, places=4)
+        # Given source offsets replace the measured ones; these leave nothing to stretch.
+        self.assertEqual(costume_doa3_physics.adapt_doa3_skeleton(
+            xpr, cat, target_offsets, source_offsets=target_offsets), (xpr, cat))
 
         # Chest top vertex (OBJ 0 vert 1) moved down from 0.326 to 0.300, and APV morph stayed in sync.
         objs = costume_format.parse_xpr(out_xpr)[3]
@@ -812,6 +816,12 @@ class Doa3SkeletonAdaptationTests(unittest.TestCase):
 
 
 class BoosterLayoutTests(unittest.TestCase):
+    def test_a_missing_package_is_no_failure_of_the_disc(self):
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(costume_format, "np", None), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(import_doa3_costumes.main(["--doa3", "doa3.iso", "--out", out]),
+                             import_doa3_costumes.PACKAGES_EXIT)
+
     def test_booster_layout_with_doa4_leo03_present(self):
         stems = ["ayaa0", "ayaa1", "baya0", "baya1", "gena0", "gena1", "kasa0", "kora0", "goka0"]
         planned = import_doa3_costumes.plan_booster_layout(

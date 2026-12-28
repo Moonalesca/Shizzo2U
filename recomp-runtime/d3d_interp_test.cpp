@@ -259,6 +259,40 @@ bool frameFlippedBackbuffer()
     return true;
 }
 
+// Two meshes packed from one buffer keep their own history when they trade places.
+bool packedDrawsKeepTheirHistory()
+{
+    float view[16], proj[16], left[16], right[16];
+    const float eye[3] = {0.0f, 1.0f, -5.0f};
+    makeLookAtView(eye, 0.0f, view);
+    makePerspective(0.5f, 4.0f / 3.0f, 0.1f, 50.0f, proj);
+    makeRotYTrans(0.0f, 0.0f, 0.0f, 0.0f, left);
+    makeRotYTrans(0.0f, 1.0f, 0.0f, 0.0f, right);
+    auto packed = [&](uint32_t set, const float world[16]) {
+        auto cmd = make3dDraw(0x1001ull, world, view, proj, kTriangle, 3u, kTriangleIndices, 3u);
+        cmd.data.draw.interp_source.vertex_set = set;
+        return cmd;
+    };
+    D3dCapturePacket p0, p1;
+    CHECK(p0.add(packed(1u, left)) == RECOMP_D3D_PRESENTER_OK);
+    CHECK(p0.add(packed(2u, right)) == RECOMP_D3D_PRESENTER_OK);
+    p0.seal();
+    CHECK(p1.add(packed(1u, right)) == RECOMP_D3D_PRESENTER_OK);
+    CHECK(p1.add(packed(2u, left)) == RECOMP_D3D_PRESENTER_OK);
+    p1.seal();
+    D3dFrameInterpolator interp;
+    interp.commit(p0);
+    interp.prepare(p1);
+    Expected e;
+    CHECK(expectedAt(left, right, view, view, proj, 0.5f, e));
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        RecompD3dPresenterDrawCommand out{};
+        interp.interpolateDraw(i, p1.command(i).data.draw, 0.5f, out);
+        for (int k = 0; k < 16; ++k) CHECK(approx(out.transform[k], e.wvp[k], 1e-3f));
+    }
+    return true;
+}
+
 // Programmable vertex shader constant interpolation (all 3 boot shader patterns + cuts).
 bool programConstants()
 {
@@ -1181,6 +1215,7 @@ int main(int argc, char **argv)
         {"vertices_lerp_and_wrap_guard", verticesLerpAndWrapGuard},
         {"frame_reordered_skinned_cloth", frameReorderedSkinnedCloth},
         {"frame_flipped_backbuffer", frameFlippedBackbuffer},
+        {"packed_draws_keep_their_history", packedDrawsKeepTheirHistory},
         {"program_constants", programConstants},
         {"ui_sprites", uiSprites},
         {"live_fps_override", liveFpsOverride},

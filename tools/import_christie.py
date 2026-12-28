@@ -235,12 +235,19 @@ def camera_script(template, script3):
     return bytes(out)
 
 
+# An Xbox has 64 MiB of memory (a debug kit 128 MiB): no section of a real executable ends past it.
+MAX_IMAGE = 128 << 20
+
+
 def image(xbe):
     """An Xbox executable as it is loaded: its sections at their addresses."""
     if xbe is None or xbe[:4] != b"XBEH":
         raise ValueError("no Xbox executable")
     _base, sections = xbe_info.load(xbe)
-    out = bytearray(max(virtual + size for virtual, size, _on_disc, _offset, _name in sections))
+    end = max(virtual + size for virtual, size, _on_disc, _offset, _name in sections)
+    if end > MAX_IMAGE:
+        raise ValueError(f"the executable's sections end at {end:#x}, past an Xbox's memory")
+    out = bytearray(end)
     for virtual, _size, on_disc, offset, _name in sections:
         out[virtual:virtual + on_disc] = xbe[offset:offset + on_disc]
     return bytes(out)
@@ -336,7 +343,10 @@ def doa3_tables(x3):
             return (table, body, link_table, rows, [pointed(cam_tables[0] + 4 * script, 0x100) for script in CAMERAS3],
                     launch_rows, throw_cam_rows, helena_cam_row, cam_tables, cont_subs,
                     (cmd_pages_ptr, cmd_counts_ptr), cmd_pages - DOA3_TABLES[0][-1])
-    raise ValueError("the executable is not Dead or Alive 3's Japan or Europe release")
+    raise ValueError(
+        "the executable is not Dead or Alive 3's Japan (3.1) or Europe (3.2) release "
+        "(USA 3.0 is not supported for playable Christie)"
+    )
 
 
 def doa4_files(doa4):
@@ -456,6 +466,9 @@ def convert(doa3, doa2u, doa4=None):
     return dict(zip(expected, files)), tables.notes
 
 
+INSTALL_MARKER = ".installing"
+
+
 def write_outputs(out_dir, files, remove_stale=()):
     """Stage all outputs beside out_dir, verify every destination is writable, then swap."""
     os.makedirs(out_dir, exist_ok=True)
@@ -465,6 +478,8 @@ def write_outputs(out_dir, files, remove_stale=()):
         if os.path.isfile(dst):
             with open(dst, "r+b"):
                 pass
+    marker = os.path.join(out_dir, INSTALL_MARKER)
+    marker_existed = os.path.exists(marker)
     staged = []
     backups = []
     try:
@@ -473,6 +488,8 @@ def write_outputs(out_dir, files, remove_stale=()):
             staged.append((name, tmp, os.path.join(out_dir, name)))
             with os.fdopen(fd, "wb") as file:
                 file.write(data)
+        with open(marker, "wb") as file:
+            file.flush()
         for name, tmp, dst in staged:
             bak = None
             if os.path.exists(dst):
@@ -506,24 +523,31 @@ def write_outputs(out_dir, files, remove_stale=()):
                         pass
                     raise
                 backups.append((stale, bak))
+        os.remove(marker)
     except OSError:
+        rollback_ok = True
         for dst, bak in reversed(backups):
             if bak is not None:
                 try:
                     os.replace(bak, dst)
                 except OSError:
-                    pass
+                    rollback_ok = False
             elif os.path.exists(dst):
                 try:
                     os.remove(dst)
                 except OSError:
-                    pass
+                    rollback_ok = False
         for _name, tmp, _dst in staged:
             if os.path.exists(tmp):
                 try:
                     os.remove(tmp)
                 except OSError:
                     pass
+        if rollback_ok and not marker_existed and os.path.exists(marker):
+            try:
+                os.remove(marker)
+            except OSError:
+                pass
         raise
     for _dst, bak in backups:
         if bak is not None and os.path.exists(bak):
@@ -539,6 +563,15 @@ def _is_install_christie_out(out_path):
     return target == install
 
 
+def installed_identity(out_dir):
+    """A text that changes each time an import replaces the Christie in out_dir, even with the same files."""
+    try:
+        with open(os.path.join(out_dir, "christie.bin"), "rb") as file:
+            return f"{os.fstat(file.fileno()).st_mtime_ns}-{sha256(file.read())}"
+    except FileNotFoundError:
+        return "none"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("source", help="your DOA3 ISO or extracted disc folder (Japan or Europe release)")
@@ -547,11 +580,18 @@ def main(argv=None):
     parser.add_argument("--doa4", help="optional DOA4 ISO or extracted disc folder for her slope throws")
     parser.add_argument("--disc", default=os.path.join(ROOT, "private", "play-disc"), help="the built DOA2U disc folder")
     parser.add_argument("--out", default=os.path.join(ROOT, "private", "christie"))
+    # The installed_identity() a rebuild was decided for: an import that finished since then stays.
+    parser.add_argument("--replacing", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.doa4 is not None and args.doa4_pos is not None:
         parser.error("pass the DOA4 disc either as the second argument or with --doa4, not both")
+    if _is_install_christie_out(args.out):
+        from game_process import RUNNING_EXIT, refuse_if_running
+        if refuse_if_running(ROOT):
+            return RUNNING_EXIT
     doa4_source = args.doa4 if args.doa4 is not None else args.doa4_pos
-    if not os.path.isfile(os.path.join(args.disc, "DOA2.xbe")):
+    doa2u = Folder(args.disc)
+    if doa2u.find("DOA2.xbe") is None:
         sys.exit(f"{args.disc} has no DOA2U disc; build the game first")
     try:
         doa3 = open_source(args.source)
@@ -565,7 +605,7 @@ def main(argv=None):
             doa3.close()
             sys.exit(f"Cannot read {doa4_source}: {error}")
     try:
-        files, notes = convert(doa3, Folder(args.disc), doa4)
+        files, notes = convert(doa3, doa2u, doa4)
     except (ValueError, KeyError, IndexError, struct.error) as error:   # a disc that is not the expected one
         sys.exit(f"Christie was not imported: {error if isinstance(error, ValueError) else repr(error)}")
     finally:
@@ -574,7 +614,17 @@ def main(argv=None):
             doa4.close()
     stale = ("continue.bin", "edges.bin") if doa4 is None else ("continue.bin",)
     try:
-        write_outputs(args.out, files, remove_stale=stale)
+        if _is_install_christie_out(args.out):
+            from game_process import RUNNING_EXIT, christie_install_lock, refuse_if_running
+            with christie_install_lock(ROOT):
+                if args.replacing not in (None, installed_identity(args.out)):
+                    print("Christie changed while this rebuild was converting; kept the newer import.", flush=True)
+                    return 0
+                if refuse_if_running(ROOT):
+                    return RUNNING_EXIT
+                write_outputs(args.out, files, remove_stale=stale)
+        else:
+            write_outputs(args.out, files, remove_stale=stale)
     except OSError as error:
         sys.exit(f"Cannot write {args.out} (close the game if it is running): {error}")
     # Remember the DOA3 disc so launch and --update can backfill its music and costumes.
@@ -583,13 +633,15 @@ def main(argv=None):
 
         try:
             optional_discs.remember_discs(ROOT, {"doa3": os.path.realpath(args.source)})
+            optional_discs.retry_doa4_imports(ROOT, ("christie-slopes",))
         except OSError as error:
             print(f"Warning: could not remember the DOA3 disc in private/launcher.json: {error}")
     print(f"Wrote Christie's {len(files)} files to {os.path.abspath(args.out)}: "
           f"{sum(name.endswith('.xpr') for name in files)} costumes; " +
           ", ".join(f"{count} {what}" for what, count in sorted(notes.items())))
     print("She is on Character Select at the end of the second row (Random moved below the first column).")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

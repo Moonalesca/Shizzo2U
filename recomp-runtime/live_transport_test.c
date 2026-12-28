@@ -371,6 +371,15 @@ static uint32_t net_ina(uint32_t number)
     return value;
 }
 
+static unsigned content_count;
+static size_t content_size;
+static void take_content(uint32_t virtual_ina, const uint8_t *data, size_t size)
+{
+    (void)virtual_ina;
+    if (data[0] == 0x5au) ++content_count;
+    content_size = size;
+}
+
 /* The guest datagram a second runner's transport would put on the wire. */
 static size_t guest_wire(uint8_t *out, uint32_t virtual_ina, uint16_t port, const uint8_t *data, size_t size)
 {
@@ -663,6 +672,77 @@ static void check_game_datagrams(void)
     check("more than the game's buffer is dropped", !recomp_live_game_datagram_ok(d, 0x32au));
 }
 
+static void put_wide(uint8_t *out, const char *text)
+{
+    for (size_t i = 0u; text[i] != '\0'; ++i) out[2u * i] = (uint8_t)text[i];
+}
+
+/* Names other players send are checked as they arrive. */
+static void check_game_names(void)
+{
+    static const uint8_t symbols[32] = {0x9d, 3, 0x98, 3, 0x2f, 4, 5, 0x26}; /* Greek, Cyrillic, a star */
+    uint8_t d[0x329], before[0x329], want[32] = {0};
+
+    memset(d, 0, sizeof d);
+    memcpy(d + 3u, "NORAIN", 6u);
+    memcpy(d + 0x13u, symbols, sizeof symbols);
+    memcpy(before, d, sizeof d);
+    recomp_live_game_datagram_clean_names(d, 0x3cu);
+    check("a stylised nickname arrives as sent", memcmp(d, before, sizeof d) == 0);
+
+    memset(d + 0x13u, 0, 32u);
+    put_wide(d + 0x13u, "N4ZI");
+    put_wide(want, "NORAIN");
+    recomp_live_game_datagram_clean_names(d, 0x3cu);
+    check("a banned nickname shows as the gamertag", memcmp(d + 0x13u, want, 32u) == 0 &&
+        memcmp(d + 3u, "NORAIN", 7u) == 0 && d[0x33] == 0u);
+
+    /* Each list, with the second player's names banned. */
+    static const struct { uint8_t type; size_t players_at; } lists[] = {{2u, 0x39u}, {10u, 8u}, {12u, 0x20u}};
+    for (size_t i = 0u; i < sizeof lists / sizeof *lists; ++i) {
+        const size_t first = lists[i].players_at, second = first + 0x5eu, size = second + 0x5eu;
+        memset(d, 0, sizeof d);
+        memset(want, 0, sizeof want);
+        d[2] = lists[i].type;
+        memcpy(d + first + 0x2cu, "KASUMI", 6u);
+        memcpy(d + first + 0x3cu, symbols, sizeof symbols);
+        memcpy(d + second + 0x2cu, "N4ZI", 4u);
+        put_wide(d + second + 0x3cu, "N4ZI");
+        d[second + 0x5cu] = 0xa5u;
+        put_wide(want, "PLAYER");
+        recomp_live_game_datagram_clean_names(d, size);
+        check("a list keeps an allowed player", memcmp(d + first + 0x2cu, "KASUMI", 7u) == 0 &&
+            memcmp(d + first + 0x3cu, symbols, sizeof symbols) == 0);
+        check("a list replaces a banned player", memcmp(d + second + 0x2cu, "PLAYER", 7u) == 0 &&
+            memcmp(d + second + 0x3cu, want, 32u) == 0 && d[second + 0x5cu] == 0xa5u);
+    }
+
+    /* An overlong UTF-8 NUL must not end the check early. */
+    memset(d, 0, sizeof d);
+    memset(want, 0, sizeof want);
+    put_wide(want, "PLAYER");
+    memcpy(d + 3u, "\xc0\x80" "HITLER", 8u);
+    put_wide(d + 0x13u, "HITLER");
+    recomp_live_game_datagram_clean_names(d, 0x3cu);
+    check("a hidden banned gamertag is found", memcmp(d + 3u, "PLAYER", 7u) == 0 && memcmp(d + 0x13u, want, 32u) == 0);
+
+    /* The ranking record is binary, whatever its bytes spell. */
+    memset(d, 0, sizeof d);
+    d[2] = 21u;
+    memcpy(d + 0x0bu, "N4ZI", 4u);
+    put_wide(d + 0x32u, "HELLO");
+    memcpy(before, d, sizeof d);
+    recomp_live_game_datagram_clean_names(d, 0x60u);
+    check("a ranking record and a comment pass", memcmp(d, before, sizeof d) == 0);
+    memset(d + 0x32u, 0, 32u);
+    put_wide(d + 0x32u, "N4ZI");
+    d[0x52] = 0xa5u;
+    recomp_live_game_datagram_clean_names(d, 0x60u);
+    memset(want, 0, sizeof want);
+    check("a banned comment is cleared", memcmp(d + 0x32u, want, 32u) == 0 && d[0x52] == 0xa5u &&
+        memcmp(d + 0x0bu, "N4ZI", 4u) == 0);
+}
+
 /* The next packet at this socket is this game datagram. */
 static bool reads_datagram(SOCKET handle, const uint8_t *data, size_t size)
 {
@@ -694,6 +774,7 @@ static void check_type_counts(void)
 int main(void)
 {
     check_game_datagrams();
+    check_game_names();
     check_type_counts();
 #ifdef _WIN32
     WSADATA winsock;
@@ -907,6 +988,23 @@ int main(void)
             qos[0].state == RECOMP_LIVE_QOS_ANSWERED && qos_done && qos[0].probes_sent == 5u &&
             qos[0].probes_received == 5u && qos[0].rtt_min_ms == 50u && qos[0].rtt_med_ms == 50u);
         recomp_live_transport_qos_stop(0u);
+    }
+
+    /* --- installed content (kind 4, first byte 2) --- */
+    {
+        uint8_t body[1u + RECOMP_LIVE_CONTENT_BYTES + 1u] = {2u, 0x5au};
+        recomp_live_transport_set_content_handler(take_content);
+        size = (int)guest_wire(packet, ina_b, port_1000, body, sizeof body - 1u);
+        packet[4] = 4u;
+        send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+        recomp_live_transport_pump(netplay_now_ms());
+        check("a full content datagram arrives", content_count == 1u && content_size == RECOMP_LIVE_CONTENT_BYTES);
+        size = (int)guest_wire(packet, ina_b, port_1000, body, sizeof body);
+        packet[4] = 4u;
+        send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+        recomp_live_transport_pump(netplay_now_ms());
+        check("a longer one than a runner sends is dropped", content_count == 1u);
+        recomp_live_transport_set_content_handler(NULL);
     }
 
     /* --- host Opus voice (kind 4) beside the game's own (type 7) --- */
@@ -1247,6 +1345,77 @@ int main(void)
     rollback_active = false;
     check("a session end keeps what the game has not read", guest_read(data, sizeof data, &from_ina, &from_port) == 5 &&
         memcmp(data, "ended", 5u) == 0);
+    /* A rewind cut short before the old frontier restores unreplayed frames' datagrams in order. */
+    rollback_active = true;
+    rollback_hidden = false;
+    recomp_live_transport_session_begin();
+    rollback_frame = 1u;
+    recomp_live_transport_frame_begin();
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"f1", 2u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("cut log frame 1 reads f1", guest_read(data, sizeof data, &from_ina, &from_port) == 2 &&
+        memcmp(data, "f1", 2u) == 0);
+    rollback_frame = 2u;
+    recomp_live_transport_frame_begin();
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"f2a", 3u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("cut log frame 2 reads f2a", guest_read(data, sizeof data, &from_ina, &from_port) == 3 &&
+        memcmp(data, "f2a", 3u) == 0);
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"f2b", 3u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("cut log frame 2 reads f2b", guest_read(data, sizeof data, &from_ina, &from_port) == 3 &&
+        memcmp(data, "f2b", 3u) == 0);
+    rollback_frame = 3u;
+    recomp_live_transport_frame_begin();
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"f3", 2u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("cut log frame 3 reads f3", guest_read(data, sizeof data, &from_ina, &from_port) == 2 &&
+        memcmp(data, "f3", 2u) == 0);
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"live", 4u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    recomp_live_transport_pump(netplay_now_ms());
+    rollback_hidden = true;
+    rollback_frame = 1u;
+    recomp_live_transport_frame_begin();
+    check("cut rewind replays frame 1", guest_read(data, sizeof data, &from_ina, &from_port) == 2 &&
+        memcmp(data, "f1", 2u) == 0);
+    recomp_live_transport_restore_after(1u);
+    recomp_live_transport_restore_after(1u); /* idempotent */
+    recomp_live_transport_session_end();
+    rollback_active = false;
+    rollback_hidden = false;
+    check("cut restore delivers f2a first", guest_read(data, sizeof data, &from_ina, &from_port) == 3 &&
+        memcmp(data, "f2a", 3u) == 0);
+    check("cut restore delivers f2b second", guest_read(data, sizeof data, &from_ina, &from_port) == 3 &&
+        memcmp(data, "f2b", 3u) == 0);
+    check("cut restore delivers f3 third", guest_read(data, sizeof data, &from_ina, &from_port) == 2 &&
+        memcmp(data, "f3", 2u) == 0);
+    check("cut restore keeps unread live packet after restored ones",
+        guest_read(data, sizeof data, &from_ina, &from_port) == 4 && memcmp(data, "live", 4u) == 0);
+    check("cut restore has no duplicates", guest_read(data, sizeof data, &from_ina, &from_port) < 0);
+    /* When the guest queue is already full, restore keeps the newest unread packets (drop-oldest). */
+    rollback_active = true;
+    rollback_hidden = false;
+    recomp_live_transport_session_begin();
+    rollback_frame = 2u;
+    recomp_live_transport_frame_begin();
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"old", 3u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("full-queue restore logs old packet", guest_read(data, sizeof data, &from_ina, &from_port) == 3 &&
+        memcmp(data, "old", 3u) == 0);
+    for (unsigned i = 0u; i < 64u; ++i) {
+        const uint8_t seq = (uint8_t)i;
+        recomp_live_transport_inject_guest(ina_b, &seq, 1u);
+    }
+    recomp_live_transport_restore_after(1u);
+    recomp_live_transport_session_end();
+    rollback_active = false;
+    bool all_kept = true;
+    for (unsigned i = 0u; i < 64u; ++i) {
+        if (guest_read(data, sizeof data, &from_ina, &from_port) != 1 || data[0] != (uint8_t)i) all_kept = false;
+    }
+    check("full-queue restore preserves all 64 newer unread packets", all_kept &&
+        guest_read(data, sizeof data, &from_ina, &from_port) < 0);
 
     /* --- the relay: introduced relayed, a relayed packet, and the fallback --- */
     memset(&intro, 0, sizeof intro);

@@ -11,6 +11,7 @@
 #include "input_keyboard_win32.h"
 #include "live_client.h"
 #include "live_chat.h"
+#include "live_costumes.h"
 #include "xvoice_adapter.h"
 #include "live_voice.h"
 #include "voice_capture.h"
@@ -23,12 +24,14 @@
 #include "hold_feedback.h"
 #include "hit_voice.h"
 #include "jukebox.h"
+#include "jukebox_import.h"
 #include "jukebox_toast.h"
 #include "mod_loader.h"
 #include "ko_replay.h"
 #include "big_xpr.h"
 #include "cpu_costume.h"
 #include "costume_inject.h"
+#include "costume_picture.h"
 #include "extra_costumes.h"
 #include "multi_cloth.h"
 #include "christie.h"
@@ -67,9 +70,12 @@
 #include "xbox_memory_layout.h"
 extern "C" {
 #include "kernel_abi.h"
+#include "overlay_stage_select.h"
 #include "overlay_text.h"
 #include "program_manual.h"
 #include "quit_prompt.h"
+#include "stage_select.h"
+#include "stage_select_atlas.h"
 #include "stop_report.h"
 RecompFunction recomp_program_lookup(std::uint32_t address);
 }
@@ -160,6 +166,10 @@ static void updateButtonPrompts(bool forceCheck)
         lastPromptMode = mode;
         recomp_playstation_buttons_set_active(mode == RECOMP_INPUT_PROMPT_PLAYSTATION);
         recomp_playstation_buttons_set_keyboard_active(mode == RECOMP_INPUT_PROMPT_KEYBOARD);
+        recomp_overlay_stage_select_set_input_style(
+            mode == RECOMP_INPUT_PROMPT_PLAYSTATION ? RECOMP_OVERLAY_INPUT_PLAYSTATION
+            : mode == RECOMP_INPUT_PROMPT_KEYBOARD ? RECOMP_OVERLAY_INPUT_KEYBOARD
+            : RECOMP_OVERLAY_INPUT_XBOX);
     }
     if (mode != RECOMP_INPUT_PROMPT_KEYBOARD) return;
     static const unsigned kPromptBindings[RECOMP_BUTTON_PROMPT_KEYBOARD_COUNT] = {
@@ -181,6 +191,7 @@ static void updateButtonPrompts(bool forceCheck)
     for (unsigned i = 0u; i < RECOMP_BUTTON_PROMPT_KEYBOARD_COUNT; ++i)
         labels[i] = recomp_input_host_source_name(false, keys[i]);
     recomp_playstation_buttons_set_keyboard_labels(labels);
+    recomp_overlay_stage_select_set_keys(labels); // A, B, X and Y come first
 }
 
 static const char *rebindConfirmLabel()
@@ -249,6 +260,17 @@ static void applyHudScopes(bool online)
     recomp_hold_feedback_set_enabled(hudScopeEnabled(recomp_pc_settings_choice(RECOMP_PC_HOLD_FEEDBACK), online));
 }
 
+static void applyStageSelect(unsigned choice)
+{
+    const char *run = std::getenv("RECOMP_STAGE_SELECT"); // for this run only, so the row keeps the saved choice
+    const RecompStageSelectStyle style =
+        run != nullptr && std::strcmp(run, "classic") == 0 ? RECOMP_STAGE_SELECT_CLASSIC
+        : run != nullptr && std::strcmp(run, "shattered") == 0 ? RECOMP_STAGE_SELECT_SHATTERED
+        : choice == 1u ? RECOMP_STAGE_SELECT_CLASSIC : RECOMP_STAGE_SELECT_WIDE_HERO;
+    recomp_stage_select_set_style(style);
+    recomp_stage_variant_hud_install(style == RECOMP_STAGE_SELECT_CLASSIC); // the other layouts list the variants
+}
+
 static void pcSettingChanged(unsigned setting, unsigned choice, void *)
 {
     switch (setting) {
@@ -278,6 +300,7 @@ static void pcSettingChanged(unsigned setting, unsigned choice, void *)
     case RECOMP_PC_VOICE_CHAT: recomp_voice_capture_set_chat(choice); break;
     case RECOMP_PC_TEXT_CHAT: recomp_live_chat_set_placement(choice); break;
     case RECOMP_PC_SPARRING_DUMMY: recomp_sparring_dummy_set_enabled(choice == 1u); break;
+    case RECOMP_PC_STAGE_SELECT: applyStageSelect(choice); break;
     case RECOMP_PC_DISPLAY_MODE: recomp_d3d_presenter_set_display_mode(choice); break;
     case RECOMP_PC_RESOLUTION:
     case RECOMP_PC_MSAA:
@@ -343,7 +366,8 @@ static std::string privateFolder()
 extern "C" const char recomp_netplay_build[];
 
 /* Mods (mod_loader.h): RECOMP_MODS, or mods/ beside private/. Netplay pairs
-   only games with the same mods: their digest goes into the build's. */
+   only games with the same mods: their digest goes into the build's. Costumes
+   and Christie stay out of it; live_costumes.h settles those in the room. */
 static std::string installMods(const std::string &discRoot)
 {
     std::string digest = recomp_netplay_build;
@@ -354,7 +378,7 @@ static std::string installMods(const std::string &discRoot)
     if (const std::uint64_t largest = recomp_jukebox_prepare(discRoot.c_str(), privateFolder().c_str()); largest != 0u)
         recomp_mod_loader_reserve("doa2/bgm.afs", largest);
     if (!folder.empty() && recomp_mod_loader_install(folder.c_str(), discRoot.c_str()) &&
-        recomp_mod_loader_count() != 0u) {
+        recomp_mod_loader_digest() != 0u) {
         char hex[17];
         std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(recomp_mod_loader_digest()));
         /* A lobby carries the digest, so hash both identities into it: dropping
@@ -362,26 +386,11 @@ static std::string installMods(const std::string &discRoot)
         const std::string combined = digest + '\n' + hex;
         digest = doaxbv::sha256Hex(std::vector<std::uint8_t>(combined.begin(), combined.end()));
     }
-    /* Christie plays online too, so only games with the same import of her pair. */
-    const bool hasChristie = recomp_christie_install((privateFolder() + "/christie").c_str());
-    if (hasChristie) {
-        char hex[17];
-        std::snprintf(hex, sizeof hex, "%016llx", static_cast<unsigned long long>(recomp_christie_digest()));
-        const std::string combined = digest + "\nchristie " + hex;
-        digest = doaxbv::sha256Hex(std::vector<std::uint8_t>(combined.begin(), combined.end()));
-    }
-    /* Games pair only when these match, so a play log shows whether the base build,
-       mods, or Christie differed at once. */
-    if (hasChristie) {
-        std::fprintf(stderr, "recomp netplay: build %.16s (base %.16s, mods: %u %016llx, christie: %016llx)\n",
-            digest.c_str(), recomp_netplay_build, recomp_mod_loader_count(),
-            static_cast<unsigned long long>(recomp_mod_loader_digest()),
-            static_cast<unsigned long long>(recomp_christie_digest()));
-    } else {
-        std::fprintf(stderr, "recomp netplay: build %.16s (base %.16s, mods: %u %016llx)\n",
-            digest.c_str(), recomp_netplay_build, recomp_mod_loader_count(),
-            static_cast<unsigned long long>(recomp_mod_loader_digest()));
-    }
+    recomp_christie_install((privateFolder() + "/christie").c_str());
+    /* Games pair only when these match, so a play log shows whether the base build or the mods differed at once. */
+    std::fprintf(stderr, "recomp netplay: build %.16s (base %.16s, mods: %u %016llx)\n",
+        digest.c_str(), recomp_netplay_build, recomp_mod_loader_count(),
+        static_cast<unsigned long long>(recomp_mod_loader_digest()));
     return digest;
 }
 
@@ -437,6 +446,7 @@ static void installPcSettings(bool online)
     recomp_select_memory_set_enabled(choices[RECOMP_PC_REMEMBER_PICKS] == 1u);
     recomp_sparring_dummy_set_online(online);
     recomp_sparring_dummy_set_enabled(choices[RECOMP_PC_SPARRING_DUMMY] == 1u);
+    applyStageSelect(choices[RECOMP_PC_STAGE_SELECT]);
     recomp_input_host_set_keyboard_port(choices[RECOMP_PC_KEYBOARD_PORT]);
     recomp_combo_hud_set_frame_data(hudScopeEnabled(choices[RECOMP_PC_FRAME_DATA], online));
     /* Host text over a rollback fight: no guest state, so it applies at once, online too. */
@@ -446,7 +456,8 @@ static void installPcSettings(bool online)
     recomp_live_chat_set_placement(choices[RECOMP_PC_TEXT_CHAT]);
     const RecompPcSettingsHost host{pcSettingChanged, pcSettingsClosed, nullptr,
         recomp_fight_menu_plate, recomp_fight_menu_title, recomp_fight_menu_text,
-        recomp_fight_menu_description, recomp_fight_menu_buttons, recomp_fight_menu_sound, pcPadName};
+        recomp_fight_menu_description, recomp_fight_menu_buttons, recomp_fight_menu_sound, pcPadName,
+        recomp_extras_import_confirm, recomp_extras_import_status};
     recomp_pc_settings_install(&host, choices);
     // The renderer may not have a window yet; it keeps the mode until it has one.
     recomp_d3d_presenter_set_display_mode(choices[RECOMP_PC_DISPLAY_MODE]);
@@ -673,7 +684,9 @@ static void setOnlineMode(bool online)
     recomp_free_camera_set_online(online);
     recomp_cpu_costume_set_online(online);
     recomp_extra_costumes_set_online(online);
+    recomp_live_costumes_set_online(online);
     recomp_select_memory_set_online(online);
+    recomp_stage_select_set_online(online);
     recomp_sparring_dummy_set_online(online);
     recomp_ko_replay_set_online(online);
     // Frame data and hold feedback follow the player's Off / Sparring / Always scope.
@@ -723,6 +736,7 @@ static void onSwap(std::uint32_t frame)
     }
     recomp_hit_voice_frame();
     recomp_jukebox_pump();
+    recomp_extras_import_pump();
     recomp_unlock_profile_frame(unlockAll);
     if (storyFinale) applyStoryFinale();
     recomp_netplay_session_on_swap();
@@ -733,6 +747,7 @@ static void onSwap(std::uint32_t frame)
     recomp_xvoice_poll_mute_key(recomp_input_keyboard_poll_key(0x76u), recomp_input_keyboard_text_wanted());
     recomp_live_chat_frame();
     recomp_stage_variant_hud_on_frame();
+    recomp_overlay_stage_select_on_frame();
     updateButtonPrompts(true);
     if (!cardPending) return;
     cardPending = false;
@@ -809,6 +824,13 @@ static void bootGuest();
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    // The launcher is PerMonitorV2; without this Windows scales a 4K window down to the virtual size.
+    using SetDpiContext = BOOL(WINAPI *)(DPI_AWARENESS_CONTEXT);
+    const auto setDpiContext = reinterpret_cast<SetDpiContext>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
+    if (!setDpiContext || !setDpiContext(reinterpret_cast<DPI_AWARENESS_CONTEXT>(-4))) SetProcessDPIAware();
+#endif
     recomp_install_host_diagnostics();
     recomp_d3d_frame_breakdown = recomp_kernel_thread_times;
     std::string xbePath, discRoot, expectStop, milestoneLog;
@@ -961,6 +983,7 @@ int main(int argc, char **argv)
         return 1;
     }
     recomp_disc_root_path = discRoot.c_str();
+    recomp_stage_select_atlas_set_disc_root(recomp_disc_root_path);
     static const std::string netplayDigest = installMods(discRoot);
     recomp_texture_pack_configure(textureFolder());
     recomp_playstation_buttons_configure(textureFolder(), glyphFolder());
@@ -1033,7 +1056,6 @@ static void bootGuest()
     recomp_christie_set_enabled(true);
     recomp_select_memory_install((privateFolder() + "/last-picks.json").c_str(), online);
     recomp_language_settings_install(recomp_disc_root_path, online);
-    recomp_stage_variant_hud_install(true);
     installHitVoices();
     recomp_ko_replay_install(online);
     recomp_unlock_profile_reset();
@@ -1042,6 +1064,7 @@ static void bootGuest()
     recomp_multi_cloth_reset();
     recomp_christie_install_assets();
     recomp_extra_costumes_install();
+    recomp_live_costumes_install();
     recomp_combo_hud_install();
     recomp_game_hud_text_install();
     recomp_hold_feedback_install();
@@ -1087,6 +1110,7 @@ static void bootGuest()
     std::atexit(recomp_live_voice_reset);
     std::atexit(recomp_dsound_api_shutdown);
     std::atexit(recomp_jukebox_shutdown);
+    std::atexit(recomp_costume_picture_shutdown);
     recomp_watchdog_start();
     recomp_runtime.registers.esp = XBOX_STARTUP_STACK_TOP;
     std::fprintf(stderr, "recomp runner: entry=0x%08x image_end=0x%08x native-d3d8-dsound\n",

@@ -176,8 +176,9 @@ static void fault_handler(int sig, siginfo_t *info, void *ucontext)
             RamSlot *slot = &ram_slots[i];
             const uintptr_t sbase = atomic_load_explicit(&slot->slot_base, memory_order_acquire);
             if (sbase == 0u) continue;
-            atomic_fetch_add_explicit(&slot->in_handler, 1u, memory_order_acq_rel);
-            if (atomic_load_explicit(&slot->slot_base, memory_order_acquire) != sbase) {
+            /* Pairs with drain_handlers: the owner sees this count, or this sees the cleared base. */
+            atomic_fetch_add_explicit(&slot->in_handler, 1u, memory_order_seq_cst);
+            if (atomic_load_explicit(&slot->slot_base, memory_order_seq_cst) != sbase) {
                 atomic_fetch_sub_explicit(&slot->in_handler, 1u, memory_order_release);
                 continue;
             }
@@ -186,7 +187,7 @@ static void fault_handler(int sig, siginfo_t *info, void *ucontext)
                 atomic_fetch_sub_explicit(&slot->in_handler, 1u, memory_order_release);
                 continue;
             }
-            const uintptr_t base = atomic_load_explicit(&slot->active_base, memory_order_acquire);
+            const uintptr_t base = atomic_load_explicit(&slot->active_base, memory_order_seq_cst);
             const size_t tsize = atomic_load_explicit(&slot->tracked_size, memory_order_acquire);
             bool handled = false;
             if (base == 0u || addr - base >= tsize) {
@@ -202,8 +203,9 @@ static void fault_handler(int sig, siginfo_t *info, void *ucontext)
                     } else {
                         handled = true;
                         atomic_store_explicit(&stuck_count, 0u, memory_order_release);
+                        /* Counted before it is listed; candidates checks in_handler for the gap. */
                         const size_t idx = atomic_fetch_add_explicit(&slot->dirty_count, 1u,
-                            memory_order_relaxed);
+                            memory_order_release);
                         if (idx < slot->host_page_count) {
                             slot->dirty_pages[idx] = (uint32_t)hp;
                         } else {
@@ -262,22 +264,11 @@ static bool ensure_fault_handler(void)
     return true;
 }
 
-/* Caller holds slot_lock. */
-static bool arm_mprotect_slot(RamSlot *slot)
+/* Clears `base` (slot_base or active_base), then waits out the faults that read it before. */
+static void drain_handlers(RamSlot *slot, _Atomic uintptr_t *base)
 {
-    if (!ensure_fault_handler()) return false;
-    const size_t tsize = atomic_load_explicit(&slot->tracked_size, memory_order_relaxed);
-    atomic_store_explicit(&slot->dirty_count, 0u, memory_order_relaxed);
-    atomic_store_explicit(&slot->overflow, 0, memory_order_relaxed);
-    memset(slot->page_state, PAGE_PROTECTED, slot->host_page_count);
-    atomic_store_explicit(&slot->active_base, (uintptr_t)slot->base, memory_order_release);
-    if (mprotect(slot->base, tsize, PROT_READ) != 0) {
-        (void)mprotect(slot->base, tsize, PROT_READ | PROT_WRITE);
-        atomic_store_explicit(&slot->active_base, 0u, memory_order_release);
-        while (atomic_load_explicit(&slot->in_handler, memory_order_acquire) != 0u) {}
-        return false;
-    }
-    return true;
+    atomic_store_explicit(base, 0u, memory_order_seq_cst);
+    while (atomic_load_explicit(&slot->in_handler, memory_order_seq_cst) != 0u) {}
 }
 
 /* Caller holds slot_lock. */
@@ -287,8 +278,25 @@ static void disarm_mprotect_slot(RamSlot *slot)
     const size_t tsize = atomic_load_explicit(&slot->tracked_size, memory_order_relaxed);
     /* Unprotect before clearing active_base so any concurrent fault finishes cleanly. */
     (void)mprotect(slot->base, tsize, PROT_READ | PROT_WRITE);
-    atomic_store_explicit(&slot->active_base, 0u, memory_order_release);
-    while (atomic_load_explicit(&slot->in_handler, memory_order_acquire) != 0u) {}
+    drain_handlers(slot, &slot->active_base);
+}
+
+/* Caller holds slot_lock and the slot is disarmed, so no handler uses its page state or list. */
+static bool arm_mprotect_slot(RamSlot *slot)
+{
+    if (!ensure_fault_handler()) return false;
+    const size_t tsize = atomic_load_explicit(&slot->tracked_size, memory_order_relaxed);
+    atomic_store_explicit(&slot->dirty_count, 0u, memory_order_relaxed);
+    atomic_store_explicit(&slot->overflow, 0, memory_order_relaxed);
+    for (size_t i = 0u; i < slot->host_page_count; ++i) {
+        atomic_store_explicit(&slot->page_state[i], PAGE_PROTECTED, memory_order_relaxed);
+    }
+    atomic_store_explicit(&slot->active_base, (uintptr_t)slot->base, memory_order_release);
+    if (mprotect(slot->base, tsize, PROT_READ) != 0) {
+        disarm_mprotect_slot(slot);
+        return false;
+    }
+    return true;
 }
 #endif
 
@@ -417,14 +425,25 @@ void recomp_guest_ram_free(uint8_t *ram)
     const int slot = ram_slot(ram);
     if (slot >= 0) {
         disarm_mprotect_slot(&ram_slots[slot]);
-        atomic_store_explicit(&ram_slots[slot].slot_base, 0u, memory_order_release);
-        while (atomic_load_explicit(&ram_slots[slot].in_handler, memory_order_acquire) != 0u) {}
+        drain_handlers(&ram_slots[slot], &ram_slots[slot].slot_base);
         free(ram_slots[slot].page_state);
         free(ram_slots[slot].dirty_pages);
         if (ram_slots[slot].uffd >= 0) close(ram_slots[slot].uffd);
         const size_t size = ram_slots[slot].size;
-        memset(&ram_slots[slot], 0, sizeof ram_slots[slot]);
+        /* Leave slot_base, active_base (already 0) and in_handler untouched: a fault on
+           another slot can still finish its slot_base recheck and balance in_handler. */
+        ram_slots[slot].base = NULL;
+        ram_slots[slot].size = 0u;
         ram_slots[slot].uffd = -1;
+        ram_slots[slot].mprotect_capable = false;
+        ram_slots[slot].host_page = 0u;
+        ram_slots[slot].host_page_count = 0u;
+        ram_slots[slot].page_state = NULL;
+        ram_slots[slot].dirty_pages = NULL;
+        atomic_store_explicit(&ram_slots[slot].slot_size, 0u, memory_order_relaxed);
+        atomic_store_explicit(&ram_slots[slot].tracked_size, 0u, memory_order_relaxed);
+        atomic_store_explicit(&ram_slots[slot].dirty_count, 0u, memory_order_relaxed);
+        atomic_store_explicit(&ram_slots[slot].overflow, 0, memory_order_relaxed);
         unlock_slots();
         munmap(ram, size);
         return;
@@ -444,19 +463,16 @@ static void reset_tracking(RecompGuestSnapshots *s)
         lock_slots();
         const int slot = ram_slot(s->ram);
         if (slot >= 0 && ram_slots[slot].page_state != NULL) {
-            if (!s->mprotect_armed) {
-                s->mprotect_armed = arm_mprotect_slot(&ram_slots[slot]);
-                /* mprotect_watch stays set: recomp_snapshots_free still owns the slot's buffers. */
-                if (!s->mprotect_armed) s->write_watch = false;
+            /* A fault still in flight would list its page in the new epoch, so disarm first. */
+            disarm_mprotect_slot(&ram_slots[slot]);
+            if (arm_mprotect_slot(&ram_slots[slot])) {
+                s->mprotect_armed = true;
+            } else if (s->mprotect_armed) {
+                /* Compare every page; the next save tries to arm again. */
+                atomic_store_explicit(&ram_slots[slot].overflow, 1, memory_order_release);
             } else {
-                atomic_store_explicit(&ram_slots[slot].dirty_count, 0u, memory_order_relaxed);
-                atomic_store_explicit(&ram_slots[slot].overflow, 0, memory_order_relaxed);
-                memset(ram_slots[slot].page_state, PAGE_PROTECTED, ram_slots[slot].host_page_count);
-                atomic_thread_fence(memory_order_release);
-                if (mprotect(s->ram, s->size, PROT_READ) != 0) {
-                    (void)mprotect(s->ram, s->size, PROT_READ | PROT_WRITE);
-                    atomic_store_explicit(&ram_slots[slot].overflow, 1, memory_order_release);
-                }
+                /* mprotect_watch stays set: recomp_snapshots_free still owns the slot's buffers. */
+                s->write_watch = false;
             }
         }
         unlock_slots();
@@ -492,11 +508,13 @@ static size_t candidates(RecompGuestSnapshots *s, bool *watched)
         const int slot_idx = ram_slot(s->ram);
         if (slot_idx < 0) return SIZE_MAX;
         RamSlot *slot = &ram_slots[slot_idx];
-        if (atomic_load_explicit(&slot->overflow, memory_order_acquire) != 0) {
-            return s->size / PAGE;
-        }
+        /* In this order: a fault counted in `dirty` has either left the handler, so its
+           entry is written, or still shows in in_handler. A fault in flight has opened
+           its page but may not have listed it, so compare every page instead. */
         const size_t dirty = atomic_load_explicit(&slot->dirty_count, memory_order_acquire);
-        if (dirty > slot->host_page_count) {
+        if (atomic_load_explicit(&slot->in_handler, memory_order_acquire) != 0u ||
+            atomic_load_explicit(&slot->overflow, memory_order_acquire) != 0 ||
+            dirty > slot->host_page_count) {
             return s->size / PAGE;
         }
         const size_t sub_pages = slot->host_page / PAGE;

@@ -319,12 +319,17 @@ int main(void)
         check("unset budget sends default 2", packet[38] == RECOMP_NETPLAY_DEFAULT_BUDGET &&
             recomp_netplay_decode(&dst_net, &dst, packet, def_sz) && dst_net.peer_budget == 2u);
 
-        // Out-of-order older packet does not overwrite newer peer_budget.
+        // Out-of-order older or equal-frame packet does not overwrite peer_budget.
         src_net.local_budget = 1u;
         src.frame = 2u;
         const size_t newer_sz = recomp_netplay_encode(&src_net, &src, 0, packet);
         check("newer frame updates budget",
             recomp_netplay_decode(&dst_net, &dst, packet, newer_sz) && dst_net.peer_budget == 1u);
+        src_net.local_budget = 4u;
+        src.frame = 2u;
+        const size_t same_sz = recomp_netplay_encode(&src_net, &src, 0, packet);
+        check("equal-frame packet keeps existing budget",
+            recomp_netplay_decode(&dst_net, &dst, packet, same_sz) && dst_net.peer_budget == 1u);
         src_net.local_budget = 4u;
         src.frame = 1u;
         const size_t older_sz = recomp_netplay_encode(&src_net, &src, 0, packet);
@@ -727,6 +732,33 @@ int main(void)
     memset(longName, 'a', sizeof longName - 1u);
     longName[sizeof longName - 1u] = 0;
     check("too long to check", recomp_netplay_name_banned(longName));
+
+    static const struct { const char *name, *plain; } plain_names[] = {
+        {"\xce\x9d\xce\x98\xd0\xaf\xce\x91\xce\x99\xd0\x98", "NORAIN"}, /* Greek and Cyrillic */
+        {"\xce\x9d\xce\xb8\xd0\xaf\xce\x91\xce\x99\xce\x9d", "NoRAIN"},
+        {"\xe2\x98\x85" "Jos\xc3\xa9" "\xe2\x98\x85", "Jose"},              /* stars, e acute */
+        {"\xef\xbc\xaeO", "NO"},                                         /* full-width N */
+        {"\xe3\x81\x82\xf0\x9f\x98\x80\xc3\xb7", ""},                      /* kana, an emoji, a division sign */
+        {"\xce" "A\xff", "A"},                                           /* broken UTF-8 */
+        {"~No Rain_99~", "~No Rain_99~"},
+        {"ABCDEFGHIJKLMNOPQRS", "ABCDEFGHIJKLMNO"},
+    };
+    for (size_t i = 0u; i < sizeof plain_names / sizeof *plain_names; ++i) {
+        char plain[16];
+        recomp_netplay_plain_name(plain_names[i].name, plain, sizeof plain);
+        check(plain_names[i].name, strcmp(plain, plain_names[i].plain) == 0);
+    }
+    /* Not in the lists above: tools/matchmaker.py checks those too, and only ever gets ASCII. */
+    check("a Cyrillic look-alike is banned", recomp_netplay_name_banned("\xd0\x9dITL\xd0\x95R"));
+    check("a Greek look-alike is banned", recomp_netplay_name_banned("N\xce\x91ZI"));
+    check("an overlong NUL hides nothing", recomp_netplay_name_banned("\xc0\x80" "HITLER") &&
+        recomp_netplay_name_banned("\xf0\x80\x80\x80" "HITLER"));
+    check("a stylised name is allowed", !recomp_netplay_name_banned(plain_names[0].name));
+    static const uint8_t wide_banned[] = {'N', 0, 0x91, 3, 'Z', 0, 'I', 0, 0, 0, 'x', 0};
+    check("a wide look-alike is banned", recomp_netplay_wide_name_banned(wide_banned, 6u));
+    static const uint8_t wide_cut[] = {'O', 0, 'K', 0, 0, 0, 'N', 0, 'A', 0, 'Z', 0, 'I', 0};
+    check("a wide name ends at its NUL", !recomp_netplay_wide_name_banned(wide_cut, 7u));
+    check("a wide name ends at its count", !recomp_netplay_wide_name_banned(wide_banned, 3u));
 
     static const char *const chat_allowed[] = {
         "gg wp!", "great hit, leroy!", "nice counter bro", "ok k k", "round 14, 880 damage",

@@ -91,7 +91,7 @@ typedef struct RecompNetplay {
     bool socket_ipv6; /* AF_INET6 with IPV6_V6ONLY off, so it reaches IPv4 peers too */
     RecompNetAddr peer;
     uint32_t session_id;   /* 32-bit match identifier carried by every session packet */
-    uint8_t local_budget;  /* this side's hidden-frame budget (1..4); 0 sends default 2 */
+    uint8_t local_budget;  /* this side's hidden-frame budget (1..4); 0 sends default 2; keep fixed per session frame */
     uint8_t peer_budget;   /* the other side's reported budget (1..4); 0 until received */
     bool peer_seen;
     uint32_t peer_ack;     /* local pads the peer holds */
@@ -147,9 +147,15 @@ void recomp_netplay_reset_session(RecompNetplay *net);
 /* Deterministic 32-bit session identifier derived from the shared RNG seed
    inputs both sides hold at session start (excluding the per-side batch). */
 uint32_t recomp_netplay_session_id(uint32_t key0, uint32_t key1, uint32_t token, uint32_t match_seq);
+/* A UTF-8 name in printable ASCII, cut to size - 1 characters: letters that
+   look like a Latin one (Greek, Cyrillic, accented) become it, and other
+   characters are dropped. */
+void recomp_netplay_plain_name(const char *name, char *out, size_t size);
 /* True for a profile name that is not allowed online, or one too long to
-   check. Takes UTF-8. */
+   check. Takes UTF-8; look-alike letters count as the ones they look like. */
 bool recomp_netplay_name_banned(const char *name);
+/* The same for the game's own text: up to count little-endian UTF-16 units, or to a NUL. */
+bool recomp_netplay_wide_name_banned(const uint8_t *units, size_t count);
 /* Word-aware check for multi-word chat messages: blocks the same slurs and
    codes (including spaced-out evasions) without flagging normal phrases whose
    adjacent words happen to join into a banned substring. */

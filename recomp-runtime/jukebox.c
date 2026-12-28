@@ -7,6 +7,7 @@
 #include "jukebox_toast.h"
 #include "adx_decoder.h"
 #include "user_music.h"
+#include "xbe_file.h"
 #include "audio_output.h"
 #include "dsound_buffer_adapter.h"
 #include "host_time.h"
@@ -98,68 +99,6 @@ static uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] 
 static uint32_t be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 
 /* ---- The executables ------------------------------------------------------ */
-
-/* An XBE's sections, so the tables in its data section can be read through
-   their virtual addresses: the game names its music there, not in bgm.afs. */
-typedef struct Xbe {
-    FILE *file;
-    uint32_t base;
-    struct { uint32_t at, size, file_at; } sections[32];
-    unsigned count;
-} Xbe;
-
-static bool xbe_open(Xbe *xbe, const char *path)
-{
-    memset(xbe, 0, sizeof *xbe);
-    uint8_t magic[4], head[8], directory[8];
-    xbe->file = fopen(path, "rb");
-    if (xbe->file == NULL) return false;
-    bool ok = fseek(xbe->file, 0, SEEK_SET) == 0 && fread(magic, 1u, sizeof magic, xbe->file) == sizeof magic &&
-        memcmp(magic, "XBEH", 4u) == 0 &&
-        fseek(xbe->file, 0x100, SEEK_SET) == 0 && fread(head, 1u, sizeof head, xbe->file) == sizeof head;
-    if (ok) xbe->base = le32(head + 4);
-    ok = ok && fseek(xbe->file, 0x11cu, SEEK_SET) == 0 && fread(directory, 1u, 8u, xbe->file) == 8u;
-    const uint32_t count = ok ? le32(directory) : 0u, at = ok ? le32(directory + 4) : 0u;
-    /* Each section: flags, virtual address, virtual size, file address, file size. */
-    ok = ok && at >= xbe->base && count > 0u && count <= sizeof xbe->sections / sizeof xbe->sections[0] &&
-        fseek(xbe->file, (long)(at - xbe->base), SEEK_SET) == 0;
-    for (uint32_t i = 0u; ok && i < count; ++i) {
-        uint8_t section[20];
-        ok = fread(section, 1u, sizeof section, xbe->file) == sizeof section &&
-            fseek(xbe->file, 56L - (long)sizeof section, SEEK_CUR) == 0;
-        if (!ok) break;
-        xbe->sections[i].at = le32(section + 4);
-        xbe->sections[i].size = le32(section + 16);
-        xbe->sections[i].file_at = le32(section + 12);
-        ++xbe->count;
-    }
-    if (!ok) { fclose(xbe->file); xbe->file = NULL; }
-    return ok;
-}
-
-static void xbe_close(Xbe *xbe)
-{
-    if (xbe->file != NULL) fclose(xbe->file);
-    xbe->file = NULL;
-}
-
-static bool xbe_at(const Xbe *xbe, uint32_t va, size_t size, long *at)
-{
-    for (unsigned i = 0u; i < xbe->count; ++i) {
-        const uint32_t start = xbe->sections[i].at;
-        if (va < start || (uint64_t)(va - start) + size > xbe->sections[i].size) continue;
-        *at = (long)(xbe->sections[i].file_at + (va - start));
-        return true;
-    }
-    return false;
-}
-
-static bool xbe_read(Xbe *xbe, uint32_t va, void *out, size_t size)
-{
-    long at;
-    return xbe_at(xbe, va, size, &at) && fseek(xbe->file, at, SEEK_SET) == 0 &&
-        fread(out, 1u, size, xbe->file) == size;
-}
 
 /* The string a table entry points at; false where the table ends (a 0 pointer). */
 static bool xbe_string(Xbe *xbe, uint32_t va, char *out, size_t size)

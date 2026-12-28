@@ -78,8 +78,10 @@ Everything the native PC port adds or changes, in detail. See the
 
 - **Xbox-like 60 fps pacing.** Frames flip on the next refresh as on the Xbox,
   holding 60 fps even on heavy rain stages at 4K.
-- **VRR (`Off` / `On`).** Intended for G-SYNC and FreeSync displays; causes
-  tearing on fixed-refresh displays.
+- **VRR (`Off` / `On`).** For G-SYNC and FreeSync displays. At or above
+  the reported refresh rate the presenter stops requesting mid-refresh
+  flips. Leave VRR off on fixed-refresh displays to avoid tearing below
+  that rate.
 - **High-FPS interpolation (`60` / `120` / `180` / `240` fps).** Off at `60`.
   Higher rates render interpolated sub-frames in the presenter (cameras, rigid
   and skinned transforms, CPU-deformed cloth and hair vertices, programmable
@@ -211,8 +213,8 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   **DOA ONLINE** — keeping the roster on a clean 2×8 grid. Press **LT**
   (**L2** on PlayStation, **E** by default on keyboard; hidden if unbound or
   bound to menu Confirm/Cancel) on the fighter grid to pick Random immediately
-  in any mode that supports Random. Online, you meet only
-  players whose import of her matches yours. She speaks with her DOA3 voice,
+  in any mode that supports Random. Online, she is selectable only when both
+  players have the same import of her. She speaks with her DOA3 voice,
   the CPU can play her (including as a random opponent in Story, Time Attack,
   Survival, Tag Battle and as the Sparring dummy). **Bonus > Ranking** includes
   her single and tag Time Attack, Survival and usage records. Character Select
@@ -227,10 +229,19 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   **DOA ONLINE > Ranking** supports her Time Attack and Survival uploads.
   Popularity and win rate require an updated matchmaker. Her runs still
   skip Xbox profile statistics, unlocks and replay saving.
-  In Tag she has the generic tag throw and Christie/Helena tag
-  intro/win poses with subtitles, but no pair tag throws. Her life-bar face is
-  made from her Character Select icon. Delete `private/christie` to remove her.
+  In Tag she has the generic tag throw, plus DOA3's special tag throws
+  (66F+P+K) and intro/win poses with Helena. She has no special tag throw with
+  anyone else. Her life-bar face is made from her Character Select icon.
+  Delete `private/christie` to remove her.
 - **Stage Select additions and alternate variants.**
+  - **Wide Hero layout:** One wide card shows the highlighted stage live, with
+    its neighbours at the edges and every stage in a filmstrip below. Offline,
+    holding Left or Right scrolls 12 stages a second. Set **Stage Select** to
+    **Original** in the launcher's **Gameplay** page or **PC SETTINGS** >
+    **Gameplay** for the game's own strip. `RECOMP_STAGE_SELECT=classic` or
+    `shattered` (a glass-shard grid, offline) overrides the setting for a run;
+    in `shattered`, **Up / Down** move between stages, **Y** cycles variants and
+    **X** jumps to **Random**.
   - **All stages in Tag and Team Battle:** Every stage (all 21 regular stages
     plus **The Miyama**) is selectable in offline and online Tag and Team
     Battle, and included in Tag / Team Battle rematch rotations, Random draws,
@@ -242,7 +253,9 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
     Gardens** (day / night), **The Great Opera** (fire / calm) or **The White
     Storm** (clear / snowing, with or without the snowman) offline or online.
   - **Default to Random:** Stage Select starts on **Random** in all modes
-    unless **Remember Picks** restores a previous offline pick.
+    unless **Remember Picks** restores a previous offline pick. Offline, the
+    background tours every stage while the cursor rests on **Random**, a new one
+    about every five seconds; the stage you get is still drawn when you confirm.
 - **Unlocks without touching your save.** **Unlocks: Everything** (default)
   offers every character, costume and mode while your profile only saves what
   you genuinely earn. Switching to **Earn** returns to your earned progress.
@@ -271,11 +284,15 @@ Every woman DOA2U shares with _Dead or Alive Xtreme Beach Volleyball_ (Kasumi,
 Tina, Helena, Lei Fang, Ayane and Hitomi, plus Christie when present) can wear
 any of her 307 DOAXBV swimsuits, built on the fly from your own DOAXBV Xbox
 disc (an `.iso` or its extracted `datahdd.afs` / `datadvd.afs`). Each keeps
-DOA2U's animated head, face, hair physics and live animated hands.
+DOA2U's animated head, face and hair physics; Tina, Lei Fang and Christie keep
+its live animated hands, while Kasumi, Helena, Ayane and Hitomi use the suit's
+own morph-driven bare hands so stock gloves, hand armor and wrist bands do not
+show.
 
 - **Offline Character Select.** Press **Down** from the last costume or
-  **Up** from the first to open the swimsuit list. Use **Up / Down** to
-  browse and **A** to pick. On the **DOAXBV** row, press **A** again to
+  **Up** from the first to open the costume browser. It shows small pictures
+  of every costume, one group at a time: **LT / RT** changes group, a held
+  direction scrolls and **A** picks. On the **DOAXBV** row, press **A** again to
   confirm, **X** to reopen the list or **Y** for a random suit.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
@@ -390,6 +407,10 @@ in-game music.
   - **Jukebox > Import Disc** or drag and drop an image on the Windows, macOS or
     Linux launcher, or
   - `python tools/import_soundtrack.py <image or extracted folder>`.
+  Importing a DOA4 disc also imports its hit voices, DOA4 costumes and
+  Christie's slope throws when available; importing a DOAXBV disc sets it up
+  for swimsuits. If the DOA4 costumes or slope throws fail to import, later
+  starts skip them until you choose the disc again.
   Build the game first so the importer can use `recomp_adx_encode` for
   Dimensions and match each album's volume to DOA2U. Windows fetches ffmpeg
   automatically when decoding DOA4.
@@ -445,10 +466,10 @@ DOA2U's fighters are silent when struck. With your own copy of *Dead or Alive
 
 - **Import:** Drag your DOA4 ISO onto the Windows or Linux launcher, choose
   **Audio > Import DOA4 Voices** (Linux and Windows), or run
-  `python tools/import_doa4_voices.py <DOA4 ISO, folder or snd.afs>`. (Dropping
-  a DOA4 ISO on the Windows or Linux launcher imports its Jukebox music first,
-  then its voices.)
-  Clips decode to `private/doa4-voice-all/<fighter>` and populate each
+  `python tools/import_doa4_voices.py <DOA4 ISO, folder or snd.afs>`. (Importing
+  a DOA4 disc from the Jukebox or launcher also imports its hit voices, plus
+  DOA4 costumes and Christie's slope throws.) Clips decode to
+  `private/doa4-voice-all/<fighter>` and populate each
   fighter's `selections` folder from `tools/doa4_voice_selections.json` (which
   holds clip mappings only, never audio).
 - **Behavior:** Hits are graded by move base damage before combo scaling into
@@ -481,8 +502,8 @@ saved `private/launcher.json` settings.
   ISO starts the build automatically), **Video**
   (Resolution, Display Mode, Aspect Ratio, Frame Rate, MSAA, SMAA, Sharpening,
   Ambient Occlusion, Lighting, UI Upscaling), **Audio** (Output, Hit Voices), **Gameplay**
-  (Intro Movies, Main Menu, Unlocks, CPU Costumes, Dedication Card, Free Camera,
-  Swimsuits, Start In Favorite, Import Costumes, Texture Dump, Keyboard Player,
+  (Intro Movies, Main Menu, Unlocks, CPU Costumes, Dedication Card, Stage Select,
+  Free Camera, Swimsuits, Start In Favorite, Import Costumes, Texture Dump, Keyboard Player,
   Import DOA3 Christie), and **Updates** (Release Check, Check at Startup).
 - **Linux and macOS parity:** both launchers mirror the Windows pages and add
   **Video > VRR**, **Audio > Import DOA4 Voices**, **Gameplay > Key Bindings**,
@@ -528,6 +549,8 @@ profile).
 | | Intro Movies | Play, Skip | Next launch |
 | | Dedication | Show, Hide | Immediately |
 | | Remember Picks | Off, On | Immediately offline (after DOA ONLINE if online) |
+| | Stage Select | Wide Hero, Original | Immediately |
+| | Costumes & Christie | Import Disc: pick your DOA3 or DOA4 disc image (Christie needs a Japanese or European DOA3 disc) | Next launch, which imports them first |
 | **HUD** | Life Bar | Default, 16 colours, Custom | Immediately |
 | | Fight HUD | Original, Damage, Stun Meter, Both | Immediately |
 | | Netplay Stats | Off, On | Immediately |
@@ -563,7 +586,8 @@ game. Your disc files are never changed.
   list folder names in `mods/order.txt`, one per line; unlisted mods load last.
 - **Turn a mod off:** Start its folder name with `_`.
 - **Check what loaded:** See the newest log in `private/play-logs`.
-- **Online:** You only pair with players whose active mods match yours.
+- **Online:** You only pair with players whose active mods match yours, except
+  for added costumes ([below](#costumes)).
 
 #### Costumes
 
@@ -580,17 +604,36 @@ Each fighter can have up to 48 extra costumes, counting colour and hairstyle
 variants. A model can hold up to 8 MB of vertex and texture data beyond the
 game's 2 MiB costume slot.
 
-Setup imports the DOA3 Booster Pack costumes from your DOA2U disc, and more
-from your own DOA3 and DOA4 discs if you add them. To import them yourself
-(requires `numpy`; large DOA4 costumes also need `Pillow>=11.2.1`):
+Online, two players need not have the same added costumes: one the other player
+lacks shows to them as a stock costume, and a message says what you are missing
+([matchmaking](matchmaking.md)). An added costume whose bone lengths differ from
+that stock costume's can be picked only when both players have the same files
+(and that match can be watched only with them too), and a complete `r<id>` replacement with its own bone lengths, or another joint
+blending than the disc's, has to match before you can pair at all. DOA1U
+costumes work the same way.
+
+Setup imports the DOA3 Booster Pack and *Dead or Alive 1 Ultimate* (DOA1U)
+costumes from your DOA2U disc, and more from your own DOA3 and DOA4 discs if
+you add them. To import them yourself (requires `numpy`; large DOA4 costumes
+also need `Pillow>=11.2.1`):
 
 ```
+python tools/import_doa1_costumes.py
 python tools/import_doa3_costumes.py --doa3 <DOA3 ISO or folder>
 python tools/import_doa4_costumes.py <DOA4 ISO or folder>
 ```
 
-Run either script with `--help` for more options. If you have an older flat
+Run any of these with `--help` for more options. If you have an older flat
 `mods/doa3-disc` folder, a full DOA3 import updates it to the current layout.
+
+The DOA1U import adds the 35 costumes DOA2U has no version of, in
+`mods/doa1u-costumes`. Setup runs it once, unless a mod folder, active or
+turned off, already has them; an active folder left empty is retried. Raidou's costumes are on Hayabusa and the
+helmeted test character's on Kasumi, who keep their own moves and voices.
+Hands and faces switch between DOA1U's few poses. Add `--include-duplicates`
+for the DOA1U versions of the 18 outfits DOA2U already has, or
+`--only kas06 rai00` for single costumes with their colours. Costumes a
+fighter has no room for are skipped.
 
 ### Custom textures
 
@@ -714,7 +757,7 @@ the runner with a diagnostic line in `private/play-logs`.
 | Stages and endings | Every stage, Story ending, credits and epilogue played |
 | Tengu's stage (The Miyama) | Selectable before Random in all modes (including offline/online Tag and Team Battle); played in Sparring and Live single battle |
 | All stages in Tag & Team Battle | Verified in unit tests and lifted-code probes (Stage Select, rotations, courses, tier transitions, KO replay, spectator stream); not yet played through in a full live Tag or Team match |
-| Christie (DOA3 import) | Playable with all 5 DOA3 costumes, DOA3 voice/subtitles, Command List / Exercise, DOA4 hit voices, and optional DOA4 slope throws; no Story mode or pair tag throws |
+| Christie (DOA3 import) | Playable with all 5 DOA3 costumes, DOA3 voice/subtitles, Command List / Exercise, DOA4 hit voices, and optional DOA4 slope throws; no Story mode, and special tag throws only with Helena |
 | Story, Watch, Sparring | Played in development runs (including 4K / 60 fps Watch fights on The Burai Zenin); other characters, Versus, Tag, Survival and Time Attack not fully played through |
 | Native 16:9, 16:10, 21:9, 32:9, up to 4K, MSAA (up to 8x), SMAA Ultra | Working; `32:9` tried in attract demo and Story character select on D3D11 and Vulkan |
 | Direct3D 11 & Vulkan (Windows) | Working (Vulkan not yet tested on AMD) |

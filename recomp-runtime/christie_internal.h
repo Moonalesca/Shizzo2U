@@ -83,6 +83,16 @@ enum {
     MOTION_LOAD = 0x000d50d0u,       /* fighter_motion_load_step(slot): then the tag pair's motion patch */
     PATCH_READY = 0x000d3e60u,       /* (slot, character, partner): that patch is in, or there is none */
     MODEL_SLOTS = 0x008a3facu,       /* 4 x 0x10 bytes: +0 state, +4 partner, +5 loaded char, +7 loaded partner */
+    RESTORE_PREVIOUS_PICKS = 0x001207f0u,
+    RESTORE_PREVIOUS_PICKS_ONLINE = 0x00121080u,
+    SELECT_RECORD_BASE = 0x00df56b0u,
+    SELECT_RECORD_STRIDE = 0x40u,
+    SELECT_RECORD_COUNT = 4u,
+    PLAYER_PICKS = 0x00855bf4u,      /* u8 per pick, 7 a side */
+    PICK_COSTUMES = 0x0087d3b8u,     /* u8 per pick, 7 a side: costume id */
+    SELECT_RANDOM_FLAGS = 0x00e0c664u, /* u8 per pick, 7 a side */
+    SELECT_RECORD_PICKS = 0x17u,
+    MAX_GRID_CHARACTER = 0x1cu,
     FIGHTER_MOT_INDEX = 0x0087d07cu, /* u32[4]: per-slot main MOT pointer table */
     TAG_PATCH_MAX = 0x10000u,        /* 64 KiB cap for pair motion patches (t_go_hi.mot / t_hi_go.mot) */
     NO_PATCH = 12u,                  /* Tengu's stat index: no patch with anyone */
@@ -112,8 +122,12 @@ enum {
     STAT_INDEX = 0x006959c0u,        /* u8 per character: its profile record */
     FIRST_PAIR = 106u,               /* pair 105 is the disc's invalid sentinel */
     NO_RECORD = 15u,
-    AI_REPLY = 0x00013df0u,          /* reads g_cpu_ai_reply_move_by_stat (u16 per stat index) */
+    AI_REPLY = 0x000140d0u,          /* tail-jumps past the lookup to 0x13df0, which reads g_cpu_ai_reply_move_by_stat (u16 per stat index) */
     AI_COMEBACK = 0x000149a0u,       /* reads g_cpu_ai_comeback_move_by_stat, fastcall */
+    AI_NEUTRAL = 0x00018c50u,        /* tail-jumps past the lookup to 0x149a0 when the opponent is downed */
+    AI_OPPONENT = 0x007ca9d4u,       /* g_command_other_record */
+    MOTION_CLASS = 0x37u,            /* its motion class: 12 is downed */
+    CLASS_DOWNED = 12u,
     AI_REPLY_MOVES = 0x003c1a84u,
     AI_COMEBACK_MOVES = 0x003c1aa4u,
     AI_REPLY_MOVE = 0xdfu,           /* DOA3's 0xec and 0x192 for her, renumbered */
@@ -134,9 +148,7 @@ enum {
     GAME_DATA = 0x0087cfa8u,         /* g_profile_data pointer; single play counts at +0x2c68 */
     PLAY_COUNTS_OFFSET = 0x2c68u,
     SHUFFLE_OPPONENTS = 0x000c3f70u, /* battle_shuffle_opponent_list (Survival Single & Tag) */
-    TIME_ATTACK_SELECT = 0x000ca010u, /* battle_select_opponent_mode4 (Time Attack Single) */
-    TIME_ATTACK_TAG_SELECT = 0x000c7770u, /* battle_select_opponent_mode4_tag */
-    TAG_BATTLE_SELECT = 0x000c7410u, /* battle_select_opponent_mode7 */
+    BATTLE_MODE = 0x0087cfa0u,       /* g_battle_game_mode: 4 Time Attack, 7 Tag Battle */
     FIGHTER_COSTUME = 0x000c6b00u,   /* battle_get_fighter_costume(character, index) */
     TIME_ATTACK_POOL = 0x00692b94u,  /* 14 fighters + 0xff + 1 spare byte before 0x692ba4 */
     STAT_TO_CHAR = 0x006959dcu,      /* 15 characters in stat-index order */
@@ -404,6 +416,14 @@ typedef struct ChristieAssets {
     bool has_command_list;
 } ChristieAssets;
 
+typedef struct RandomSavedRecord {
+    bool valid;
+    uint8_t groups[16];
+    uint8_t character;
+    uint8_t costume;
+    uint8_t cursor;
+} RandomSavedRecord;
+
 typedef struct ChristieState {
     bool enabled;
     bool press_down;
@@ -414,6 +434,7 @@ typedef struct ChristieState {
     bool confirm_active;
     uint8_t confirm_saved_cursor;
     uint8_t confirm_saved_row;
+    RandomSavedRecord random_saved[SELECT_RECORD_COUNT][PICK_SIDE];
     uint8_t tag_costume;
     char folder[1024];
     unsigned costumes;
