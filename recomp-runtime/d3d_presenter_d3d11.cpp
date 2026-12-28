@@ -1854,7 +1854,7 @@ RecompD3dPresenterError bindTarget(
                     if (presenter->visibility_drew) {
                         UINT64 prior = 0u;
                         HRESULT hr;
-                        while ((hr = presenter->context->GetData(vis, &prior, sizeof prior, 0u)) == S_FALSE) {}
+                        while ((hr = recompD3dQueryData(presenter->context, presenter->device, vis, &prior)) == S_FALSE) {}
                         if (hr == S_OK) {
                             const double d = presenter->target_scale_x * presenter->target_scale_y * presenter->target_samples;
                             presenter->visibility_carry += static_cast<double>(prior) / (d > 0.0 ? d : 1.0);
@@ -5768,7 +5768,7 @@ D3dBackendVisibilityPoll d3d_backend_poll_visibility(
         return D3D_BACKEND_VISIBILITY_READY;
     }
     UINT64 samples = 0u;
-    const HRESULT result = presenter->context->GetData(front.query, &samples, sizeof samples, 0u);
+    const HRESULT result = recompD3dQueryData(presenter->context, presenter->device, front.query, &samples);
     if (result == S_FALSE) return D3D_BACKEND_VISIBILITY_PENDING;
     if (FAILED(result)) {
         return recoverLostDevice(presenter)

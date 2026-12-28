@@ -2,6 +2,30 @@
 /* Direct3D 11 device recovery test. d3d_presenter_thread_test.cpp includes this
    before testMipSampler to stay under public-export.json's size limit. */
 
+// A query on a lost device must report the loss, not stay pending forever.
+static bool testLostQuery()
+{
+    struct Context {
+        long result;
+        long GetData(void *, uint64_t *, size_t, unsigned) { return result; }
+    };
+    struct Device {
+        long reason;
+        long GetDeviceRemovedReason() { return reason; }
+    };
+    const long lost = static_cast<long>(0x887A0006u); // DXGI_ERROR_DEVICE_HUNG
+    const auto poll = [](long result, long reason) {
+        Context context{result};
+        Device device{reason};
+        uint64_t count = 0u;
+        return recompD3dQueryData(&context, &device, static_cast<void *>(nullptr), &count);
+    };
+    const bool passed = poll(1, 0) == 1 && poll(1, lost) == lost && poll(0, 0) == 0 &&
+        poll(0, lost) == 0 && poll(lost, lost) == lost;
+    if (!passed) std::fprintf(stderr, "FAIL a query on a lost device stays pending\n");
+    return passed;
+}
+
 /* A lost device is made again in the same window: the counts the guest waits
    for still resolve, an open count resolves as 0 pixels, and a cached texture
    uploads again. */
@@ -11,7 +35,8 @@ static bool testDeviceRecovery()
     if (!GetTempPathA(MAX_PATH, folder) || !GetTempFileNameA(folder, "dev", 0, path)) return false;
     _putenv_s("RECOMP_D3D_FRAME_DUMP", path);
     RecompD3dPresenter *presenter = nullptr;
-    bool passed = expect("create device recovery", d3d_backend_create(&config, &presenter));
+    bool passed = testLostQuery();
+    passed &= expect("create device recovery", d3d_backend_create(&config, &presenter));
     if (passed && d3d_backend_uses_warp(presenter)) {
         ++skipped_tests;
         std::puts("SKIP device recovery: startup uses WARP");
