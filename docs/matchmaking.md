@@ -153,9 +153,11 @@ needs both players to have it, since bones move the hit boxes; so does Christie,
 with the same files. A stand-in also drops the joint blending some stock
 costumes ask for (CAT tag 10), which the desync check would see; the note DOA TV
 viewers get names the fight's blending, and a spectator in the room asks a
-fighter for it, and gets no fight in an added costume before it has that. A viewer without the players' Christie
-leaves the match with a message; a spectator in the room does not get that
-fight's records, until the fighter's list shows the same files for her.
+fighter for it, and gets no fight in an added costume before it has that. A viewer without the players' Christie,
+or without a costume of theirs whose bones differ from its stand-in's,
+leaves the match with a message; a spectator in the room gets that message
+instead of the fight's records, until the next fight or, for Christie, until
+the fighter's list shows the same files for her.
 
 | Kind | From | Body | Answer |
 | --- | --- | --- | --- |

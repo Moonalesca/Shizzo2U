@@ -26,11 +26,12 @@ void recomp_live_costumes_tick(uint64_t now_ms);
 
 /* DOA TV relays a fight's header record to viewers who meet no fighter:
    picks are its (character, costume) pairs. The fighters' runner adds a note
-   that names the extra outfits; the viewer's shows the ones it has. Show is
-   false when the fight has a Christie the viewer does not. */
+   that names the extra outfits; the viewer's shows the ones it has. Show
+   is NULL, or tells why this viewer cannot watch: the fight has a Christie, or
+   an outfit with other bones than its stand-in's, that they do not. */
 enum { RECOMP_LIVE_COSTUMES_NOTE = 160 };
 size_t recomp_live_costumes_tv_note(const uint8_t *picks, unsigned fighters, uint8_t out[RECOMP_LIVE_COSTUMES_NOTE]);
-bool recomp_live_costumes_tv_show(const uint8_t *picks, unsigned fighters, const uint8_t *note, size_t size);
+const char *recomp_live_costumes_tv_show(const uint8_t *picks, unsigned fighters, const uint8_t *note, size_t size);
 
 #ifdef __cplusplus
 }

@@ -54,6 +54,12 @@ bool recomp_extra_costumes_pin(unsigned character, unsigned id, RecompCostumePin
     *out = (RecompCostumePin){mine[0], 3u, 83u, 0x01000203u};
     return true;
 }
+static bool watchable = true;
+bool recomp_extra_costumes_watchable(const RecompCostumeUnit *unit)
+{
+    CHECK(unit->hash == mine[0].hash);
+    return watchable;
+}
 void recomp_extra_costumes_show_pins(const RecompCostumePin *shown, unsigned count, bool christie)
 {
     pins = count;
@@ -286,6 +292,17 @@ static void test_spectator(void)
     now += 300u;
     recomp_live_costumes_tick(now);
     CHECK(asks == 4u);
+    /* An outfit this player lacks whose stand-in has other bones: none of that fight, with a message. */
+    uint8_t frame[3u + 0x170u] = {0u, 0u, 16u}, end[3u + 0x19u] = {0u, 0u, 16u};
+    frame[3u + 0x10u] = 4u;
+    end[3u + 0x10u] = 10u;
+    watchable = false;
+    CHECK(!filter(THEM, header, sizeof header) && strstr(notice, "costume with its own body size") != NULL);
+    CHECK(!filter(THEM, frame, sizeof frame) && filter(THEM + 1u, frame, sizeof frame));
+    CHECK(!filter(THEM, end, sizeof end) && filter(THEM, frame, sizeof frame));
+    header[3u + 0x19u] = 0u; /* the next fight has stock outfits */
+    CHECK(filter(THEM, header, sizeof header) && filter(THEM, frame, sizeof frame));
+    watchable = true;
     /* Parts that do not add up, or of another run's list. */
     uint8_t bad[7u + 4u] = {4u, 0u, 1u};
     memcpy(bad + 3u, &their_revision, 4u);
@@ -460,12 +477,18 @@ int main(void)
     uint8_t note[RECOMP_LIVE_COSTUMES_NOTE];
     const uint8_t picks[4] = {5u, 83u, 6u, 2u}, her[4] = {20u, 0u, 6u, 2u};
     size_t size = recomp_live_costumes_tv_note(picks, 2u, note);
-    CHECK(recomp_live_costumes_tv_show(picks, 2u, note, size) && pins == 1u && pin.first == 3u);
+    CHECK(recomp_live_costumes_tv_show(picks, 2u, note, size) == NULL && pins == 1u && pin.first == 3u);
     CHECK(same_unit(&pin.unit, &mine[0]) && pin.id == 83u && pin.blends == 0x01000203u && pinned_christie);
-    CHECK(recomp_live_costumes_tv_show(her, 2u, note, size));
-    CHECK(!recomp_live_costumes_tv_show(her, 2u, note, size - 1u));
+    CHECK(recomp_live_costumes_tv_show(her, 2u, note, size) == NULL);
+    CHECK(recomp_live_costumes_tv_show(her, 2u, note, size - 1u) != NULL);
+    pins = 0u;
+    watchable = false; /* nor with other bones than the fight's, and the list stays as it was */
+    const char *why = recomp_live_costumes_tv_show(picks, 2u, note, size);
+    CHECK(why != NULL && strstr(why, "custom costumes") != NULL && pins == 0u);
+    watchable = true;
     note[0] ^= 1u;
-    CHECK(!recomp_live_costumes_tv_show(her, 2u, note, size) && recomp_live_costumes_tv_show(picks, 2u, note, size));
+    why = recomp_live_costumes_tv_show(her, 2u, note, size);
+    CHECK(why != NULL && strstr(why, "Christie") != NULL && recomp_live_costumes_tv_show(picks, 2u, note, size) == NULL);
 
     /* A spectator without her misses that fight's records, not the next one's. */
     my_christie = 0u;

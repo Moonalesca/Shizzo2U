@@ -60,7 +60,8 @@ static uint64_t my_christie;
 static uint32_t my_revision;
 static bool online, matched; /* the game's lists are a match's, not this player's */
 static uint32_t shown[5];    /* a spectator's list: its fighters, their revisions, and 1 with their blending */
-static uint32_t blocked[2];  /* the watched fighters whose fight needs a Christie this player lacks */
+static uint32_t blocked[2];  /* the watched fighters whose fight needs files this player lacks */
+static const char *blocked_why[2];
 static uint32_t stopping;    /* the opponent of a match that must stop, until the game drops them */
 static uint64_t stop_sent_ms;
 
@@ -443,9 +444,21 @@ static bool has_extra(const uint8_t *picks, unsigned fighters)
     return false;
 }
 
-/* An in-room spectator without the fighters' Christie never gets that fight's
-   records, and waits in the room for the next one. Any peer can send a record,
-   so only a watched fighter's counts, and never against a fighter. DOA TV asks
+/* Whether an outfit both fighters have needs files this player lacks: its
+   bones move the fight, and the stock outfit shown instead has others. */
+static bool needs_costume(const uint8_t *picks, unsigned fighters)
+{
+    RecompCostumePin pin;
+    for (unsigned i = 0u; i < fighters; ++i)
+        if (recomp_extra_costumes_pin(picks[2u * i], picks[2u * i + 1u], &pin) &&
+            !recomp_extra_costumes_watchable(&pin.unit)) return true;
+    return false;
+}
+
+/* An in-room spectator without the fighters' Christie, or an outfit
+   needs_costume names, never gets that fight's records, and waits in the room
+   for the next one. Any peer can send a record, so only a watched fighter's
+   counts, and never against a fighter. DOA TV asks
    recomp_live_costumes_tv_show instead. */
 static bool on_guest(uint32_t ina, const uint8_t *data, size_t size)
 {
@@ -455,6 +468,7 @@ static bool on_guest(uint32_t ina, const uint8_t *data, size_t size)
     uint32_t pair[2];
     if (!spectating(pair) || (ina != pair[0] && ina != pair[1])) return true;
     uint32_t *held = &blocked[ina == pair[1]];
+    const char **why = &blocked_why[ina == pair[1]];
     const uint32_t subtype = get32(data + RECORD + 0x10u) & 0x7fffffffu;
     if (subtype == HEADER_SINGLE || subtype == HEADER_TAG) {
         const unsigned fighters = subtype == HEADER_TAG ? 4u : 2u;
@@ -464,15 +478,20 @@ static bool on_guest(uint32_t ina, const uint8_t *data, size_t size)
         const bool lacks = size >= PICKS + 2u * fighters && has_christie(data + PICKS, fighters) &&
             (peer == NULL || !whole(peer) || !same_christie(peer));
         *held = lacks ? ina : 0u;
+        *why = "This match has Christie, and you don't have the same files for her. You can watch the next one.";
         /* An extra outfit's ID means nothing before the fighters' lists and blending are here. */
-        if (!lacks && size >= PICKS + 2u * fighters && has_extra(data + PICKS, fighters) &&
-            (memcmp(shown, pair, sizeof pair) != 0 || shown[4] == 0u))
-            return false;
+        if (!lacks && size >= PICKS + 2u * fighters && has_extra(data + PICKS, fighters)) {
+            if (memcmp(shown, pair, sizeof pair) != 0 || shown[4] == 0u) return false;
+            if (needs_costume(data + PICKS, fighters)) {
+                *held = ina;
+                *why = "This match has a costume with its own body size, and you don't have the same files for it. "
+                    "You can watch the next one.";
+            }
+        }
     }
     if (*held != ina) return true;
     /* Every record it holds back, so the message stays up as long as the empty screen. */
-    (void)recomp_live_chat_notice("This match has Christie, and you don't have the same files for her. "
-        "You can watch the next one.", recomp_host_monotonic_ms_u64());
+    (void)recomp_live_chat_notice(*why, recomp_host_monotonic_ms_u64());
     if (subtype == FIGHT_END) *held = 0u;
     return false;
 }
@@ -495,21 +514,23 @@ size_t recomp_live_costumes_tv_note(const uint8_t *picks, unsigned fighters, uin
     return size;
 }
 
-bool recomp_live_costumes_tv_show(const uint8_t *picks, unsigned fighters, const uint8_t *note, size_t size)
+const char *recomp_live_costumes_tv_show(const uint8_t *picks, unsigned fighters, const uint8_t *note, size_t size)
 {
+    static const char HER[] = "You need the same Christie to watch this";
     RecompCostumePin pins[4];
-    if (size < 9u || note[8] > 4u || size != 9u + note[8] * PIN_BYTES) return !has_christie(picks, fighters);
+    if (size < 9u || note[8] > 4u || size != 9u + note[8] * PIN_BYTES) return has_christie(picks, fighters) ? HER : NULL;
     const bool christie = my_christie != 0u && get64(note) == my_christie;
-    if (has_christie(picks, fighters) && !christie) return false;
+    if (has_christie(picks, fighters) && !christie) return HER;
     for (unsigned i = 0u; i < note[8]; ++i) {
         const uint8_t *at = note + 9u + i * PIN_BYTES;
         pins[i] = (RecompCostumePin){get_unit(at + 6u), at[0], at[1], get32(at + 2u)};
+        if (!recomp_extra_costumes_watchable(&pins[i].unit)) return "You need the same custom costumes to watch this";
     }
     recomp_christie_set_matched(christie);
     recomp_extra_costumes_show_pins(pins, note[8], christie);
     matched = true;
     memset(shown, 0, sizeof shown);
-    return true;
+    return NULL;
 }
 
 void recomp_live_costumes_install(void)

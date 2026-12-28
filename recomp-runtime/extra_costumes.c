@@ -1253,6 +1253,13 @@ bool recomp_extra_costumes_pin(unsigned character, unsigned id, RecompCostumePin
     return false;
 }
 
+bool recomp_extra_costumes_watchable(const RecompCostumeUnit *unit)
+{
+    if (unit->character >= CHARACTERS || !unit_fits(unit, &local_rows[unit->character], 0u)) return false;
+    const CostumeRow *row = &local_rows[unit->character];
+    return local_file(unit) != NO_FILE || unit->bones == row->stock_bones[stand_in(row, unit)];
+}
+
 void recomp_extra_costumes_show_pins(const RecompCostumePin *pins, unsigned count, bool christie)
 {
     start_next_rows();

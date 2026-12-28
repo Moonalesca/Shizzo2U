@@ -57,6 +57,9 @@ typedef struct RecompCostumePin {
     uint32_t blends;   /* recomp_mod_cat_blends, 0 where a stand-in drops it */
 } RecompCostumePin;
 bool recomp_extra_costumes_pin(unsigned character, unsigned id, RecompCostumePin *pin);
+/* Whether this player can watch a fight that uses it: they have the outfit, or
+   the stock one that shows instead has the same bones. */
+bool recomp_extra_costumes_watchable(const RecompCostumeUnit *unit);
 void recomp_extra_costumes_show_pins(const RecompCostumePin *pins, unsigned count, bool christie);
 /* Resets transient Character Select variant state across online/offline transitions. */
 void recomp_extra_costumes_set_online(bool online);

@@ -463,6 +463,16 @@ static void test_share(void)
     CHECK(offered(0u, 2u, 5u) && !offered(0u, 2u, 0u));
     CHECK(offered(0u, 3u, 0u) && !offered(0u, 3u, 5u));
     CHECK(offered(0u, RECOMP_COSTUME_STANDALONE, 0u) && !offered(0u, RECOMP_COSTUME_STANDALONE, 5u));
+    /* One both fighters have, but not this spectator, is in their list whatever its bones; the
+       fight is watchable only when the stand-in has the same. */
+    watched.count[1] = THEIRS;
+    recomp_extra_costumes_share(&watched);
+    CHECK(recomp_extra_costumes_pin(CHARACTER, 88u, &pin) && pin.unit.hash == 13u);
+    CHECK(!recomp_extra_costumes_watchable(&pin.unit) && recomp_extra_costumes_watchable(&theirs[1]));
+    CHECK(!recomp_extra_costumes_watchable(&theirs[5]) && !recomp_extra_costumes_watchable(&theirs[6]));
+    RecompCostumeUnit owned = *shared;
+    owned.bones = 5u;
+    CHECK(recomp_extra_costumes_watchable(&owned)); /* this player has the files */
     /* Nothing shared: the game's own lists. */
     recomp_extra_costumes_share(&(RecompCostumeShare){.local = -1});
     CHECK(WORD(IDS_AT) == IDS && WORD(WIDTHS_AT) == WIDTHS && ram[COUNT_AT] == 21u);

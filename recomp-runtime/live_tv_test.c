@@ -58,7 +58,7 @@ uint32_t *recomp_memory_u32_checked(uint32_t address)
 }
 
 /* The note on a header's costumes: published after the record, read before it. */
-static bool costumes_shown = true;
+static const char *costumes_refused;
 static size_t costumes_note_size;
 size_t recomp_live_costumes_tv_note(const uint8_t *picks, unsigned fighters, uint8_t out[RECOMP_LIVE_COSTUMES_NOTE])
 {
@@ -66,11 +66,11 @@ size_t recomp_live_costumes_tv_note(const uint8_t *picks, unsigned fighters, uin
     memset(out, 0xc5, 3u);
     return fighters == 2u ? 3u : 0u;
 }
-bool recomp_live_costumes_tv_show(const uint8_t *picks, unsigned fighters, const uint8_t *note, size_t size)
+const char *recomp_live_costumes_tv_show(const uint8_t *picks, unsigned fighters, const uint8_t *note, size_t size)
 {
     (void)picks; (void)fighters; (void)note;
     costumes_note_size = size;
-    return costumes_shown;
+    return costumes_refused;
 }
 
 static unsigned guest_join_calls;
@@ -1850,8 +1850,8 @@ static void test_viewer_join_toast_cleared_on_lobby_exit_preserves_step_back(voi
     CHECK(snap.show_notice && strstr(snap.notice, "step back") != NULL);
 }
 
-/* A fight with a Christie this viewer lacks ends the watch instead of loading her. */
-static void test_unwatchable_christie(void)
+/* A fight with a Christie or an outfit this viewer lacks ends the watch, and says so. */
+static void test_unwatchable_fight(void)
 {
     reset_all();
     const uint8_t kid[8] = {1u};
@@ -1866,11 +1866,14 @@ static void test_unwatchable_christie(void)
     header.size = 0x1du;
     header.data[0x10] = 2u;
     header.data[0x14] = 0x1du;
-    costumes_shown = false;
+    costumes_refused = "You need the same files";
     injected_count = 0u;
     mock.cbs.on_frame(&header, mock.cbs.user);
-    costumes_shown = true;
+    costumes_refused = NULL;
     CHECK(recomp_live_tv_mode() != RECOMP_LIVE_TV_WATCHING);
+    RecompLiveTvUiSnapshot snap;
+    recomp_live_tv_ui_snapshot(&snap);
+    CHECK(snap.show_notice && strcmp(snap.notice, "You need the same files") == 0);
     for (unsigned i = 0u; i < injected_count; ++i) CHECK(injected_packets[i][2] != 16u);
 }
 
@@ -1892,7 +1895,7 @@ int main(void)
     test_heartbeat_relogon_reconfirms_watch();
     test_waitlist_deferred_while_watch_pending();
     test_viewer_join_toast_cleared_on_lobby_exit_preserves_step_back();
-    test_unwatchable_christie();
+    test_unwatchable_fight();
     if (failures != 0) fprintf(stderr, "%d checks failed\n", failures);
     return failures == 0 ? 0 : 1;
 }

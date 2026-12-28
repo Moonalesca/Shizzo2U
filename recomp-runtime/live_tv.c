@@ -521,10 +521,11 @@ static bool header_shown(const RecompLiveTvFrame *frame)
     const uint8_t *picks;
     const uint32_t record = get32(frame->data + 0x14u);
     const unsigned fighters = header_picks(frame->data, &picks);
-    if (recomp_live_costumes_tv_show(picks, fighters, frame->data + record, frame->size - record)) return true;
+    const char *why = recomp_live_costumes_tv_show(picks, fighters, frame->data + record, frame->size - record);
+    if (why == NULL) return true;
     const bool on_lobby = guest_on_lobby_page();
     recomp_live_tv_leave();
-    tv_set_notice("You need the same Christie to watch this");
+    tv_set_notice(why);
     return_to_browser_after_watch(on_lobby);
     return false;
 }
