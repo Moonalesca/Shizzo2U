@@ -461,8 +461,16 @@ class ImportAndCliTests(unittest.TestCase):
             with patch.object(Path, "read_bytes", side_effect=PermissionError):
                 self.assertTrue(optional_discs._christie_current(self.root))
             current = hashlib.sha256(b"data").hexdigest()
+            command_list = christie_dir / "command_list.bin"
             for results in ("RESULTS", "RESULTS_DOA4"):
-                with patch.dict(getattr(import_christie, results), {"christie.bin": current}):
+                with patch.dict(getattr(import_christie, results), {"christie.bin": current}), \
+                        patch.dict(import_christie.RESULTS, {"command_list.bin": current}):
+                    # So is one with a missing or outdated command list, which online play compares too.
+                    command_list.unlink(missing_ok=True)
+                    self.assertIn("christie", optional_discs.missing_assets(self.root, "doa3"))
+                    command_list.write_bytes(b"old")
+                    self.assertIn("christie", optional_discs.missing_assets(self.root, "doa3"))
+                    command_list.write_bytes(b"data")
                     self.assertNotIn("christie", optional_discs.missing_assets(self.root, "doa3"))
 
             with patch("optional_discs.discover_discs", return_value={}):

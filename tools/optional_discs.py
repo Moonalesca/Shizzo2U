@@ -103,15 +103,20 @@ def _has_christie_core(root):
 
 
 def _christie_current(root):
-    """True when christie.bin is the one this version's importer writes."""
+    """True when christie.bin and command_list.bin are the ones this version's importer writes."""
     import import_christie
 
-    try:
-        data = (Path(root) / "private" / "christie" / "christie.bin").read_bytes()
-    except OSError:
-        return True  # the importer could not replace an unreadable file either
-    return hashlib.sha256(data).hexdigest() in (
-        import_christie.RESULTS["christie.bin"], import_christie.RESULTS_DOA4["christie.bin"])
+    for name in ("christie.bin", "command_list.bin"):
+        try:
+            data = (Path(root) / "private" / "christie" / name).read_bytes()
+        except FileNotFoundError:
+            return False
+        except OSError:
+            continue  # the importer could not replace an unreadable file either
+        if hashlib.sha256(data).hexdigest() not in (
+                import_christie.RESULTS[name], import_christie.RESULTS_DOA4.get(name)):
+            return False
+    return True
 
 
 def _has_christie(root):
