@@ -139,7 +139,8 @@ change splits them ([development.md](development.md)).
 Added costumes and Christie are not in the digest. A stock replacement
 (`r<id>.cat`) is in it when it sets its own bone lengths or asks for another
 joint blending than the disc's outfit, and so is any replacement of Christie's
-outfits. The two players of a session send each other hashes of theirs, never
+outfits, but only with the valid `r<id>.xpr` it needs to install: without one
+the game keeps the disc's outfit. The two players of a session send each other hashes of theirs, never
 the files, over the voice datagram (kind 4, first byte 2), before character
 select builds its list (`live_costumes.c`). Each builds it only once the other
 has confirmed it holds both lists; without that within five seconds the match
@@ -151,7 +152,8 @@ one of that fighter. A costume whose bone lengths differ from that stock one's
 needs both players to have it, since bones move the hit boxes; so does Christie,
 with the same files. A stand-in also drops the joint blending some stock
 costumes ask for (CAT tag 10), which the desync check would see; the note DOA TV
-viewers get names the fight's blending. A viewer without the players' Christie
+viewers get names the fight's blending, and a spectator in the room asks a
+fighter for it, and gets no fight in an added costume before it has that. A viewer without the players' Christie
 leaves the match with a message; a spectator in the room does not get that
 fight's records, until the fighter's list shows the same files for her.
 

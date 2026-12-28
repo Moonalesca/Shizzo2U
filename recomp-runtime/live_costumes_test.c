@@ -34,9 +34,18 @@ static RecompCostumeShare shared;
 static uint32_t their_revision = 9u;
 static char notice[200];
 static bool chat_open = true;
-static bool spectator;
+static bool spectator, both_here; /* both_here: with both of the fighters it watches */
+static uint32_t my_revision;
+static unsigned stale_helds;
 
 unsigned recomp_extra_costumes_units(const RecompCostumeUnit **units) { *units = mine; return mine_count; }
+static uint32_t their_blends[700];
+static bool swapping;
+unsigned recomp_extra_costumes_blends(const uint32_t **blends)
+{
+    *blends = their_blends;
+    return swapping ? 700u : 0u; /* only the other's are asked for */
+}
 void recomp_extra_costumes_share(const RecompCostumeShare *share) { shared = *share; unshared = false; }
 void recomp_extra_costumes_unshare(bool christie) { (void)christie; unshared = true; }
 bool recomp_extra_costumes_pin(unsigned character, unsigned id, RecompCostumePin *out)
@@ -109,31 +118,34 @@ unsigned recomp_live_transport_peers(uint32_t *virtual_inas, unsigned capacity)
 {
     if (!here || capacity == 0u) return 0u;
     virtual_inas[0] = THEM;
-    return 1u;
+    if (!both_here || capacity == 1u) return 1u;
+    virtual_inas[1] = THEM + 1u;
+    return 2u;
 }
 
 /* The other runner is this module over the other lists: asked for a part, it
    swaps them in and lets the module answer itself. */
 static uint8_t answer[RECOMP_LIVE_CONTENT_BYTES];
 static size_t answer_size;
-static bool swapping;
 bool recomp_live_transport_content_send(uint32_t virtual_ina, const uint8_t *data, size_t size)
 {
-    CHECK(virtual_ina == THEM && size <= RECOMP_LIVE_CONTENT_BYTES);
-    if (data[0] == 2u) {
+    CHECK((virtual_ina == THEM || (both_here && virtual_ina == THEM + 1u)) && size <= RECOMP_LIVE_CONTENT_BYTES);
+    if (data[0] == 1u || data[0] == 3u) memcpy(&my_revision, data + 2u, 4u);
+    if (data[0] == 2u || data[0] == 4u) {
         memcpy(answer, data, size);
         answer_size = size;
         return true;
     }
     if (data[0] == 3u) {
         /* Told this runner has the list; once theirs does too, it says so when asked. */
-        CHECK(size == 10u && memcmp(data + 6u, &their_revision, 4u) == 0);
+        CHECK(size == 10u);
+        if (memcmp(data + 6u, &their_revision, 4u) != 0) ++stale_helds;
         ++helds;
         if (data[1] == 0u || !confirming || !answering) return true;
         uint8_t held[10] = {3u, 0u};
         memcpy(held + 2u, &their_revision, 4u);
         memcpy(held + 6u, data + 2u, 4u);
-        content(THEM, held, sizeof held);
+        content(virtual_ina, held, sizeof held);
         return true;
     }
     ++asks;
@@ -150,16 +162,16 @@ bool recomp_live_transport_content_send(uint32_t virtual_ina, const uint8_t *dat
     memset(ask + 2u, 0, 4u);
     memcpy(ask + 2u, &their_revision, 4u);
     swapping = true;
-    content(THEM, ask, sizeof ask);
+    content(virtual_ina, ask, sizeof ask);
     swapping = false;
     memcpy(mine, kept, sizeof mine);
     mine_count = kept_count;
     memcpy(answer + 3u, &their_revision, 4u);
-    memcpy(answer + 7u, &their_christie, 8u);
+    if (answer[0] == 2u) memcpy(answer + 7u, &their_christie, 8u);
     uint8_t part[RECOMP_LIVE_CONTENT_BYTES];
     const size_t part_size = answer_size;
     memcpy(part, answer, part_size);
-    content(THEM, part, part_size);
+    content(virtual_ina, part, part_size);
     return true;
 }
 
@@ -185,6 +197,112 @@ static bool same_unit(const RecompCostumeUnit *a, const RecompCostumeUnit *b)
 {
     return a->hash == b->hash && a->bones == b->bones && a->hairs == b->hairs && a->character == b->character &&
         a->group == b->group && a->variants == b->variants && a->source == b->source;
+}
+
+/* One of the other's messages: a confirmation of this runner's list, a list of one outfit, or an ask. */
+enum { SAYS_HELD, SENDS_PART, ASKS };
+static void deliver(unsigned kind, uint32_t revision, uint64_t hash)
+{
+    if (kind == SENDS_PART) {
+        uint8_t part[15u + 18u] = {2u, 0u, 1u};
+        memcpy(part + 3u, &revision, 4u);
+        memcpy(part + 7u, &their_christie, 8u);
+        memcpy(part + 15u, &hash, 8u);
+        part[15u + 16u] = 1u;
+        content(THEM, part, sizeof part);
+        return;
+    }
+    uint8_t message[10] = {kind == ASKS ? 1u : 3u};
+    memcpy(message + 2u, &revision, 4u);
+    memcpy(message + 6u, &my_revision, 4u);
+    content(THEM, message, kind == ASKS ? 6u : sizeof message);
+}
+
+/* Late messages of an earlier run of the other runner, mixed in any order with its current
+   one's: the fighters agree in time, and never on the earlier run's list. */
+static void test_orders(void)
+{
+    enum { MESSAGES = 4, SETS = 2, COUNTS = MESSAGES + 1 }; /* how many of them came before Character Select */
+    theirs_count = 1u;
+    fill(theirs, 1u, 222u, RECOMP_COSTUME_SOURCE_DOA4);
+    for (unsigned run = 0u; run < SETS * COUNTS; ++run)
+        for (unsigned order = 0u; order < 256u; ++order) {
+            const unsigned set = run / COUNTS, count = run % COUNTS;
+            unsigned at[MESSAGES], used = 0u;
+            for (unsigned i = 0u; i < MESSAGES; ++i) used |= 1u << (at[i] = order >> 2u * i & 3u);
+            if (used != 15u) continue; /* not each once */
+            start();
+            answering = false;
+            recomp_live_costumes_tick(now);
+            for (unsigned i = 0u; i < count; ++i) {
+                const unsigned kind = at[i] == 3u ? (set == 0u ? SENDS_PART : SAYS_HELD) : at[i];
+                deliver(kind, at[i] == 3u ? their_revision + 1000u : their_revision, at[i] == 3u ? 111u : 222u);
+            }
+            answering = true;
+            const uint64_t before = now;
+            grid_hook(0x12u);
+            CHECK(now - before < 1500u && shared.count[0] == 1u && shared.units[0][0].hash == 222u);
+        }
+    /* Its next run has the same list, so the same revision, but not yet this runner's. */
+    start();
+    recomp_live_costumes_tick(now);
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    const unsigned said = helds;
+    deliver(ASKS, their_revision, 0u);
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    CHECK(helds == said + 1u);
+}
+
+/* A spectator in the room gets the joint blending of the fighters' outfits too, and no fight
+   in one of them before that. */
+static void test_spectator(void)
+{
+    enum { HEADER = 3u + 0x1du };
+    fill(theirs, UNITS, 1000u, RECOMP_COSTUME_SOURCE_DOA4);
+    theirs_count = UNITS;
+    for (unsigned i = 0u; i < 700u; ++i) their_blends[i] = 0x01000000u + i;
+    uint8_t header[HEADER] = {0u, 0u, 16u};
+    header[3u + 0x10u] = 2u;
+    header[3u + 0x18u] = 5u;
+    spectator = both_here = true;
+    start();
+    recomp_live_costumes_tick(now);
+    CHECK(shared.local == -1 && shared.count[0] == UNITS && shared.blends == NULL);
+    CHECK(filter(THEM, header, sizeof header)); /* two stock outfits */
+    header[3u + 0x19u] = 83u;
+    CHECK(!filter(THEM, header, sizeof header) && notice[0] == '\0');
+    asks = 0u;
+    drop_next = true;
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    CHECK(asks == 1u && shared.blends == NULL && !filter(THEM, header, sizeof header));
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    CHECK(asks == 4u && shared.blends != NULL); /* three parts, from one fighter */
+    if (shared.blends != NULL) CHECK(memcmp(shared.blends, their_blends, sizeof their_blends) == 0);
+    CHECK(filter(THEM, header, sizeof header));
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    CHECK(asks == 4u);
+    /* Parts that do not add up, or of another run's list. */
+    uint8_t bad[7u + 4u] = {4u, 0u, 1u};
+    memcpy(bad + 3u, &their_revision, 4u);
+    content(THEM, bad, sizeof bad - 1u);
+    bad[2] = 0u; content(THEM, bad, sizeof bad);
+    bad[2] = 200u; content(THEM, bad, sizeof bad);
+    bad[1] = 1u; bad[2] = 1u; content(THEM, bad, sizeof bad);
+    bad[1] = 0u; bad[2] = 2u; content(THEM, bad, sizeof bad);
+    content(THEM, bad, 3u);
+    CHECK(shared.blends != NULL && memcmp(shared.blends, their_blends, sizeof their_blends) == 0);
+    ++bad[3];
+    bad[2] = 1u;
+    content(THEM, bad, sizeof bad);
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    CHECK(asks > 4u);
+    spectator = both_here = false;
 }
 
 int main(void)
@@ -399,6 +517,13 @@ int main(void)
     start();
     recomp_live_costumes_tick(now);
     CHECK(!filter(THEM, header, sizeof header) && !filter(THEM, frame, sizeof frame));
+
+    CHECK(stale_helds == 0u);
+    their_christie = my_christie = 0u;
+    spectator = false;
+    test_orders();
+    CHECK(stale_helds != 0u);
+    test_spectator();
 
     if (failures == 0) printf("live costumes: ok\n");
     return failures == 0 ? 0 : 1;

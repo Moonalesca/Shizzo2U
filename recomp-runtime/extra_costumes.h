@@ -14,7 +14,7 @@ void recomp_extra_costumes_install(void);
 
 /* One installed outfit with its colors and hairstyles, as two players compare
    it: equal hash and shape is the same outfit, whatever its file name. */
-enum { RECOMP_COSTUME_STANDALONE = 0xffu };
+enum { RECOMP_COSTUME_STANDALONE = 0xffu, RECOMP_COSTUME_IDS = 25u * 48u /* the most a player can add */ };
 typedef struct RecompCostumeUnit {
     uint64_t hash;     /* of its files' contents */
     uint32_t bones;    /* recomp_mod_cat_bones */
@@ -27,6 +27,9 @@ typedef struct RecompCostumeUnit {
 
 /* What this player has installed. */
 unsigned recomp_extra_costumes_units(const RecompCostumeUnit **units);
+/* The joint blending (recomp_mod_cat_blends) of each costume in that list: every
+   unit's colors in turn, each with its hairstyles. */
+unsigned recomp_extra_costumes_blends(const uint32_t **blends);
 
 /* A Live match: both machines run both menus, and hash the costume IDs, so
    both build the same list from both players' outfits, in the same order. An
@@ -37,6 +40,8 @@ typedef struct RecompCostumeShare {
     const RecompCostumeUnit *units[2];
     unsigned count[2];
     int local;                /* 0 or 1, or -1 for a spectator */
+    const uint32_t *blends;   /* a spectator's: the first player's recomp_extra_costumes_blends,
+                                 RECOMP_COSTUME_IDS of them, or NULL */
     bool christie;
 } RecompCostumeShare;
 void recomp_extra_costumes_share(const RecompCostumeShare *share);

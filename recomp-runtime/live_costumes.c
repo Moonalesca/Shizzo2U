@@ -18,20 +18,25 @@
      ask   [1][part][asker's revision u32]
      part  [2][part][parts][revision u32][Christie's digest u64][units]
      held  [3][answer wanted][sender's revision u32][the revision it holds whole u32]
-   A unit is 18 bytes. The sender's revision tells the other player that its
-   copy of the sender's list is from an earlier run. */
+     blend [4][part][parts][revision u32][joint blending u32 of each costume in the list]
+   A spectator asks for the last, with BLENDS_ASK on the part, since a stand-in
+   for an outfit both fighters have moves as theirs. A unit is 18 bytes. The
+   sender's revision tells the other player that its copy of the sender's list
+   is from an earlier run. */
 enum {
-    ASK = 1u, PART = 2u, HELD = 3u, ASK_BYTES = 6u, HELD_BYTES = 10u, PART_HEAD = 15u, UNIT_BYTES = 18u,
+    ASK = 1u, PART = 2u, HELD = 3u, BLENDS = 4u, ASK_BYTES = 6u, HELD_BYTES = 10u, PART_HEAD = 15u, UNIT_BYTES = 18u,
     PIN_BYTES = 6u + UNIT_BYTES, /* the first ID, the picked one and its joint blending, before the unit */
     PART_UNITS = (RECOMP_LIVE_CONTENT_BYTES - PART_HEAD) / UNIT_BYTES,
     CHARACTERS = 25u, MAX_UNITS = CHARACTERS * RECOMP_EXTRA_COSTUME_SLOTS,
     MAX_PARTS = (MAX_UNITS + PART_UNITS - 1u) / PART_UNITS,
+    BLENDS_ASK = 0x80u, BLENDS_HEAD = 7u, PART_BLENDS = (RECOMP_LIVE_CONTENT_BYTES - BLENDS_HEAD) / 4u,
+    MAX_BLEND_PARTS = (RECOMP_COSTUME_IDS + PART_BLENDS - 1u) / PART_BLENDS,
     PEERS = 8u, ASK_AGAIN_MS = 250u, SELECT_WAIT_MS = 5000u, STOP_AGAIN_MS = 500u,
     ONLINE_SELECT = 0x12u, CHRISTIE = 20u, LOBBY_ROLE = 1u, PLAYER_LEFT = 6u,
     /* A type-16 record's subtypes: the two headers and two frames. */
     HEADER_SINGLE = 2u, HEADER_TAG = 3u, FRAME_SINGLE = 4u, FRAME_TAG = 5u, FIGHT_END = 10u,
 };
-_Static_assert(MAX_PARTS <= 32u, "a part has a bit");
+_Static_assert(MAX_PARTS <= 32u && MAX_BLEND_PARTS <= 8u, "a part has a bit");
 _Static_assert(9u + 4u * PIN_BYTES <= RECOMP_LIVE_COSTUMES_NOTE, "a note names four fighters' outfits");
 
 typedef struct Peer {
@@ -43,15 +48,18 @@ typedef struct Peer {
     uint16_t count;
     uint64_t asked_ms;
     bool holds_mine;   /* it said it has this player's whole list */
+    uint32_t held_by;  /* its revision when it said so */
+    uint8_t blends_got, blend_parts; /* as got and parts */
     bool told;
     RecompCostumeUnit units[MAX_UNITS];
+    uint32_t blends[RECOMP_COSTUME_IDS];
 } Peer;
 
 static Peer peers[PEERS];
 static uint64_t my_christie;
 static uint32_t my_revision;
 static bool online, matched; /* the game's lists are a match's, not this player's */
-static uint32_t shown[4];    /* the fighters and revisions a spectator's list is for */
+static uint32_t shown[5];    /* a spectator's list: its fighters, their revisions, and 1 with their blending */
 static uint32_t blocked[2];  /* the watched fighters whose fight needs a Christie this player lacks */
 static uint32_t stopping;    /* the opponent of a match that must stop, until the game drops them */
 static uint64_t stop_sent_ms;
@@ -87,11 +95,18 @@ static bool whole(const Peer *peer)
     return peer->parts != 0u && peer->got == (uint32_t)((1ull << peer->parts) - 1u);
 }
 
+static bool blended(const Peer *peer)
+{
+    return peer->blend_parts != 0u && peer->blends_got == (1u << peer->blend_parts) - 1u;
+}
+
+/* Asks for the next part of its list, then of its blending. */
 static void ask(Peer *peer, uint64_t now)
 {
+    const uint32_t got = whole(peer) ? peer->blends_got : peer->got;
     unsigned part = 0u;
-    while (peer->got >> part & 1u) ++part;
-    uint8_t message[ASK_BYTES] = {ASK, (uint8_t)part};
+    while (got >> part & 1u) ++part;
+    uint8_t message[ASK_BYTES] = {ASK, (uint8_t)(whole(peer) ? BLENDS_ASK + part : part)};
     put32(message + 2u, my_revision);
     peer->asked_ms = now;
     (void)recomp_live_transport_content_send(peer->ina, message, sizeof message);
@@ -106,8 +121,25 @@ static void say_held(const Peer *peer, bool want_answer)
     (void)recomp_live_transport_content_send(peer->ina, message, sizeof message);
 }
 
+static size_t write_blends(unsigned part, uint8_t *out)
+{
+    const uint32_t *blends;
+    const unsigned count = recomp_extra_costumes_blends(&blends);
+    const unsigned parts = count == 0u ? 1u : (count + PART_BLENDS - 1u) / PART_BLENDS;
+    if (part >= parts) return 0u;
+    out[0] = BLENDS;
+    out[1] = (uint8_t)part;
+    out[2] = (uint8_t)parts;
+    put32(out + 3u, my_revision);
+    size_t size = BLENDS_HEAD;
+    for (unsigned i = part * PART_BLENDS; i < count && i < (part + 1u) * PART_BLENDS; ++i, size += 4u)
+        put32(out + size, blends[i]);
+    return size;
+}
+
 static size_t write_part(unsigned part, uint8_t *out)
 {
+    if (part >= BLENDS_ASK) return write_blends(part - BLENDS_ASK, out);
     const RecompCostumeUnit *units;
     const unsigned count = recomp_extra_costumes_units(&units);
     const unsigned parts = count == 0u ? 1u : (count + PART_UNITS - 1u) / PART_UNITS;
@@ -154,21 +186,42 @@ static void take_part(Peer *peer, const uint8_t *data, size_t size)
     say_held(peer, true);
 }
 
+static void take_blends(Peer *peer, const uint8_t *data, size_t size)
+{
+    const size_t count = (size - BLENDS_HEAD) / 4u;
+    const unsigned part = data[1], parts = data[2];
+    if ((size - BLENDS_HEAD) % 4u != 0u || parts == 0u || parts > MAX_BLEND_PARTS || part >= parts ||
+        (part + 1u < parts && count != PART_BLENDS) || part * PART_BLENDS + count > RECOMP_COSTUME_IDS)
+        return;
+    if (peer->parts != 0u && peer->revision != get32(data + 3u)) restart(peer);
+    if (!whole(peer)) return; /* asked for again after the list */
+    if (peer->blend_parts != parts) peer->blends_got = 0u;
+    if (peer->blends_got >> part & 1u) return;
+    peer->blend_parts = (uint8_t)parts;
+    peer->blends_got |= (uint8_t)(1u << part);
+    for (size_t i = 0u; i < count; ++i) peer->blends[part * PART_BLENDS + i] = get32(data + BLENDS_HEAD + 4u * i);
+    if (!blended(peer)) ask(peer, netplay_now_ms());
+}
+
 static void on_content(uint32_t ina, const uint8_t *data, size_t size)
 {
     if (!online) return;
     Peer *peer = peer_of(ina);
     if (size == ASK_BYTES && data[0] == ASK) {
         if (peer != NULL && peer->parts != 0u && peer->revision != get32(data + 2u)) restart(peer);
+        if (peer != NULL && data[1] < BLENDS_ASK) peer->holds_mine = false; /* another run of it, with the same list */
         uint8_t message[RECOMP_LIVE_CONTENT_BYTES];
         const size_t length = write_part(data[1], message);
         if (length != 0u) (void)recomp_live_transport_content_send(ina, message, length);
     } else if (size == HELD_BYTES && data[0] == HELD && peer != NULL) {
         if (peer->parts != 0u && peer->revision != get32(data + 2u)) restart(peer);
         peer->holds_mine = get32(data + 6u) == my_revision;
+        peer->held_by = get32(data + 2u);
         if (data[1] != 0u && whole(peer)) say_held(peer, false);
     } else if (size >= PART_HEAD && data[0] == PART && peer != NULL) {
         take_part(peer, data, size);
+    } else if (size >= BLENDS_HEAD && data[0] == BLENDS && peer != NULL) {
+        take_blends(peer, data, size);
     }
 }
 
@@ -185,8 +238,12 @@ static void restore(void)
     recomp_extra_costumes_unshare(recomp_christie_enabled());
 }
 
-/* Each has the other's whole list, and this player knows both do. */
-static bool agreed(const Peer *peer) { return peer != NULL && whole(peer) && peer->holds_mine; }
+/* Each has the other's whole list, and this player knows both do. A late part
+   may be from an earlier run than the word was: the list must be that run's. */
+static bool agreed(const Peer *peer)
+{
+    return peer != NULL && whole(peer) && peer->holds_mine && peer->held_by == peer->revision;
+}
 
 /* The match ends as when the opponent's connection drops (finishLiveSession).
    Word to the host is one datagram that may be lost, so it goes again until
@@ -270,11 +327,11 @@ static void follow_fighters(void)
     if (!spectating(pair)) return;
     const Peer *first = peer_of(pair[0]), *second = peer_of(pair[1]);
     if (first == NULL || second == NULL || !whole(first) || !whole(second)) return;
-    const uint32_t now[4] = {pair[0], pair[1], first->revision, second->revision};
+    const uint32_t now[5] = {pair[0], pair[1], first->revision, second->revision, blended(first)};
     if (matched && memcmp(shown, now, sizeof shown) == 0) return;
     const bool christie = same_christie(first) && same_christie(second);
     const RecompCostumeShare share = {.units = {first->units, second->units}, .count = {first->count, second->count},
-        .local = -1, .christie = christie};
+        .local = -1, .blends = blended(first) ? first->blends : NULL, .christie = christie};
     recomp_christie_set_matched(christie);
     recomp_extra_costumes_share(&share);
     matched = true;
@@ -335,6 +392,10 @@ void recomp_live_costumes_tick(uint64_t now_ms)
     if (!online) return;
     uint32_t present[PEERS];
     const unsigned count = recomp_live_transport_peers(present, PEERS);
+    RecompGameLiveScreen screen;
+    recomp_game_live_screen(&screen);
+    uint32_t pair[2];
+    const bool watching = screen.session_players != 0u && spectating(pair);
     for (unsigned i = 0u; i < PEERS; ++i) {
         bool here = false;
         for (unsigned k = 0u; k < count; ++k) here |= present[k] == peers[i].ina;
@@ -355,11 +416,10 @@ void recomp_live_costumes_tick(uint64_t now_ms)
             continue;
         }
         peer->asked_ms = now_ms;
-        if (!peer->holds_mine) say_held(peer, true);
+        if (!agreed(peer)) say_held(peer, true);
+        if (watching && peer->ina == pair[0] && !blended(peer)) ask(peer, now_ms);
         if (!peer->told) peer->told = tell(peer);
     }
-    RecompGameLiveScreen screen;
-    recomp_game_live_screen(&screen);
     if (stopping != 0u) {
         if (screen.match_role <= LOBBY_ROLE) stopping = 0u; /* the match is over some other way */
         else stop_match(now_ms);
@@ -372,6 +432,13 @@ static bool has_christie(const uint8_t *picks, unsigned fighters)
 {
     for (unsigned i = 0u; i < fighters; ++i)
         if (picks[2u * i] == CHRISTIE) return true;
+    return false;
+}
+
+static bool has_extra(const uint8_t *picks, unsigned fighters)
+{
+    for (unsigned i = 0u; i < fighters; ++i)
+        if (picks[2u * i + 1u] >= RECOMP_EXTRA_COSTUME_FIRST) return true;
     return false;
 }
 
@@ -396,6 +463,10 @@ static bool on_guest(uint32_t ina, const uint8_t *data, size_t size)
         const bool lacks = size >= PICKS + 2u * fighters && has_christie(data + PICKS, fighters) &&
             (peer == NULL || !whole(peer) || !same_christie(peer));
         *held = lacks ? ina : 0u;
+        /* An extra outfit's ID means nothing before the fighters' lists and blending are here. */
+        if (!lacks && size >= PICKS + 2u * fighters && has_extra(data + PICKS, fighters) &&
+            (memcmp(shown, pair, sizeof pair) != 0 || shown[4] == 0u))
+            return false;
     }
     if (*held != ina) return true;
     /* Every record it holds back, so the message stays up as long as the empty screen. */

@@ -432,6 +432,32 @@ static void test_share(void)
     recomp_extra_costumes_show_pins(pins, 3u, false);
     CHECK(WORD(WORD(PAIRS_AT) + (80u + 40u) * 4u) == shared_pair);
     CHECK(call(0x11e490u, CHARACTER, 127u, 0x90u) == 2u && call(0x11e490u, CHARACTER, 120u, 0x90u) == 20u);
+    /* A spectator in the room without an outfit both fighters have: their joint blending on its
+       stand-in, and its own files' where it has them. */
+    const uint32_t *own_blends;
+    CHECK(recomp_extra_costumes_blends(&own_blends) == 10u && own_blends[0] == 0x0202u && own_blends[9] == 0x0202u);
+    const uint32_t blends[RECOMP_COSTUME_IDS] = {[0] = 0x0404u, [5] = 0x0303u, [6] = 0x0505u}; /* 03's five, then theirs[1], theirs[2] */
+    RecompCostumeShare watched = {.units = {theirs, theirs}, .count = {THEIRS, THEIRS}, .local = -1, .blends = blends};
+    recomp_extra_costumes_share(&watched);
+    CHECK(recomp_extra_costumes_pin(CHARACTER, 85u, &pin) && pin.unit.hash == 11u && pin.blends == 0x0303u);
+    (void)call(0x5c240u, 1u, CHARACTER, 85u);
+    CHECK(WORD(0x00850714u) == 0x0303u);
+    (void)call(0x5c240u, 1u, CHARACTER, 86u);
+    CHECK(WORD(0x00850714u) == 0x0505u);
+    (void)call(0x5c240u, 1u, CHARACTER, 80u);
+    CHECK(WORD(0x00850714u) == 0x0101u);
+    ram[KEEP + 2u] = CHARACTER; ram[KEEP + 3u] = 85u;
+    watched.blends = NULL; /* not here yet */
+    recomp_extra_costumes_share(&watched);
+    CHECK(ram[KEEP + 3u] == 0xfeu);
+    (void)call(0x5c240u, 1u, CHARACTER, 85u);
+    CHECK(WORD(0x00850714u) == 0u);
+    /* An outfit only one of them has goes without for all three. */
+    watched.blends = blends;
+    watched.count[1] = 1u;
+    recomp_extra_costumes_share(&watched);
+    (void)call(0x5c240u, 1u, CHARACTER, 85u);
+    CHECK(WORD(0x00850714u) == 0u);
     /* An outfit the other player lacks needs its stand-in's bones: a replaced stock outfit's
        are the replacement's (r02 on Cos. 3), and the first outfit stands in for a new line. */
     CHECK(offered(0u, 2u, 5u) && !offered(0u, 2u, 0u));
