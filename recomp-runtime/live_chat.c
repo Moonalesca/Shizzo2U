@@ -150,6 +150,24 @@ void recomp_live_chat_receive(const uint8_t kid[8], uint64_t xuid, const char *g
     unlock();
 }
 
+bool recomp_live_chat_notice(const char *text, uint64_t now_ms)
+{
+    lock();
+    const bool shown = chat.active && !chat.hidden && placement != RECOMP_LIVE_CHAT_OFF;
+    /* A retried notice moves to the end: only the last few messages are drawn. */
+    uint32_t kept = 0u;
+    for (uint32_t i = 0u; i < chat.count; ++i) {
+        const RecompLiveChatMessage *msg = &chat.messages[(chat.head + i) % RECOMP_LIVE_CHAT_HISTORY];
+        if (msg->xuid == 0u && strcmp(msg->text, text) == 0) continue;
+        if (kept != i) chat.messages[(chat.head + kept) % RECOMP_LIVE_CHAT_HISTORY] = *msg;
+        ++kept;
+    }
+    chat.count = kept;
+    if (chat.active) push_message_locked(0u, "GAME", text, now_ms);
+    unlock();
+    return shown;
+}
+
 bool recomp_live_chat_submit(const char *text, uint64_t now_ms)
 {
     char clean[RECOMP_LIVE_CHAT_TEXT_MAX + 1];

@@ -6,6 +6,7 @@
 #include "kernel_abi.h"
 #include "live_backend.h"
 #include "live_client.h"
+#include "live_costumes.h"
 #include "live_session.h"
 #include "live_transport.h"
 #include "live_tv.h"
@@ -54,6 +55,22 @@ uint8_t *recomp_memory(uint32_t address, size_t width)
 uint32_t *recomp_memory_u32_checked(uint32_t address)
 {
     return (uint32_t *)(void *)recomp_memory(address, sizeof(uint32_t));
+}
+
+/* The note on a header's costumes: published after the record, read before it. */
+static const char *costumes_refused;
+static size_t costumes_note_size;
+size_t recomp_live_costumes_tv_note(const uint8_t *picks, unsigned fighters, uint8_t out[RECOMP_LIVE_COSTUMES_NOTE])
+{
+    (void)picks;
+    memset(out, 0xc5, 3u);
+    return fighters == 2u ? 3u : 0u;
+}
+const char *recomp_live_costumes_tv_show(const uint8_t *picks, unsigned fighters, const uint8_t *note, size_t size)
+{
+    (void)picks; (void)fighters; (void)note;
+    costumes_note_size = size;
+    return costumes_refused;
 }
 
 static unsigned guest_join_calls;
@@ -1039,10 +1056,11 @@ static void test_join_after_match_and_lobby_exit_freeze(void)
     memset(&header_frame, 0, sizeof header_frame);
     memcpy(header_frame.kid, mock.rows[0].session.id.kid, 8u);
     header_frame.stream_kind = RECOMP_LIVE_TV_STREAM_HEADER;
-    header_frame.size = 0x1du;
+    header_frame.size = 0x1du + 5u; /* the record, then its costumes note */
     header_frame.data[0x10] = 2u;
     header_frame.data[0x14] = 0x1du;
     mock.cbs.on_frame(&header_frame, mock.cbs.user);
+    CHECK(costumes_note_size == 5u);
     injected_count = 0u;
     mock.cbs.on_frame(&end_frame, mock.cbs.user);
     CHECK(injected_count == 1u && injected_packets[0][2] == 8u && injected_packets[0][12] == 1u);
@@ -1832,6 +1850,33 @@ static void test_viewer_join_toast_cleared_on_lobby_exit_preserves_step_back(voi
     CHECK(snap.show_notice && strstr(snap.notice, "step back") != NULL);
 }
 
+/* A fight with a Christie or an outfit this viewer lacks ends the watch, and says so. */
+static void test_unwatchable_fight(void)
+{
+    reset_all();
+    const uint8_t kid[8] = {1u};
+    memcpy(mock.next_status.kid, kid, 8u);
+    CHECK(recomp_live_tv_watch_kid(kid));
+    recomp_live_tv_tick(100u);
+    CHECK(recomp_live_tv_mode() == RECOMP_LIVE_TV_WATCHING);
+    RecompLiveTvFrame header;
+    memset(&header, 0, sizeof header);
+    memcpy(header.kid, kid, 8u);
+    header.stream_kind = RECOMP_LIVE_TV_STREAM_HEADER;
+    header.size = 0x1du;
+    header.data[0x10] = 2u;
+    header.data[0x14] = 0x1du;
+    costumes_refused = "You need the same files";
+    injected_count = 0u;
+    mock.cbs.on_frame(&header, mock.cbs.user);
+    costumes_refused = NULL;
+    CHECK(recomp_live_tv_mode() != RECOMP_LIVE_TV_WATCHING);
+    RecompLiveTvUiSnapshot snap;
+    recomp_live_tv_ui_snapshot(&snap);
+    CHECK(snap.show_notice && strcmp(snap.notice, "You need the same files") == 0);
+    for (unsigned i = 0u; i < injected_count; ++i) CHECK(injected_packets[i][2] != 16u);
+}
+
 int main(void)
 {
     test_shadow_datagrams_and_roster();
@@ -1850,6 +1895,7 @@ int main(void)
     test_heartbeat_relogon_reconfirms_watch();
     test_waitlist_deferred_while_watch_pending();
     test_viewer_join_toast_cleared_on_lobby_exit_preserves_step_back();
+    test_unwatchable_fight();
     if (failures != 0) fprintf(stderr, "%d checks failed\n", failures);
     return failures == 0 ? 0 : 1;
 }
