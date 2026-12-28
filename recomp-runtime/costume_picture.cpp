@@ -998,10 +998,9 @@ void recomp_costume_picture_want(unsigned side, const uint32_t *keys, unsigned c
     State &s = state();
     if (side >= std::size(s.wanted)) return;
     count = keys != nullptr ? std::min<unsigned>(count, RECOMP_COSTUME_PICTURE_WANTED) : 0u;
-    /* Only this thread changes the lists, so it reads them without the lock. */
-    if (std::equal(keys, keys + count, s.wanted[side].begin(), s.wanted[side].end())) return;
     {
         const std::lock_guard<std::mutex> guard(s.lock);
+        if (std::equal(keys, keys + count, s.wanted[side].begin(), s.wanted[side].end())) return;
         s.wanted[side].assign(keys, keys + count);
         for (const uint32_t key : s.wanted[side]) {
             if (key == 0u) continue;
@@ -1050,5 +1049,6 @@ void recomp_costume_picture_shutdown(void)
     }
     s.wake.notify_one();
     s.worker.join();
+    const std::lock_guard<std::mutex> guard(s.lock);
     for (auto &keys : s.wanted) keys.clear(); /* so the same list starts the thread again */
 }
