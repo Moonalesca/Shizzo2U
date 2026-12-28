@@ -10,6 +10,7 @@
 #include "dsound_buffer_adapter.h"
 #include "dsound_stream_adapter.h"
 #include "fiber_adapter.h"
+#include "game_state.h"
 #include "guest_snapshot.h"
 #include "host_time.h"
 #include "input_adapter.h"
@@ -494,6 +495,8 @@ int main(int argc, char **argv)
     recomp_netplay_session_set_delay_choice(choices[RECOMP_PC_NETPLAY_DELAY]);
     recomp_netplay_stats_set_enabled(choices[RECOMP_PC_NETPLAY_STATS] == 1u);
     recomp_input_adapter_reset();
+    recomp_input_host_set_pad_rebind_predicate(
+        [] { return recomp_game_in_active_fight() && !recomp_quit_prompt_open(); });
     recomp_input_adapter_set_source(sampleInput);
     if (!scriptedInputOnly) recomp_input_adapter_set_feedback_sink(recomp_netplay_session_set_vibration);
     recomp_d3d_present_hook = onSwap;
