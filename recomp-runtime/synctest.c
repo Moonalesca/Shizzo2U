@@ -378,24 +378,26 @@ bool recomp_rollback_ring_init(size_t frames)
     /* A second session in one process replaces the first one's ring. */
     for (size_t i = 0u; ring != NULL && i < ring_size; ++i) free_snapshot(&ring[i]);
     free(ring);
-    ring_size = frames + 1u;
-    ring = calloc(ring_size, sizeof *ring);
+    recomp_snapshots_free(&ring_ram);
+    /* Running out of memory below must not leave the old counts over no ring. */
+    ring_size = ring_newest = ring_count = 0u;
+    ring = calloc(frames + 1u, sizeof *ring);
     if (ring == NULL) return false;
-    for (size_t i = 0u; i < ring_size; ++i) {
+    for (size_t i = 0u; i <= frames; ++i) {
         if (allocate_snapshot(&ring[i])) continue;
         for (size_t j = 0u; j <= i; ++j) free_snapshot(&ring[j]);
         free(ring);
         ring = NULL;
         return false;
     }
-    recomp_snapshots_free(&ring_ram);
-    ring_newest = ring_count = 0u;
+    ring_size = frames + 1u;
     ring_layout_changed = ring_ram_reset_due = false;
     return true;
 }
 
 bool recomp_rollback_ring_save(uint32_t frame)
 {
+    if (ring == NULL) return false;
     bool saved = true;
     if (ram_live != NULL) {
         if (ring_ram.ram == NULL) {

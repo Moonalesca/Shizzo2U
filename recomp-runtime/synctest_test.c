@@ -392,11 +392,13 @@ int main(void)
     huge.size = SIZE_MAX / 2u;
     recomp_synctest_set_modules(&huge, 1u);
     check("a ring without memory refuses", !recomp_rollback_ring_init(3u));
+    check("a refused ring forgets the last session", !recomp_rollback_ring_load(10u));
+    check("a refused ring refuses saves", !recomp_rollback_ring_save(11u));
     recomp_synctest_set_modules(modules, 1u);
     check("a ring after a refused one", recomp_rollback_ring_init(3u) && recomp_rollback_ring_save(40u));
 
     const RecompSyncTestModule owned = {
-        "owned", sizeof world, world_save, world_restore, NULL, NULL, false, world_release};
+        "owned", sizeof world, world_save, world_restore, NULL, NULL, false, world_release, NULL};
     recomp_synctest_set_modules(&owned, 1u);
     check("owned ring", recomp_rollback_ring_init(1u));
     for (uint32_t frame = 0u; frame < 3u; ++frame)
@@ -479,8 +481,8 @@ int main(void)
         recomp_synctest_module_count() > 0u &&
         recomp_synctest_module_count() < RECOMP_SYNCTEST_MAX_MODULES);
 
-    // SyncTest-only: lens-flare visibility arrays (0xe5d728, 0xe5d748) are masked/ignored,
-    // and SyncTest rewind resets costume_inject's present cache while rollback does not.
+    // SyncTest-only: lens-flare visibility arrays (0xe5d728, 0xe5d748) are masked/ignored.
+    // SyncTest and rollback rewinds both reset costume_inject's present cache.
     {
         uint8_t *flare_ram = malloc(0x00e60000u);
         check("flare ram allocated", flare_ram != NULL);
@@ -508,7 +510,7 @@ int main(void)
         check("rollback default ring init", recomp_rollback_ring_init(2u));
         check("rollback default ring save", recomp_rollback_ring_save(1u));
         check("rollback default ring load", recomp_rollback_ring_load(1u));
-        check("rollback rewind does not reset costume present cache", costume_cache_resets == 0u);
+        check("rollback rewind resets costume present cache", costume_cache_resets == 1u);
     }
 
     if (failures != 0) return 1;
