@@ -165,7 +165,8 @@ static bool env_default_on(int *cache, const char *name)
 
 static bool chest_placement_enabled(void) { static int on = -1; return env_default_on(&on, "RECOMP_CHEST_PLACE"); }
 static bool neck_follow_enabled(void) { static int on = -1; return env_default_on(&on, "RECOMP_NECK_FOLLOW"); }
-static bool skirt_physics_enabled(void) { static int on = -1; return env_default_on(&on, "RECOMP_SKIRT_PHYSICS"); }
+/* The costume pictures pose suits on their own thread, beside the game. */
+static bool skirt_physics_enabled(void) { static _Thread_local int on = -1; return env_default_on(&on, "RECOMP_SKIRT_PHYSICS"); }
 
 static bool chest_to_head(RecompCostumeAsset *a, float out[16])
 {
@@ -221,7 +222,7 @@ static void doax_bank(const RecompCostumeAsset *a,
                 continue;
             }
             recomp_costume_mat_mul(a->relative[relative], b[parent], b[bone]);
-            static int neck = -1;
+            static _Thread_local int neck = -1;
             if (neck < 0) { const char *t = getenv("RECOMP_COSTUME_NECK"); neck = t ? atoi(t) : 50; }
             if (extra >= 0 && a->relative_parent[extra] < 15u && neck > 0) {
                 float carried[16], mid[16];

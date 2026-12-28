@@ -285,8 +285,9 @@ own morph-driven bare hands so stock gloves, hand armor and wrist bands do not
 show.
 
 - **Offline Character Select.** Press **Down** from the last costume or
-  **Up** from the first to open the swimsuit list. Use **Up / Down** to
-  browse and **A** to pick. On the **DOAXBV** row, press **A** again to
+  **Up** from the first to open the costume browser. It shows small pictures
+  of every costume, one group at a time: **LT / RT** changes group, a held
+  direction scrolls and **A** picks. On the **DOAXBV** row, press **A** again to
   confirm, **X** to reopen the list or **Y** for a random suit.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
