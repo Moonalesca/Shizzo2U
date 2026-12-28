@@ -1355,6 +1355,20 @@ static void test_fighters(void)
     set_slot_count(2u);
     set_lockstep_pair(second, first);
     CHECK(recomp_game_live_fighters(pair) && pair[0] == first_ina && pair[1] == second_ina);
+    /* Player 0's side: the lockstep's copy while it names the pair, else the session's. */
+    uint32_t side[2] = {0u, 0u};
+    *recomp_memory_u32(0x00f1a1a4u) = 1u;
+    CHECK(recomp_game_live_sides(side) && side[0] == first_ina && side[1] == second_ina);
+    *recomp_memory_u32(0x00f1a1a4u) = 0u;
+    CHECK(recomp_game_live_sides(side) && side[0] == second_ina && side[1] == first_ina);
+    *recomp_memory(LOCKSTEP_FLAGS, 1u) = 0u;
+    *recomp_memory(0x00f09754u, 1u) = 8u;
+    CHECK(recomp_game_live_sides(side) && side[0] == second_ina && side[1] == first_ina);
+    *recomp_memory(0x00f09754u, 1u) = 0u;
+    CHECK(recomp_game_live_sides(side) && side[0] == first_ina && side[1] == second_ina);
+    set_slot_count(1u);
+    CHECK(!recomp_game_live_sides(side));
+    set_slot_count(2u);
     /* No participant yet, though a record has no XUID either. */
     set_member(RECORD_B, 0u, second_ina, false);
     set_lockstep_pair(0u, first);

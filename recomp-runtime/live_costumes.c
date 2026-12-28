@@ -2,6 +2,8 @@
 #include "live_costumes.h"
 
 #include "christie.h"
+#include "costume_inject.h"
+#include "costume_menu.h"
 #include "extra_costumes.h"
 #include "game_state.h"
 #include "host_time.h"
@@ -21,18 +23,22 @@
      part  [2][part][parts][revision u32][Christie's digest u64][units]
      held  [3][answer wanted][sender's revision u32][the revision it holds whole u32]
      blend [4][part][parts][revision u32][joint blending u32 of each costume in the list]
+     suits [5][the DOAXBV swimsuit i16 each girl of the sender's wears, 0 or less for none]
    A spectator asks for the last, with BLENDS_ASK on the part, since a stand-in
    for an outfit both fighters have moves as theirs. A unit is 18 bytes. The
    sender's revision tells the other player that its copy of the sender's list
-   is from an earlier run. */
+   is from an earlier run. Swimsuits are only drawn, so they may differ between
+   players at any time: they go to everyone on each change, and again every
+   second in case one was lost. */
 enum {
-    ASK = 1u, PART = 2u, HELD = 3u, BLENDS = 4u, ASK_BYTES = 6u, HELD_BYTES = 10u, PART_HEAD = 15u, UNIT_BYTES = 18u,
+    ASK = 1u, PART = 2u, HELD = 3u, BLENDS = 4u, SUITS = 5u, ASK_BYTES = 6u, HELD_BYTES = 10u, PART_HEAD = 15u, UNIT_BYTES = 18u,
     PIN_BYTES = 6u + UNIT_BYTES, /* the first ID, the picked one and its joint blending, before the unit */
     PART_UNITS = (RECOMP_LIVE_CONTENT_BYTES - PART_HEAD) / UNIT_BYTES,
     CHARACTERS = 25u, MAX_UNITS = CHARACTERS * RECOMP_EXTRA_COSTUME_SLOTS,
     MAX_PARTS = (MAX_UNITS + PART_UNITS - 1u) / PART_UNITS,
     BLENDS_ASK = 0x80u, BLENDS_HEAD = 7u, PART_BLENDS = (RECOMP_LIVE_CONTENT_BYTES - BLENDS_HEAD) / 4u,
     MAX_BLEND_PARTS = (RECOMP_COSTUME_IDS + PART_BLENDS - 1u) / PART_BLENDS,
+    SUITS_BYTES = 1u + 2u * RECOMP_COSTUME_GIRLS, SUITS_AGAIN_MS = 1000u,
     PEERS = 8u, ASK_AGAIN_MS = 250u, SELECT_WAIT_MS = 5000u, STOP_AGAIN_MS = 500u,
     /* What a fight's end (0xd1280) calls until the room's next pair is set: whether players are
        still leaving, then the host's part of the change, or the wait for it. */
@@ -56,6 +62,7 @@ typedef struct Peer {
     uint32_t held_by;  /* its revision when it said so */
     uint8_t blends_got, blend_parts; /* as got and parts */
     bool told;
+    int16_t suits[RECOMP_COSTUME_GIRLS];
     RecompCostumeUnit units[MAX_UNITS];
     uint32_t blends[RECOMP_COSTUME_IDS];
 } Peer;
@@ -69,6 +76,9 @@ static uint32_t blocked[2];  /* the watched fighters whose fight needs files thi
 static const char *blocked_why[2];
 static uint32_t stopping;    /* the opponent of a match that must stop, until the game drops them */
 static uint64_t stop_sent_ms;
+static int16_t my_suits[RECOMP_COSTUME_GIRLS]; /* this player's swimsuits, whichever side they fight on */
+static int suit_side;        /* theirs: 0 or 1, RECOMP_COSTUME_TEAMS as a spectator, -1 out of a fight's pair */
+static uint64_t suits_sent_ms;
 
 static void put_unit(uint8_t out[UNIT_BYTES], const RecompCostumeUnit *unit)
 {
@@ -229,6 +239,9 @@ static void on_content(uint32_t ina, const uint8_t *data, size_t size)
         take_part(peer, data, size);
     } else if (size >= BLENDS_HEAD && data[0] == BLENDS && peer != NULL) {
         take_blends(peer, data, size);
+    } else if (size == SUITS_BYTES && data[0] == SUITS && peer != NULL) {
+        for (unsigned g = 0u; g < RECOMP_COSTUME_GIRLS; ++g)
+            peer->suits[g] = (int16_t)(data[1u + 2u * g] | data[2u + 2u * g] << 8);
     }
 }
 
@@ -404,6 +417,60 @@ static void end_unseen_fight(void)
     if (recomp_runtime.registers.eax == 0u) kernel_call_guest(NEXT_PAIR, NULL, 0u);
 }
 
+static void forget_suits(void)
+{
+    if (suit_side == -1) return;
+    suit_side = -1;
+    recomp_costume_menu_set_editable(-1);
+    recomp_costume_menu_reset_selection();
+}
+
+/* Each fighter wears what their own player picked, on every screen in the room. */
+static void follow_suits(const uint32_t *present, unsigned count, bool in_session, uint64_t now_ms)
+{
+    uint32_t fighter[RECOMP_COSTUME_TEAMS];
+    if (!recomp_costume_inject_enabled()) return;
+    if (!in_session) {
+        forget_suits();
+        return;
+    }
+    if (recomp_game_live_sides(fighter)) {
+        const uint32_t me = recomp_live_transport_local();
+        const int side = fighter[0] == me ? 0 : fighter[1] == me ? 1 : RECOMP_COSTUME_TEAMS;
+        if (side != suit_side) {
+            suit_side = side;
+            recomp_costume_menu_set_editable(side);
+            if (side < RECOMP_COSTUME_TEAMS) recomp_costume_menu_wear_suits((unsigned)side, my_suits);
+        }
+        for (unsigned s = 0u; s < RECOMP_COSTUME_TEAMS; ++s) {
+            int16_t suits[RECOMP_COSTUME_GIRLS];
+            if ((int)s == side) {
+                recomp_costume_menu_get_suits(s, suits);
+                if (memcmp(suits, my_suits, sizeof suits) != 0) suits_sent_ms = 0u;
+                memcpy(my_suits, suits, sizeof my_suits);
+                continue;
+            }
+            const Peer *peer = peer_of(fighter[s]);
+            for (unsigned g = 0u; g < RECOMP_COSTUME_GIRLS; ++g)
+                suits[g] = peer != NULL && peer->suits[g] > 0 ? peer->suits[g] : -1;
+            recomp_costume_menu_wear_suits(s, suits);
+        }
+    }
+    if (suits_sent_ms != 0u && now_ms - suits_sent_ms < SUITS_AGAIN_MS) return;
+    suits_sent_ms = now_ms;
+    uint8_t message[SUITS_BYTES] = {SUITS};
+    for (unsigned g = 0u; g < RECOMP_COSTUME_GIRLS; ++g) {
+        message[1u + 2u * g] = (uint8_t)my_suits[g];
+        message[2u + 2u * g] = (uint8_t)((uint16_t)my_suits[g] >> 8);
+    }
+    for (unsigned k = 0u; k < count; ++k) (void)recomp_live_transport_content_send(present[k], message, sizeof message);
+}
+
+static void no_suits(void)
+{
+    for (unsigned g = 0u; g < RECOMP_COSTUME_GIRLS; ++g) my_suits[g] = RECOMP_COSTUME_UNSET;
+}
+
 void recomp_live_costumes_tick(uint64_t now_ms)
 {
     if (!online) return;
@@ -437,6 +504,7 @@ void recomp_live_costumes_tick(uint64_t now_ms)
         if (watching && peer->ina == pair[0] && !blended(peer)) ask(peer, now_ms);
         if (!peer->told) peer->told = tell(peer);
     }
+    follow_suits(present, count, screen.session_players != 0u, now_ms);
     if (stopping != 0u) {
         if (screen.match_role <= LOBBY_ROLE) stopping = 0u; /* the match is over some other way */
         else stop_match(now_ms);
@@ -560,6 +628,9 @@ void recomp_live_costumes_install(void)
     memset(shown, 0, sizeof shown);
     memset(blocked, 0, sizeof blocked);
     stopping = 0u;
+    suit_side = -1;
+    suits_sent_ms = 0u;
+    no_suits();
     online = matched = false;
     my_christie = recomp_christie_digest();
     my_revision = 2166136261u;
@@ -578,5 +649,8 @@ void recomp_live_costumes_install(void)
 void recomp_live_costumes_set_online(bool on)
 {
     online = on;
-    if (!on) restore();
+    if (on) return;
+    restore();
+    forget_suits();
+    no_suits();
 }

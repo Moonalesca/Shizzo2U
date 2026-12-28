@@ -571,7 +571,7 @@ void confirm_character()
    costume list opens, so both start on it without jumping from costume 0. */
 void setup_new_match()
 {
-    costume_select::reset();
+    if (offline()) costume_select::reset(); /* online the L3 menu's suits last the whole session */
     const uint32_t result = kernel_call_lifted(sub_00121650, nullptr, 0u);
     if (enabled()) {
         for (unsigned pad = 0u; pad < SELECT_RECORD_COUNT; ++pad) {

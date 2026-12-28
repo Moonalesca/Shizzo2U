@@ -65,6 +65,7 @@ enum {
     LOCKSTEP_FLAGS = 0x00f0a548u,   /* g_online_lockstep_flags */
     LOCKSTEP_PLAYER0 = 0x00f1a190u, /* g_lockstep_player0_id, 8 bytes */
     LOCKSTEP_PLAYER1 = 0x00f1a198u, /* g_lockstep_player1_id, 8 bytes */
+    LOCKSTEP_PLAYER0_SIDE = 0x00f1a1a4u, /* g_lockstep_player0_side */
     FIGHTER_SLOTS = 2u,
 };
 
@@ -330,9 +331,10 @@ RecompGameLiveLeave recomp_game_live_leave_action(uint32_t opponent_ina)
     return action;
 }
 
-bool recomp_game_live_fighters(uint32_t pair[2])
+/* Player 0's address, then player 1's. */
+static bool live_players(uint32_t at[2])
 {
-    uint32_t at[2] = {0u, 0u};
+    at[0] = at[1] = 0u;
     if ((*recomp_memory(LOCKSTEP_FLAGS, 1u) & 1u) != 0u) {
         const uint64_t first = read_xuid(LOCKSTEP_PLAYER0), second = read_xuid(LOCKSTEP_PLAYER1);
         if (first == 0u || second == 0u) return false;
@@ -345,7 +347,24 @@ bool recomp_game_live_fighters(uint32_t pair[2])
             if (member != 0u) at[slot] = *recomp_memory_u32(member + SESSION_PLAYER_SOCKADDR_INA);
         }
     }
-    if (at[0] == 0u || at[1] == 0u || at[0] == at[1]) return false;
+    return at[0] != 0u && at[1] != 0u && at[0] != at[1];
+}
+
+bool recomp_game_live_sides(uint32_t side[2])
+{
+    uint32_t at[2];
+    if (!live_players(at)) return false;
+    const unsigned first = (*recomp_memory(LOCKSTEP_FLAGS, 1u) & 1u) != 0u
+        ? *recomp_memory_u32(LOCKSTEP_PLAYER0_SIDE) & 1u : *recomp_memory(SESSION_PLAYER0_FLAGS, 1u) >> 3 & 1u;
+    side[first] = at[0];
+    side[1u - first] = at[1];
+    return true;
+}
+
+bool recomp_game_live_fighters(uint32_t pair[2])
+{
+    uint32_t at[2];
+    if (!live_players(at)) return false;
     pair[0] = at[0] < at[1] ? at[0] : at[1];
     pair[1] = at[0] < at[1] ? at[1] : at[0];
     return true;

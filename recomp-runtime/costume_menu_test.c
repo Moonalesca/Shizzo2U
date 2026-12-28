@@ -23,6 +23,8 @@
 struct RecompSuitDisc { int unused; };
 struct RecompSuitPack { int unused; };
 
+void recomp_input_host_test_set_async_keys(const uint8_t *keys);
+
 static struct RecompSuitDisc stub_disc;
 static struct RecompSuitPack stub_pack;
 static const RecompSuitPackGirl stub_girls[] = {
@@ -116,6 +118,8 @@ static SDL_Joystick *attach_pad(const char *name, uint16_t vid, uint16_t pid, SD
 
 int main(void)
 {
+    static const uint8_t no_keys[RECOMP_INPUT_KEY_COUNT];
+    recomp_input_host_test_set_async_keys(no_keys); /* not what is typed on this PC */
     disable_physical_pads();
     const char *fav_path = "costume-menu-test-favorites.txt";
     remove(fav_path);
@@ -303,6 +307,37 @@ int main(void)
     CHECK(!recomp_costume_inject_menu_open());
     CHECK(recomp_costume_inject_describe(1u, line, sizeof line) && strstr(line, "*") != NULL);
     recomp_input_keyboard_reset();
+
+    /* 5. Online: the keys dress one team, and the other's suits come by number. */
+    int16_t suits[RECOMP_COSTUME_GIRLS];
+    recomp_costume_menu_reset_selection();
+    CHECK(recomp_costume_menu_fighter_asset(0u, 0u, 0x05u, 3, false, present) == NULL);
+    CHECK(recomp_costume_menu_fighter_asset(1u, 1u, 0x0du, 6, false, present) == NULL);
+    recomp_costume_menu_set_editable(1);
+    recomp_input_keyboard_event('1', true);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    recomp_costume_menu_poll(present++);
+    CHECK(!recomp_costume_inject_pending(0u) && recomp_costume_inject_pending(1u));
+    recomp_input_keyboard_event('1', false);
+    SDL_Delay(170u);
+    recomp_costume_menu_poll(present++);
+    recomp_costume_menu_get_suits(1u, suits);
+    CHECK(suits[6] == 158 && suits[3] == RECOMP_COSTUME_UNSET);
+    recomp_costume_menu_get_suits(0u, suits);
+    CHECK(suits[3] == -1);
+    suits[3] = 41;
+    recomp_costume_menu_wear_suits(0u, suits);
+    CHECK(recomp_costume_menu_fighter_asset(0u, 0u, 0x05u, 3, false, present) == &stub_assets[1]);
+    suits[3] = 300; /* not in this player's pack */
+    recomp_costume_menu_wear_suits(0u, suits);
+    CHECK(recomp_costume_menu_fighter_asset(0u, 0u, 0x05u, 3, false, present) == NULL);
+    recomp_costume_menu_set_editable(RECOMP_COSTUME_TEAMS); /* a spectator */
+    recomp_input_keyboard_event('2', true);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    recomp_costume_menu_poll(present++);
+    CHECK(!recomp_costume_inject_pending(0u) && !recomp_costume_inject_pending(1u));
+    recomp_input_keyboard_reset();
+    recomp_costume_menu_set_editable(-1);
 
     remove(fav_path);
     puts("costume menu SDL test: ok");
