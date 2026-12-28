@@ -701,6 +701,34 @@ class SoundtrackTests(unittest.TestCase):
             self.assertEqual(found.read_bytes(), b"AFS\0")
             self.assertIsNone(resolve_disc_file(root, "DOA2/missing.afs"))
 
+    def test_doa1u_costumes_import_once_and_warn_on_failure(self):
+        (self.root / "tools").mkdir()
+        (self.root / "tools" / "import_doa1_costumes.py").write_text("# stub\n")
+        (self.root / "private/play-disc/Doa1.xbe").write_bytes(b"XBEH")
+
+        call = Mock(return_value=2)
+        result, output = self.run_main([], call)
+        self.assertEqual(result, 0)
+        self.assertIn("Importing DOA1U costumes", output)
+        self.assertIn("import_doa1_costumes.py exited with 2; the game still plays", output)
+        self.assertIn([
+            str(self.root / "tools/import_doa1_costumes.py"),
+            "--disc", str(self.root / "private/play-disc"),
+            "--out", str(self.root / "mods"),
+        ], [called.args[0][1:] for called in call.call_args_list])
+
+        # An active import that found no free slots is retried.
+        manifest = self.root / "mods/doa1u-costumes/costumes/._doa1_manifest.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"stems": {}}\n')
+        _result, output = self.run_main([], Mock(return_value=0))
+        self.assertIn("Importing DOA1U costumes", output)
+
+        # A mod folder the player disabled is not imported again.
+        (self.root / "mods/doa1u-costumes").rename(self.root / "mods/_doa1u-costumes")
+        _result, output = self.run_main([], Mock(return_value=0))
+        self.assertNotIn("DOA1U costumes", output)
+
 
 class ParallelLiftTests(unittest.TestCase):
     def test_chunks_of_interleaves_every_item_across_workers(self):
