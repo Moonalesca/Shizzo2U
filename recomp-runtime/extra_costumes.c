@@ -149,6 +149,7 @@ static bool session_online;
 static RecompFunction unlocked_base_fn;
 
 static uint8_t selected_var[MAX_SIDES];
+static uint8_t preview_hair[MAX_SIDES]; /* the hairstyle A confirms; 0 leaves it to the button */
 static uint8_t last_char[MAX_SIDES];
 static uint8_t last_group[MAX_SIDES];
 static uint8_t active_side = 0xffu;
@@ -172,6 +173,7 @@ static CostumeRow *active_row(unsigned c)
 static void reset_variant_state(void)
 {
     memset(selected_var, 0, sizeof selected_var);
+    memset(preview_hair, 0, sizeof preview_hair);
     memset(last_char, 0xff, sizeof last_char);
     memset(last_group, 0xff, sizeof last_group);
     active_side = 0xffu;
@@ -1476,6 +1478,7 @@ static void select_column(void)
     const unsigned c = (uint8_t)recomp_runtime.registers.ecx;
     const unsigned group = (uint8_t)recomp_runtime.registers.eax;
     const unsigned side = active_side;
+    const unsigned hair = side < MAX_SIDES ? preview_hair[side] : 0u;
     confirmed_this_tick = true;
     const CostumeRow *row = side < MAX_SIDES ? sync_row_for_side(c, side) : active_row(c);
     if (row != NULL && row->total_groups > 0u) {
@@ -1497,15 +1500,20 @@ static void select_column(void)
         *wslot = span.hairs;
         sub_001235E0();
         *wslot = saved;
-        const uint8_t hair_off = (uint8_t)(recomp_runtime.registers.eax & 0xffu);
+        const uint8_t hair_off = hair != 0u ? (uint8_t)hair : (uint8_t)(recomp_runtime.registers.eax & 0xffu);
         const uint8_t final_col = (uint8_t)(span.base + (hair_off < span.hairs ? hair_off : 0u));
         recomp_runtime.registers.eax = (recomp_runtime.registers.eax & ~0xffu) | final_col;
-        confirm_preview_col = span.base;
+        confirm_preview_col = hair != 0u ? final_col : span.base;
         confirm_preview_char = (uint8_t)c;
         confirm_preview_group = (uint8_t)clamped;
         return;
     }
     sub_001235E0();
+    if (hair == 0u) return;
+    recomp_runtime.registers.eax = (recomp_runtime.registers.eax & ~0xffu) | hair;
+    confirm_preview_col = (uint8_t)hair;
+    confirm_preview_char = (uint8_t)c;
+    confirm_preview_group = (uint8_t)group;
 }
 
 /* sub_00122FA0 resolves the chosen column for the fight and then calls
@@ -1586,11 +1594,12 @@ static void set_slot_pick(void)
 }
 
 static void apply_variant_preview(uint32_t menu, uint32_t state, unsigned side, uint8_t c,
-    uint8_t group, const CostumeRow *row, uint8_t next_var, bool play_sfx)
+    uint8_t group, const CostumeRow *row, uint8_t next_var, uint8_t hair, bool play_sfx)
 {
     const bool online_select = kernel_call_lifted(sub_00134550, NULL, 0u) != 0u;
-    const uint8_t next_col = row->vis_vars[group][next_var].base;
+    const uint8_t next_col = (uint8_t)(row->vis_vars[group][next_var].base + hair);
     selected_var[side] = next_var;
+    preview_hair[side] = hair;
 
     const uint32_t pslot = kernel_call_lifted(sub_0011EFF0, &state, 1u) & 0xffu;
     *recomp_memory(PREVIEW_READY_BASE + (pslot << 5), 1u) = 0u;
@@ -1647,6 +1656,7 @@ static void costume_menu_tick(void)
     if (side < MAX_SIDES && (char_before != last_char[side] || group_before != last_group[side])) {
         last_char[side] = char_before;
         last_group[side] = group_before;
+        preview_hair[side] = 0u;
         const CostumeRow *init_row = sync_row_for_side(char_before, side);
         uint8_t init_var = variant_of_id(init_row, group_before, *recomp_memory(state + 0x13u, 1u));
         if (init_row != NULL && group_before < init_row->total_groups && init_row->vis_var_count[group_before] > 1u) {
@@ -1656,7 +1666,7 @@ static void costume_menu_tick(void)
             if (init_var < 64u && (taken & (1ULL << init_var)) != 0u &&
                 first_free_variant(init_row->vis_var_count[group_before], taken, &free_v)) {
                 init_var = free_v;
-                apply_variant_preview(menu, state, side, char_before, group_before, init_row, init_var, false);
+                apply_variant_preview(menu, state, side, char_before, group_before, init_row, init_var, 0u, false);
             }
             recomp_runtime.registers = saved;
         }
@@ -1679,6 +1689,7 @@ static void costume_menu_tick(void)
     const uint32_t open_after = *recomp_memory_u32(state + 0x38u);
     if (confirmed_this_tick || open_after == 0u || open_after != open_before) {
         selected_var[side] = 0u;
+        preview_hair[side] = 0u;
         last_char[side] = 0xffu;
         last_group[side] = 0xffu;
         return;
@@ -1691,6 +1702,7 @@ static void costume_menu_tick(void)
     if (c != last_char[side] || group != last_group[side] || c != char_before || group != group_before) {
         last_char[side] = c;
         last_group[side] = group;
+        preview_hair[side] = 0u;
         selected_var[side] = variant_of_id(row, group, *recomp_memory(state + 0x13u, 1u));
         recomp_runtime.registers = saved;
         return;
@@ -1725,7 +1737,7 @@ static void costume_menu_tick(void)
             }
         }
         if (next_var != cur)
-            apply_variant_preview(menu, state, side, c, group, row, (uint8_t)next_var, true);
+            apply_variant_preview(menu, state, side, c, group, row, (uint8_t)next_var, 0u, true);
     }
     recomp_runtime.registers = saved;
 }
@@ -1871,8 +1883,19 @@ uint8_t recomp_extra_costumes_selected_variant(unsigned side)
     return side < MAX_SIDES ? selected_var[side] : 0u;
 }
 
+unsigned recomp_extra_costumes_hairs(unsigned character, unsigned group, unsigned variant)
+{
+    const CostumeRow *row = active_row(character);
+    if (row != NULL)
+        return group < row->total_groups && variant < row->vis_var_count[group]
+            ? row->vis_vars[group][variant].hairs : 0u;
+    if (character >= CHARACTERS || variant != 0u || group >= *recomp_memory(GROUP_COUNT + character, 1u)) return 0u;
+    const uint32_t widths = *recomp_memory_u32(WIDTHS + character * 4u);
+    return widths != 0u ? *recomp_memory(widths + group, 1u) : 0u;
+}
+
 bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
-    unsigned group, unsigned variant, bool check_taken, bool play_sfx)
+    unsigned group, unsigned variant, unsigned hair, bool check_taken, bool play_sfx)
 {
     if (state == 0u) return false;
     const uint8_t c = *recomp_memory(state + 0x12u, 1u);
@@ -1884,7 +1907,8 @@ bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
     const CostumeRow *row = sync_row_for_side(c, side);
     if (row != NULL) {
         const unsigned active_groups = (unsigned)row->visible_stock_groups + row->added_groups;
-        if (group >= active_groups || variant >= row->vis_var_count[group]) {
+        if (group >= active_groups || variant >= row->vis_var_count[group] ||
+            hair >= row->vis_vars[group][variant].hairs) {
             recomp_runtime.registers = saved;
             return false;
         }
@@ -1898,7 +1922,7 @@ bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
         *recomp_memory(state + cursor, 1u) = (uint8_t)group;
         last_char[side] = c;
         last_group[side] = (uint8_t)group;
-        apply_variant_preview(menu, state, side, c, (uint8_t)group, row, (uint8_t)variant, play_sfx);
+        apply_variant_preview(menu, state, side, c, (uint8_t)group, row, (uint8_t)variant, (uint8_t)hair, play_sfx);
         recomp_runtime.registers = saved;
         return true;
     }
@@ -1912,7 +1936,7 @@ bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
         unlocked_base_fn != NULL ? unlocked_base_fn : sub_0011E410, uargs, 2u) & 0xffu;
     const unsigned stock_groups = *recomp_memory(GROUP_COUNT + c, 1u);
     const unsigned limit = unlocked < stock_groups ? unlocked : stock_groups;
-    if (group >= limit) {
+    if (group >= limit || hair >= recomp_extra_costumes_hairs(c, group, variant)) {
         recomp_runtime.registers = saved;
         return false;
     }
@@ -1929,13 +1953,14 @@ bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
     last_char[side] = c;
     last_group[side] = (uint8_t)group;
     selected_var[side] = 0u;
+    preview_hair[side] = (uint8_t)hair;
     const uint32_t pslot = kernel_call_lifted(sub_0011EFF0, &state, 1u) & 0xffu;
     *recomp_memory(PREVIEW_READY_BASE + (pslot << 5), 1u) = 0u;
     if (play_sfx) {
         const uint32_t sfx = SFX_CURSOR;
         kernel_call_lifted(sub_000FED70, &sfx, 1u);
     }
-    const uint32_t resolve_args[2] = { state, 0u };
+    const uint32_t resolve_args[2] = { state, hair };
     kernel_call_lifted(sub_001214B0, resolve_args, 2u);
     const uint32_t costume = (uint32_t)(int32_t)(int8_t)*recomp_memory(state + 0x13u, 1u);
     const uint32_t set_args[3] = { pslot, c, costume };

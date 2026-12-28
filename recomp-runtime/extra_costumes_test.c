@@ -1161,10 +1161,23 @@ int main(void)
         memset(ram + 0x00df5898u, 0xff, 14u);
         stub_online = false;
         stub_load_calls = 0u;
-        CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 3u, 0u, true, false));
+        CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 3u, 0u, 0u, true, false));
         CHECK(ram[st] == 3u && stub_load_calls == 1u && recomp_extra_costumes_selected_variant(0u) == 0u);
         /* Rejects out-of-range group. */
-        CHECK(!recomp_extra_costumes_preview_entry(0x1234u, st, 99u, 0u, true, false));
+        CHECK(!recomp_extra_costumes_preview_entry(0x1234u, st, 99u, 0u, 0u, true, false));
+
+        /* A previewed hairstyle is what A confirms and the confirm pose shows, once. */
+        CHECK(recomp_extra_costumes_hairs(5u, 0u, 0u) == 2u && recomp_extra_costumes_hairs(5u, 1u, 0u) == 1u);
+        CHECK(!recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, 2u, false, false));
+        CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, 1u, false, false));
+        CHECK(stub_last_resolve_col == 1u && ram[st + 0x13u] == 79u);
+        WORD(st + 0x38u) = 1u;
+        stub_confirm = true;
+        call(0x123e90u, 0u, st, 0u);
+        CHECK(stub_confirmed_col == 1u && stub_confirm_preview_col == 1u);
+        call(0x123e90u, 0u, st, 0u);
+        CHECK(stub_confirmed_col == 0u && stub_confirm_preview_col == 0u);
+        stub_confirm = false;
 
         /* Malformed manifests (truncated, trailing garbage, invalid skipped values) must be rejected as UNKNOWN. */
         static const char *bad_manifests[] = {
@@ -1203,13 +1216,26 @@ int main(void)
         ram[st + 0x12u] = 0u; /* Zack (modded: merged group 1 has variant 1) */
         ram[st + 0x14u] = 0u;
         ram[st + 0x18u] = 0u;
-        CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 1u, 1u, true, false));
+        CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 1u, 1u, 0u, true, false));
         CHECK(recomp_extra_costumes_selected_variant(0u) == 1u);
         ram[st + 0x12u] = 20u; /* Christie (stock-only with christie_mods=false) */
-        CHECK(!recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, true, false));
+        CHECK(!recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, 0u, true, false));
         CHECK(recomp_extra_costumes_selected_variant(0u) == 1u);
-        CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, false, false));
+        CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, 0u, false, false));
         CHECK(recomp_extra_costumes_selected_variant(0u) == 0u);
+
+        /* The same for a fighter without added costumes. */
+        CHECK(recomp_extra_costumes_hairs(20u, 0u, 0u) == 1u && recomp_extra_costumes_hairs(20u, 0u, 1u) == 0u);
+        CHECK(!recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, 1u, false, false));
+        ram[WORD(0x6e0fa0u + 20u * 4u)] = 2u;
+        CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, 1u, false, false) && stub_last_resolve_col == 1u);
+        WORD(st + 0x38u) = 1u;
+        stub_confirm = true;
+        call(0x123e90u, 0u, st, 0u);
+        CHECK(stub_confirmed_col == 1u && stub_confirm_preview_col == 1u);
+        call(0x123e90u, 0u, st, 0u);
+        CHECK(stub_confirmed_col == 0u && stub_confirm_preview_col == 0u);
+        stub_confirm = false;
 
         for (unsigned k = 0u; k < 8u; ++k) remove(manifest_paths[k]);
         remove("ec_src_test/m_cat_override/costumes/05/01.cat");

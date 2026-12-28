@@ -289,7 +289,8 @@ show.
   **Up** from the first to open the costume browser. It shows small pictures
   of every costume, one group at a time: **LT / RT** changes group, a held
   direction scrolls and **A** picks. On the **DOAXBV** row, press **A** again to
-  confirm, **X** to reopen the list or **Y** for a random suit.
+  confirm, **X** to reopen the list, **Y** for a random suit or **LT / RT**
+  for another of Kasumi's or Lei Fang's hairstyles.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
   netplay and SyncTest, on Direct3D 11 and SDL_GPU.

@@ -62,7 +62,7 @@ struct Picker {
     int girl = -1;
     uint8_t character = 0xffu;
     uint32_t menu = 0u, record = 0u;
-    uint8_t side = 0u, baseGroup = 0u, baseVariant = 0u;
+    uint8_t side = 0u, baseGroup = 0u, baseVariant = 0u, hair = 0u;
     int activeItem = -1;
     int suitIndex = -1;
     int preferredItem = -1;
@@ -178,10 +178,28 @@ bool restoreBaseCostume(Picker &p)
 {
     if (!p.previewingCostume) return true;
     if (outfitProvider.preview != nullptr &&
-        !outfitProvider.preview(p.menu, p.record, p.baseGroup, p.baseVariant, false, false))
+        !outfitProvider.preview(p.menu, p.record, p.baseGroup, p.baseVariant, p.hair, false, false))
         return false;
     p.previewingCostume = false;
     return true;
+}
+
+unsigned hairCount(const Picker &p)
+{
+    return outfitProvider.hairs != nullptr ? outfitProvider.hairs(p.character, p.baseGroup, p.baseVariant) : 1u;
+}
+
+/* The suit keeps the head of the stock costume under it, so its hairstyle is that costume's. */
+bool wearHair(Picker &p, unsigned hair)
+{
+    const uint8_t hairBefore = p.hair;
+    const bool previewingBefore = p.previewingCostume;
+    if (p.hair != hair) p.previewingCostume = true;
+    p.hair = static_cast<uint8_t>(hair);
+    if (restoreBaseCostume(p)) return true;
+    p.hair = hairBefore;
+    p.previewingCostume = previewingBefore;
+    return false;
 }
 
 bool matchesItem(const Picker &p, const Item &item)
@@ -254,7 +272,7 @@ bool preview(unsigned slot, int offset, bool random, bool entering = false)
                 return true;
             }
             if (outfitProvider.preview != nullptr &&
-                outfitProvider.preview(p.menu, p.record, item.group, item.variant, true, false)) {
+                outfitProvider.preview(p.menu, p.record, item.group, item.variant, 0u, true, false)) {
                 recomp_costume_menu_select(slot % 2, p.girl, -1);
                 p.suitIndex = -1;
                 p.previewingCostume = true;
@@ -452,6 +470,7 @@ bool enter(unsigned slot, uint32_t menu, uint32_t record, uint8_t side,
     p.side = side;
     p.baseGroup = baseGroup;
     p.baseVariant = baseVariant;
+    p.hair = 0u;
     p.previewingCostume = false;
     p.activeItem = -1;
     p.suitIndex = -1;
@@ -491,7 +510,7 @@ bool enter(unsigned slot, uint32_t menu, uint32_t record, uint8_t side,
 void leave(unsigned slot)
 {
     auto &p = pickers[slot];
-    (void)restoreBaseCostume(p);
+    (void)wearHair(p, 0u);
     p.previewingCostume = false;
     recomp_costume_menu_select(slot % 2, p.girl, -1);
     p.selected = false;
@@ -679,6 +698,7 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
                 p.browsing = false;
                 p.peeking = false;
                 p.previewingCostume = false;
+                p.hair = 0u;
                 p.entryFailed = false;
                 p.activeItem = -1;
                 p.suitIndex = -1;
@@ -752,7 +772,13 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
     } else if (moves & (kLeft | kRight)) {
         p.notice = nullptr;
         move(slot, (moves & kLeft) ? -1 : 1, tapped);
-    } else return false;
+    } else if ((pressed & (prevFilter | nextFilter)) && hairCount(p) > 1u) {
+        const unsigned n = hairCount(p);
+        p.notice = wearHair(p, (p.hair + ((pressed & prevFilter) ? n - 1u : 1u)) % n) ? nullptr : "Could not change hair";
+    } else {
+        if (pressed & back) (void)wearHair(p, 0u);
+        return false;
+    }
     return true;
 }
 
@@ -780,6 +806,10 @@ void draw(unsigned slot, unsigned group)
             std::snprintf(out.title, sizeof out.title, "%s   < %s%s >   %d/%zu", scope, item.name.c_str(),
                 item.favorite ? " *" : "", p.position + 1, p.matches.size());
             if (p.notice) std::snprintf(out.hint, sizeof out.hint, "%s", p.notice);
+            else if (const unsigned n = hairCount(p); n > 1u)
+                std::snprintf(out.hint, sizeof out.hint, "%s Browse   %s Random   %s/%s Hair %u/%u",
+                    button(RECOMP_INPUT_BIND_X), button(RECOMP_INPUT_BIND_Y),
+                    button(RECOMP_INPUT_BIND_LTRIG), button(RECOMP_INPUT_BIND_RTRIG), p.hair + 1u, n);
             else std::snprintf(out.hint, sizeof out.hint, "%s Browse     %s Random     COS. %u base",
                 button(RECOMP_INPUT_BIND_X), button(RECOMP_INPUT_BIND_Y), group + 1);
         }

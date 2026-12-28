@@ -64,7 +64,8 @@ costume_select::OutfitEntry stubOutfitEntries[16];
 unsigned stubOutfitEntryCount = 0u;
 uint8_t stubSelectedVariant[4];
 int stubPreviewEntryCalls = 0;
-int stubLastPreviewGroup = -1, stubLastPreviewVariant = -1;
+int stubLastPreviewGroup = -1, stubLastPreviewVariant = -1, stubLastPreviewHair = -1;
+unsigned stubHairs = 1u;
 int stubTakenOutfitGroup = -1;
 bool stubFailRestore = false;
 
@@ -86,7 +87,9 @@ uint8_t stubGetSelectedVariant(unsigned side)
     return side < 4u ? stubSelectedVariant[side] : 0u;
 }
 
-bool stubPreviewOutfit(uint32_t menu, uint32_t state, unsigned group, unsigned variant,
+unsigned stubCountHairs(unsigned, unsigned, unsigned) { return stubHairs; }
+
+bool stubPreviewOutfit(uint32_t menu, uint32_t state, unsigned group, unsigned variant, unsigned hair,
     bool checkTaken, bool playSfx)
 {
     (void)menu;
@@ -101,6 +104,7 @@ bool stubPreviewOutfit(uint32_t menu, uint32_t state, unsigned group, unsigned v
     ++stubPreviewEntryCalls;
     stubLastPreviewGroup = static_cast<int>(group);
     stubLastPreviewVariant = static_cast<int>(variant);
+    stubLastPreviewHair = static_cast<int>(hair);
     return true;
 }
 
@@ -130,9 +134,14 @@ uint8_t recomp_extra_costumes_selected_variant(unsigned side)
 }
 
 bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
-    unsigned group, unsigned variant, bool check_taken, bool play_sfx)
+    unsigned group, unsigned variant, unsigned hair, bool check_taken, bool play_sfx)
 {
-    return stubPreviewOutfit(menu, state, group, variant, check_taken, play_sfx);
+    return stubPreviewOutfit(menu, state, group, variant, hair, check_taken, play_sfx);
+}
+
+unsigned recomp_extra_costumes_hairs(unsigned character, unsigned group, unsigned variant)
+{
+    return stubCountHairs(character, group, variant);
 }
 }
 #endif
@@ -1308,7 +1317,7 @@ bool test_browser_filters()
     stubOutfitEntries[5] = {4u, 1u, 83u, costume_select::OutfitSource::Doa1u, "COS. 5/2"};
     recomp_select_memory_install(nullptr, false);
 #ifndef RECOMP_EXTRA_COSTUMES_HAS_SOURCE_METADATA
-    const costume_select::OutfitProvider provider{stubListOutfits, stubGetSelectedVariant, stubPreviewOutfit};
+    const costume_select::OutfitProvider provider{stubListOutfits, stubGetSelectedVariant, stubPreviewOutfit, stubCountHairs};
     costume_select::setOutfitProvider(&provider);
 #endif
     auto entered = openList(5u);
@@ -1490,6 +1499,42 @@ bool test_browser_filters()
         "retrying after 2-failure budget skips provider costumes and loads Bravo");
     failMask = 0u;
     std::memset(starred, 0, sizeof starred);
+
+    /* On the DOAXBV row LT/RT change the hairstyle of the costume under the suit. */
+    setupNewMatch();
+    stepList(1);
+    check(std::strstr(stepList(0x100).suits[1].hint, "Hair") == nullptr, "one hairstyle offers no choice");
+    int previews0 = stubPreviewEntryCalls;
+    stepList(RT);
+    check(stubPreviewEntryCalls == previews0, "RT does nothing with one hairstyle");
+    stubHairs = 3u;
+    check(std::strstr(stepList(RT).suits[1].hint, "LT/RT Hair 2/3") != nullptr && stubLastPreviewHair == 1 &&
+        stubLastPreviewGroup == 0 && chosen[1] >= 0, "RT previews the next hairstyle and keeps the suit");
+    const int hairSuit = chosen[1];
+    stepList(LT);
+    check(std::strstr(stepList(LT).suits[1].hint, "Hair 3/3") != nullptr && stubLastPreviewHair == 2,
+        "LT goes back over the wrap");
+    stepList(0x400);
+    for (int i = 0; i < 4 && chosen[1] >= 0; ++i) stepList(LT); // to a DOA2U, DOA3 or mod costume
+    check(stubLastPreviewHair == 0 && chosen[1] == -1, "other costumes preview their first hairstyle");
+    check(std::strstr(stepList(0x200).suits[1].hint, "Hair 3/3") != nullptr && stubLastPreviewHair == 2 &&
+        chosen[1] == hairSuit, "Back from the browser restores the hairstyle and suit");
+    stubFailRestore = true;
+    check(std::strstr(stepList(RT).suits[1].hint, "Could not change hair") != nullptr, "a failed change is reported");
+    stubFailRestore = false;
+    check(std::strstr(stepList(0x40004u).suits[1].hint, "Hair 3/3") != nullptr, "a failed change keeps the hairstyle");
+    previews0 = stubPreviewEntryCalls;
+    stepList(0x100);
+    check(stubPreviewEntryCalls == previews0 && stubLastPreviewHair == 2, "A confirms with the hairstyle worn");
+    setupNewMatch();
+    record(0)[0] = 0u;
+    stepList(1);
+    stepList(0x100);
+    stepList(RT);
+    check(stubLastPreviewHair == 1, "the next pick starts from the first hairstyle");
+    stepList(2);
+    check(stubLastPreviewHair == 0 && chosen[1] == -1, "leaving the row puts the first hairstyle back");
+    stubHairs = 1u;
 
     /* Online / Live still disables the browser completely. Pictures are kept by
        costume ID, and an online match's shared list gives the IDs to other costumes. */

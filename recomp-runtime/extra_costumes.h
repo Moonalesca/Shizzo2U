@@ -96,13 +96,16 @@ unsigned recomp_extra_costumes_list_entries(unsigned character, unsigned side,
     RecompCostumeEntry *out, unsigned cap);
 /* Returns the active color variant index tracked for side (0 when none). */
 uint8_t recomp_extra_costumes_selected_variant(unsigned side);
-/* Switches offline Character Select preview on state to (group, variant),
-   which index the live menu layout for state's character and side. Not bound
+/* How many hairstyles the variant has: DOA2U confirms the first with A and the
+   others with X, Y and RB. */
+unsigned recomp_extra_costumes_hairs(unsigned character, unsigned group, unsigned variant);
+/* Switches offline Character Select preview on state to (group, variant) in
+   the given hairstyle, which A then confirms. They index the live menu layout for state's character and side. Not bound
    to an earlier list entry: callers must re-resolve the intended outfit
    against current state before calling. When check_taken is true, rejects
    outfits already taken by the opposite side. */
 bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
-    unsigned group, unsigned variant, bool check_taken, bool play_sfx);
+    unsigned group, unsigned variant, unsigned hair, bool check_taken, bool play_sfx);
 /* All position and resolution calls take the original unlocked stock group
    count, before the menu folds rows or adds extra costumes. */
 bool recomp_extra_costume_position(unsigned character, unsigned id, unsigned unlocked,
