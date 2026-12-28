@@ -2077,6 +2077,8 @@ class Matchmaker:
                     flags |= FRIEND_RECEIVED_INVITE
         if same_build and other.state & PRESENCE_SESSION:
             kid = other.kid
+        elif flags & FRIEND_RECEIVED_INVITE:
+            kid = invite.kid  # the host may have another build now, but the session keeps its own
         elif (same_build and online(other, now) and other.spectating_kid in self.sessions
               and self.sessions[other.spectating_kid].digest == me.digest):
             kid = other.spectating_kid

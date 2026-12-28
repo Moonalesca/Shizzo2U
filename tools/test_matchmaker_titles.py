@@ -120,6 +120,9 @@ class CrossTitleTest(unittest.TestCase):
         # An invite goes by the session's build, not by the one its host has now.
         live_test.logon(A_AT, A, digest=OTHER_BUILD, now=1.5)
         live_test.assertEqual((invite(B, 1.6), invite(C, 1.7)), (0, 1))
+        live_test.server.add_friend(A, C)
+        row = live_test.friends(C_AT, 1.75)[0]
+        live_test.assertEqual((row[5] & mm.FRIEND_RECEIVED_INVITE, row[7]), (mm.FRIEND_RECEIVED_INVITE, kid))
         live_test.assertEqual(chat(A_AT, 1.8), (mm.E_INVALIDARG, set()))
 
 

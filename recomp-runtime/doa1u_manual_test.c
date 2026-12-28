@@ -124,6 +124,8 @@ int main(void)
     /* With a Live backend installed, DOA1U XNet/XOnline entry points resolve and DOA2U ones do not. */
     if (recomp_xdk5849_config()->live.session_players != 0x00902e68u) fail("doa1u session_players");
     if (recomp_xdk5849_config()->live.session_player_count != 0x0090315cu) fail("doa1u session_player_count");
+    /* A rejected name's task handle must not reach the game's own library. */
+    if (recomp_xdk5849_config()->live.xonline_string_verify_results != 0x001e9989u) fail("doa1u string verify results");
     if (recomp_xdk5849_config()->live.friend_self_presence != 0u) fail("doa1u friend_self_presence");
     if (recomp_xdk5849_config()->live.datagrams != RECOMP_LIVE_DATAGRAMS_DOA1U) fail("doa1u datagrams");
     static const RecompLiveBackend dummy_backend = {0};
