@@ -42,6 +42,22 @@ static unsigned stale_helds;
 
 bool recomp_live_rollback_active(void) { return rollback_active; }
 
+/* The game's end of a fight, for a host that watches none of it. */
+static bool awaits_fight, players_leaving;
+static unsigned pair_steps;
+static uint32_t stack[16];
+uint8_t *recomp_fast_ram = (uint8_t *)stack;
+uint8_t *recomp_memory(uint32_t address, size_t width) { (void)width; return (uint8_t *)stack + address; }
+uint32_t *recomp_memory_u32_checked(uint32_t address) { return stack + address / 4u; }
+bool recomp_game_live_host_awaits_fight(void) { return awaits_fight; }
+void recomp_dispatch_indirect_site(uint32_t address, uint32_t saved_esp, const char *member, int line)
+{
+    (void)saved_esp; (void)member; (void)line;
+    CHECK(address == 0x0029dd60u || address == 0x0029f340u);
+    if (address == 0x0029dd60u) recomp_runtime.registers.eax = players_leaving;
+    else ++pair_steps;
+}
+
 unsigned recomp_extra_costumes_units(const RecompCostumeUnit **units) { *units = mine; return mine_count; }
 static uint32_t their_blends[700];
 static bool swapping;
@@ -365,6 +381,31 @@ static void test_loser_watches(void)
     spectator = both_here = false;
 }
 
+/* A host held back from a fight still sets the room's next pair when that fight ends. */
+static void test_held_back_host(void)
+{
+    recomp_runtime.registers.esp = sizeof stack;
+    spectator = true;
+    start();
+    recomp_live_costumes_tick(now);
+    CHECK(pair_steps == 0u); /* it has the fight, is in it, or is not the host */
+    awaits_fight = players_leaving = true;
+    recomp_live_costumes_tick(now);
+    CHECK(pair_steps == 0u);
+    players_leaving = false;
+    recomp_live_costumes_tick(now);
+    recomp_live_costumes_tick(now);
+    CHECK(pair_steps == 2u && recomp_runtime.registers.esp == sizeof stack); /* a step a frame */
+    spectator = false; /* the first of them put it in the next pair */
+    recomp_live_costumes_tick(now);
+    CHECK(pair_steps == 3u);
+    rollback_active = true; /* its own fight's session comes first */
+    recomp_live_costumes_tick(now);
+    CHECK(pair_steps == 3u);
+    rollback_active = false;
+    awaits_fight = false;
+}
+
 int main(void)
 {
     /* The other has three parts of DOA4 outfits; one part is lost and asked for again. */
@@ -591,6 +632,7 @@ int main(void)
     CHECK(stale_helds != 0u);
     test_spectator();
     test_loser_watches();
+    test_held_back_host();
 
     if (failures == 0) printf("live costumes: ok\n");
     return failures == 0 ? 0 : 1;

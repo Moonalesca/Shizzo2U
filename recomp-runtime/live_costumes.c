@@ -5,6 +5,7 @@
 #include "extra_costumes.h"
 #include "game_state.h"
 #include "host_time.h"
+#include "kernel_abi.h"
 #include "live_chat.h"
 #include "live_session.h"
 #include "live_transport.h"
@@ -33,6 +34,9 @@ enum {
     BLENDS_ASK = 0x80u, BLENDS_HEAD = 7u, PART_BLENDS = (RECOMP_LIVE_CONTENT_BYTES - BLENDS_HEAD) / 4u,
     MAX_BLEND_PARTS = (RECOMP_COSTUME_IDS + PART_BLENDS - 1u) / PART_BLENDS,
     PEERS = 8u, ASK_AGAIN_MS = 250u, SELECT_WAIT_MS = 5000u, STOP_AGAIN_MS = 500u,
+    /* What a fight's end (0xd1280) calls until the room's next pair is set: whether players are
+       still leaving, then the host's part of the change, or the wait for it. */
+    PLAYERS_LEAVING = 0x0029dd60u, NEXT_PAIR = 0x0029f340u,
     ONLINE_SELECT = 0x12u, CHRISTIE = 20u, LOBBY_ROLE = 1u, PLAYER_LEFT = 6u,
     /* A type-16 record's subtypes: the two headers and two frames. */
     HEADER_SINGLE = 2u, HEADER_TAG = 3u, FRAME_SINGLE = 4u, FRAME_TAG = 5u, FIGHT_END = 10u,
@@ -390,6 +394,16 @@ static bool tell(const Peer *peer)
     return recomp_live_chat_notice(text, now);
 }
 
+/* The host sets the next pair at the end of the fight, also as a spectator. One that gets none
+   of the fight (on_guest) never comes to its end, and the fighters would wait for it forever.
+   Not only while spectating(): the first steps may already put the host in the next pair. */
+static void end_unseen_fight(void)
+{
+    if (!recomp_game_live_host_awaits_fight()) return;
+    kernel_call_guest(PLAYERS_LEAVING, NULL, 0u);
+    if (recomp_runtime.registers.eax == 0u) kernel_call_guest(NEXT_PAIR, NULL, 0u);
+}
+
 void recomp_live_costumes_tick(uint64_t now_ms)
 {
     if (!online) return;
@@ -430,6 +444,7 @@ void recomp_live_costumes_tick(uint64_t now_ms)
     /* A list renumbers picks the session's desync check covers, and a host that
        lost leaves the pair before its session ends. */
     if (recomp_live_rollback_active()) return;
+    end_unseen_fight();
     if (screen.session_players != 0u) follow_fighters();
     else if (recomp_live_tv_mode() != RECOMP_LIVE_TV_WATCHING) restore();
 }

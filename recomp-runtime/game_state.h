@@ -92,6 +92,10 @@ uint32_t recomp_game_active_pad(void);
 /* True while this console owns the Live session's host task handle
    (g_online_host_task 0xf1c93c, online_is_session_host 0x2a0bf0). */
 bool recomp_game_live_is_host(void);
+/* True while the room's host, not in this match, still waits for its first
+   record (0xd0cf0). Survival and team battle (modes 6 and 8) are left out:
+   they go on to the next pair inside the battle. */
+bool recomp_game_live_host_awaits_fight(void);
 /* How to deliver retail's type-6 player-left datagram when opponent_ina drops
    during a Live fight:
    - NONE: opponent is absent (or XUID 0), or no live host/successor exists.

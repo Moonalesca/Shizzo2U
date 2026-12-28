@@ -185,6 +185,11 @@ enum {
     MATCH_ROLE = 0x00f09a44u,
     FRONTEND_ACTIVE_PAD = 0x00df57bcu, /* g_frontend_active_pad (get_frontend_active_pad 0x137910) */
     ONLINE_HOST_TASK = 0x00f1c93cu,    /* g_online_host_task: non-zero while hosting (online_is_session_host 0x2a0bf0) */
+    MATCH_ROLE_FIGHT = 4u,
+    MSG10_STATE = 0x00f1ac04u,         /* 2: a spectator waits for the fight's header */
+    MSG10_AWAITS_HEADER = 2u,
+    BATTLE_MODE_SURVIVAL = 6u,
+    BATTLE_MODE_TEAM = 8u,
 };
 
 static const char *const LIVE_PAGE_NAMES[] = {
@@ -258,6 +263,14 @@ uint32_t recomp_game_active_pad(void)
 bool recomp_game_live_is_host(void)
 {
     return *recomp_memory_u32(ONLINE_HOST_TASK) != 0u;
+}
+
+bool recomp_game_live_host_awaits_fight(void)
+{
+    const uint8_t mode = *recomp_memory(BATTLE_GAME_MODE, 1u);
+    return recomp_game_live_is_host() && *recomp_memory_u32(MATCH_ROLE) == MATCH_ROLE_FIGHT &&
+        *recomp_memory_u32(MSG10_STATE) == MSG10_AWAITS_HEADER &&
+        mode != BATTLE_MODE_SURVIVAL && mode != BATTLE_MODE_TEAM;
 }
 
 static bool session_slot_is_host(uint32_t slot)
