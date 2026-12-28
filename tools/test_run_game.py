@@ -648,7 +648,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     self.assertEqual(suit_pack(), pack)
                     unpack.assert_not_called()
                 # An update can be packaged before the player unpacked the last one.
-                for text, age in ((b"two", 10), (b"three", -10)):
+                for text, age in ((b"two", 2), (b"three", -2)):
                     packed.write_bytes(gzip.compress(text))
                     os.utime(packed, (pack.stat().st_mtime + age,) * 2)
                     self.assertEqual(suit_pack(), pack)

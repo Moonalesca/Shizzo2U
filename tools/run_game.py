@@ -198,8 +198,10 @@ def suit_pack():
     packed = next((p for p in (ROOT / "recipes" / "doaxbv-suits.pack.gz",
                                ROOT / "private" / "doaxbv-suits.pack.gz") if p.is_file()),
                   ROOT / "recipes" / "doaxbv-suits.pack.gz")
-    # Two seconds: some file systems store no finer time.
-    if packed.is_file() and (not pack.is_file() or abs(pack.stat().st_mtime - packed.stat().st_mtime) > 2):
+    # Read before unpacking, so an archive replaced meanwhile is unpacked next time.
+    stamp = packed.stat().st_mtime if packed.is_file() else None
+    # Some file systems store times in steps of two seconds.
+    if stamp is not None and (not pack.is_file() or abs(pack.stat().st_mtime - stamp) >= 2):
         import gzip
         import tempfile
         pack.parent.mkdir(parents=True, exist_ok=True)
@@ -208,7 +210,7 @@ def suit_pack():
         try:
             with gzip.open(packed, "rb") as source, staging.open("wb") as target:
                 shutil.copyfileobj(source, target)
-            os.utime(staging, (packed.stat().st_mtime,) * 2)
+            os.utime(staging, (stamp, stamp))
             staging.replace(pack)
         except BaseException:
             staging.unlink(missing_ok=True)
