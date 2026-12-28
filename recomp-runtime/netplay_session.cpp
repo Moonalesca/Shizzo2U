@@ -1379,6 +1379,9 @@ static void onRollbackFrame(std::uint32_t swap)
                 confirmCheck();
                 compareChecks();
                 if (s.frame != 0u) {
+                    /* The stop zeroed both batches. The last frame counts one more, but not on a side
+                       that the host's new pair, which can already arrive in it, took out of the match. */
+                    if (rollback.cur.liveStop == LiveStop::Lockstep) recomp_live_reset_lockstep_batch();
                     captureCheckFrame(s.frame);
                     confirmCheck();
                     compareChecks();
