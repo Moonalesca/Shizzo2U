@@ -242,6 +242,7 @@ uint64_t D3dFrameInterpolator::drawKey(const RecompD3dPresenterDrawCommand &draw
     h = fnvMix(h, draw.fvf);
     h = fnvMix(h, draw.primitive_type);
     h = fnvMix(h, draw.vertex_count);
+    h = fnvMix(h, draw.interp_source.vertex_set);
     h = fnvMix(h, draw.index_count);
     h = fnvMix(h, draw.vertex_stride);
     h = fnvMix(h, draw.blend_weight_count);
@@ -348,8 +349,8 @@ bool D3dFrameInterpolator::classify(const RecompD3dPresenterDrawCommand &draw, M
     } else {
         return false;
     }
-    match.index_hash = hash_memo_.hash(draw.index_bytes,
-        static_cast<size_t>(draw.index_count) * sizeof(uint16_t));
+    match.index_hash = fnvMix(hash_memo_.hash(draw.index_bytes,
+        static_cast<size_t>(draw.index_count) * sizeof(uint16_t)), draw.interp_source.vertex_set);
     if (draw.vertex_bytes != nullptr && vertexBytes(draw) != 0u) {
         match.vertex_hash = hash_memo_.hash(draw.vertex_bytes, vertexBytes(draw));
     }

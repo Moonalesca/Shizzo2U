@@ -1,5 +1,9 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "stage_select.h"
+#include "christie.h"
+#include "overlay_stage_select.h"
+#include "stage_select_voronoi.h"
+#include "host_time.h"
 #include "kernel_abi.h"
 #include "xbox_memory_layout.h"
 
@@ -75,6 +79,17 @@ enum {
     STAGE_RANDOM_ENTRY = 0x15u,
     MIYAMA_ENTRY = 0x16u,
     MIYAMA_STAGE = 18u,
+    STAGE_PREVIEW_LOADED = 0x00df5c67u, /* the stage id the preview last loaded */
+    STAGE_PREVIEW_PENDING = 0x00df5c68u, /* 0xff once no load waits (stage_preview_ready, 0x12e710) */
+    STAGE_PAD_Y = 0x00000800u, /* variant cycle in Shattered Glass layout */
+    STAGE_STRIP_WIDGET = 0x00df5ec8u, /* retail horizontal strip object */
+    STAGE_ONLINE_TIMER_ON = 0x00df5ce3u,
+    STAGE_ONLINE_TIMER_EXPIRED = 0x00df5ce4u,
+    STAGE_ONLINE_TIMER_TEAM = 0x00df5ce5u,
+    STAGE_ONLINE_TIMER_FALLBACK = 0x00df5d0cu,
+    STAGE_ONLINE_PLAYER_MAP = 0x008a56f4u,
+    STAGE_FRAME_RATE = 0x0087af58u,
+    GAME_MODE = 0x00878392u,
     AERIAL_ENTRY = 4u,
     OPERA_ENTRY = 9u,
 };
@@ -98,6 +113,26 @@ extern void sub_00293F00(void);
 extern void sub_00298F70(void);
 extern void sub_0029F790(void);
 extern void sub_002A2BE0(void);
+
+extern void sub_0011B3F0(void);
+extern void sub_0011B450(void);
+extern void sub_0011B4B0(void);
+extern void sub_0011B510(void);
+extern void sub_0012A480(void);
+extern void sub_0012C880(void);
+extern void sub_00130CA0(void);
+extern void sub_00130CC0(void);
+extern void sub_00130CF0(void);
+extern void sub_00293A40(void);
+
+static RecompStageSelectStyle select_style;
+static RecompStageVoronoiLayout cached_voronoi;
+
+void recomp_stage_select_set_style(RecompStageSelectStyle style)
+{
+    select_style = style;
+    if (style == RECOMP_STAGE_SELECT_CLASSIC) recomp_overlay_stage_select_clear();
+}
 
 /* One stage group (0x693370) holds these and 27 with identical descriptors. */
 static const uint8_t MIYAMA_STAGES[4] = {MIYAMA_STAGE, 64u, 63u, 65u};
@@ -548,6 +583,45 @@ static void stage_preview_request(void)
     sub_0012F360();
 }
 
+/* Random has no stage to load, so while the cursor rests on it the scene behind
+   tours the whole list from a random stage, by the request a cursor move makes.
+   It is only a backdrop: confirming Random draws its own stage and waits for it
+   (0x135700). Offline only, as online both sides load what the cursor shows. */
+enum { TOUR_LAND_FRAMES = 20, TOUR_STAGE_FRAMES = 300, TOUR_STEP = 5 /* rows; prime to the 23 there are */ };
+static bool tour_off;
+static unsigned tour_wait;
+static uint32_t tour_row;
+
+void recomp_stage_select_set_online(bool online)
+{
+    tour_off = online;
+}
+
+static void stage_random_tour(bool resting)
+{
+    if (!resting) {
+        tour_wait = TOUR_LAND_FRAMES; /* scrolling past Random loads nothing */
+        return;
+    }
+    if (guest_byte(STAGE_PREVIEW_PENDING) != 0xffu) return; /* still loading */
+    const uint8_t loaded = guest_byte(STAGE_PREVIEW_LOADED);
+    if (loaded != 0xffu && tour_wait > 0u) {
+        --tour_wait;
+        return;
+    }
+    const uint32_t count = guest_byte(STAGE_ROW_COUNT);
+    if (loaded == 0xffu) tour_row = (uint32_t)recomp_host_monotonic_ms_u64(); /* the screen just opened */
+    for (uint32_t i = 0u; i < count; ++i) {
+        tour_row = (tour_row % count + TOUR_STEP) % count;
+        const uint8_t id = guest_byte(stage_entry(guest_byte(STAGE_ROWS + tour_row)) + 1u);
+        if (id == 0xffu || id == loaded) continue;
+        const uint32_t request[4] = {1u, id, STAGE_LOAD_SLOT_DATA, 0xffffffffu};
+        kernel_call_lifted(sub_0012F360, request, 4u);
+        tour_wait = TOUR_STAGE_FRAMES;
+        return;
+    }
+}
+
 /* 0x1357f0 (pad slot): Up/Down steps Miyama (18, 64, 63, 65), The Aerial
    Gardens (15/1), The Great Opera (10/11), and The White Storm (4 storm +
    snowman combinations) both offline and online, reloading the preview and
@@ -566,13 +640,28 @@ static void stage_select_confirm_input(void)
     const bool white_storm_x = white_storm && (pressed & STAGE_PAD_X) != 0u;
     /* A second player's grid still runs after the first confirms; keep the chosen id. */
     const bool confirming = stage_confirming();
+    stage_random_tour(shown == 0xffu && !confirming && !online && !tour_off);
     if (!white_storm || !confirming) {
         *recomp_memory_u32(WHITE_STORM_SNOWMAN_FORCE) = 0xffffffffu;
         if (!white_storm && !confirming)
             *recomp_memory(WHITE_STORM_ONLINE_ACTIVE_ADDRESS, 1u) = 0u;
     }
-    const bool up = (pressed & (STAGE_PAD_UP | STAGE_PAD_STICK_UP)) != 0u;
-    const bool down = (pressed & (STAGE_PAD_DOWN | STAGE_PAD_STICK_DOWN)) != 0u;
+    /* Offline only, since both sides run each other's pad online: Shattered
+       Glass moves on Up and Down, so Y steps the variant and X jumps to Random. */
+    const bool shattered = select_style == RECOMP_STAGE_SELECT_SHATTERED && !online;
+    if (shattered && !confirming && (pressed & STAGE_PAD_X) != 0u) {
+        const uint8_t random_row = stage_random_row();
+        if (guest_byte(STAGE_CURSOR) != random_row) {
+            *recomp_memory(STAGE_CURSOR, 1u) = random_row;
+            const uint32_t sfx = STAGE_CURSOR_SFX;
+            kernel_call_lifted(sub_000FED70, &sfx, 1u);
+        }
+        notify_variant(false);
+        kernel_return(0u, 0u);
+        return;
+    }
+    const bool up = (pressed & (shattered ? STAGE_PAD_Y : STAGE_PAD_UP | STAGE_PAD_STICK_UP)) != 0u;
+    const bool down = !shattered && (pressed & (STAGE_PAD_DOWN | STAGE_PAD_STICK_DOWN)) != 0u;
     if (!confirming && (up || down)) {
         unsigned count = 0u;
         const uint8_t *ids = stage_alt_ids(shown, &count);
@@ -608,7 +697,7 @@ static void stage_select_confirm_input(void)
             return;
         }
     }
-    if (entry == MIYAMA_ENTRY_ADDRESS && (pressed & STAGE_PAD_X) != 0u) {
+    if (entry == MIYAMA_ENTRY_ADDRESS && (pressed & (shattered ? STAGE_PAD_X | STAGE_PAD_Y : STAGE_PAD_X)) != 0u) {
         notify_variant(false);
         kernel_return(0u, 0u);
         return;
@@ -719,7 +808,6 @@ enum {
 extern void sub_000C4410(void);
 extern void sub_000C60B0(void);
 extern void sub_000C7C80(void);
-extern void sub_000CCED0(void);
 extern void sub_000C7FD0(void);
 
 static uint8_t miyama_current(void)
@@ -767,7 +855,7 @@ static void stage_setup_opponent(void)
     const uint8_t mode = guest_byte(BATTLE_MODE);
     const bool fill = (mode == 7u || (mode == 4u && guest_byte(STAGE_TAG_MATCH))) &&
         guest_byte(OPPONENT_INDEX) == 0u && guest_byte(NEW_COURSE) == 1u;
-    sub_000CCED0();
+    recomp_christie_select_opponent();
     if (fill) {
         const RecompRegisters saved = recomp_runtime.registers;
         const uint32_t flags = recomp_runtime.arithmetic_flags;
@@ -858,9 +946,179 @@ static void stage_pick_next(void)
     kernel_return(0u, stage);
 }
 
+/* 0x0012a480 (thiscall ecx=strip_widget, cursor_ptr, pad_slot, cur_row, ret 12):
+   Outside the classic layout, intercept ONLY the Stage Select strip widget
+   (0xdf5ec8), using the game's own hold-repeat pad helpers. Shattered Glass
+   moves 4 ways across the Voronoi crystal shards. Wide Hero keeps Left and
+   Right but repeats 12 times a second from a quarter second in, where the game
+   repeats 4 times a second from half a second. Online every layout keeps the
+   game's input: both sides run each other's pad, so the cursor must not depend
+   on a layout only one of them chose. Other menus keep it too. */
+static void stage_select_grid_input(void)
+{
+    if (select_style == RECOMP_STAGE_SELECT_CLASSIC || frontend_online_select_enabled() ||
+        recomp_runtime.registers.ecx != STAGE_STRIP_WIDGET) {
+        sub_0012A480();
+        return;
+    }
+    const uint32_t cursor_ptr = *recomp_memory_u32(recomp_runtime.registers.esp + 4u);
+    const uint32_t pad_slot = *recomp_memory_u32(recomp_runtime.registers.esp + 8u);
+    const uint32_t cur_row = *recomp_memory_u32(recomp_runtime.registers.esp + 12u);
+    const uint32_t pad_entry = STAGE_PAD_SLOTS + pad_slot * 8u;
+    const bool wide = select_style == RECOMP_STAGE_SELECT_WIDE_HERO;
+    const uint32_t repeat_args[3] = {pad_entry, wide ? 5u : 7u, wide ? 10u : 14u};
+
+    int dir = -1;
+    if (!wide && kernel_call_lifted(sub_0011B3F0, repeat_args, 3u) != 0u) dir = RECOMP_STAGE_NAV_UP;
+    else if (!wide && kernel_call_lifted(sub_0011B450, repeat_args, 3u) != 0u) dir = RECOMP_STAGE_NAV_DOWN;
+    else if (kernel_call_lifted(sub_0011B4B0, repeat_args, 3u) != 0u) dir = RECOMP_STAGE_NAV_LEFT;
+    else if (kernel_call_lifted(sub_0011B510, repeat_args, 3u) != 0u) dir = RECOMP_STAGE_NAV_RIGHT;
+
+    if (dir >= 0) {
+        uint8_t count = guest_byte(STAGE_ROW_COUNT);
+        if (count > RECOMP_STAGE_SHARD_MAX) count = RECOMP_STAGE_SHARD_MAX;
+        if (count > 0u) {
+            uint8_t next;
+            if (wide) {
+                next = (uint8_t)((cur_row + (dir == RECOMP_STAGE_NAV_RIGHT ? 1u : count - 1u)) % count);
+            } else {
+                if (cached_voronoi.count != count)
+                    recomp_stage_voronoi_build(count, &cached_voronoi);
+                next = recomp_stage_voronoi_neighbor(
+                    &cached_voronoi, (uint8_t)cur_row, (RecompStageNavDir)dir);
+            }
+            *recomp_memory(cursor_ptr, 1u) = next;
+            kernel_return(3u, 1u);
+            return;
+        }
+    }
+    kernel_return(3u, 0u);
+}
+
+static uint8_t stage_variant_index(uint8_t entry_id, uint8_t stage_id, uint8_t *out_count)
+{
+    if (entry_id == MIYAMA_ENTRY) {
+        *out_count = 4u;
+        for (uint8_t i = 0u; i < 4u; ++i)
+            if (MIYAMA_STAGES[i] == stage_id) return i;
+        return 0u;
+    }
+    if (entry_id == AERIAL_ENTRY) {
+        *out_count = 2u;
+        return stage_id == STAGE_AERIAL_NIGHT ? 1u : 0u;
+    }
+    if (entry_id == OPERA_ENTRY) {
+        *out_count = 2u;
+        return stage_id == STAGE_OPERA_CALM ? 1u : 0u;
+    }
+    if (stage_id == STAGE_WHITE_STORM) {
+        const uint8_t variant = guest_byte(WHITE_STORM_VARIANT_ADDRESS);
+        *out_count = 4u;
+        return variant > 3u ? 0u : variant;
+    }
+    *out_count = 1u;
+    return 0u;
+}
+
+static int16_t stage_online_countdown_sec(bool online, bool online_team)
+{
+    if (!online || guest_byte(STAGE_ONLINE_TIMER_ON) == 0u) return -1;
+    uint32_t fps = guest_byte(STAGE_FRAME_RATE);
+    if (fps == 0u) fps = 60u;
+    const uint32_t limit = fps * 20u;
+    uint32_t elapsed = 0u;
+    if (online_team && guest_byte(STAGE_ONLINE_TIMER_TEAM) == 0u) {
+        elapsed = kernel_call_lifted(sub_00130CF0, NULL, 0u);
+    } else if (kernel_call_lifted(sub_00298F70, NULL, 0u) != 0xffffffffu) {
+        elapsed = kernel_call_lifted(sub_00293A40, NULL, 0u);
+    } else {
+        elapsed = *recomp_memory_u32(STAGE_ONLINE_TIMER_FALLBACK);
+    }
+    if (elapsed == 0u) return -1;
+    const uint32_t rem = elapsed < limit ? (limit - elapsed) : 0u;
+    return (int16_t)((rem + fps - 1u) / fps);
+}
+
+/* 0x0012c880 (cdecl state_ptr): Stage Select's 2D renderer. When a layout
+   other than the game's is active and the local player is actively picking,
+   suppress the retail horizontal strip/bar/name sprites and publish a
+   rollback-safe snapshot for the Dear ImGui overlay instead. Online
+   spectators/waiters fall through to the retail banner untouched. */
+static void stage_select_draw_2d(void)
+{
+    if (select_style == RECOMP_STAGE_SELECT_CLASSIC) {
+        sub_0012C880();
+        return;
+    }
+    const uint32_t state_ptr = *recomp_memory_u32(recomp_runtime.registers.esp + 4u);
+    const bool online = frontend_online_select_enabled();
+    bool online_team = false;
+    bool picking = true;
+    if (online) {
+        online_team = kernel_call_lifted(sub_00130CA0, NULL, 0u) != 0u;
+        if (online_team) {
+            picking = kernel_call_lifted(sub_00130CC0, NULL, 0u) != 0u;
+        } else {
+            picking = kernel_call_lifted(sub_00298F70, NULL, 0u) != 0xffffffffu;
+        }
+    }
+    if (!picking) {
+        recomp_overlay_stage_select_clear();
+        sub_0012C880();
+        return;
+    }
+
+    RecompOverlayStageSelect snap;
+    memset(&snap, 0, sizeof snap);
+    snap.visible = true;
+    snap.style = (uint8_t)(online ? RECOMP_STAGE_SELECT_WIDE_HERO : select_style);
+    snap.confirming = stage_confirming();
+    snap.online = online;
+    snap.game_mode = guest_byte(GAME_MODE);
+    snap.tag_list = snap.game_mode == 8u || guest_byte(STAGE_TAG_MATCH) != 0u;
+    snap.input_style = recomp_overlay_stage_select_input_style();
+    snap.countdown_sec = stage_online_countdown_sec(online, online_team);
+    /* The suppressed renderer raises this once its countdown reaches zero. */
+    if (snap.countdown_sec == 0) *recomp_memory(STAGE_ONLINE_TIMER_EXPIRED, 1u) = 1u;
+
+    uint8_t slot = guest_byte(state_ptr + 0x183u);
+    if (online && !online_team && slot < 4u)
+        slot = guest_byte(STAGE_ONLINE_PLAYER_MAP + slot);
+    snap.player_slot = slot < 4u ? slot : 0u;
+
+    uint8_t count = guest_byte(STAGE_ROW_COUNT);
+    if (count > RECOMP_STAGE_SHARD_MAX) count = RECOMP_STAGE_SHARD_MAX;
+    snap.count = count;
+    const uint8_t cursor = guest_byte(state_ptr + 0x12cu);
+    snap.cursor = cursor < count ? cursor : 0u;
+
+    for (uint8_t row = 0u; row < count; ++row) {
+        const uint8_t entry_id = guest_byte(STAGE_ROWS + row);
+        const uint32_t entry_addr = stage_entry(entry_id);
+        const uint8_t stage_id = guest_byte(entry_addr + 1u);
+        uint8_t var_count = 1u;
+        const uint8_t var_idx = stage_variant_index(entry_id, stage_id, &var_count);
+        snap.entries[row].entry_id = entry_id;
+        snap.entries[row].stage_id = stage_id;
+        snap.entries[row].variant_index = var_idx;
+        snap.entries[row].variant_count = var_count;
+        snap.entries[row].is_tag_arena = (entry_id >= 16u && entry_id <= 20u);
+    }
+
+    /* Random's 0xff never loads: its card is the die, over the touring scene. */
+    const uint8_t shown = count > 0u ? snap.entries[snap.cursor].stage_id : 0xffu;
+    snap.preview_live = shown != 0xffu && guest_byte(STAGE_PREVIEW_PENDING) == 0xffu &&
+        guest_byte(STAGE_PREVIEW_LOADED) == shown;
+
+    recomp_overlay_stage_select_publish(&snap);
+    kernel_return(0u, 0u);
+}
+
 RecompFunction recomp_stage_select_lookup_manual(uint32_t guest_address)
 {
     switch (guest_address) {
+    case 0x0012a480u: return stage_select_grid_input;
+    case 0x0012c880u: return stage_select_draw_2d;
     case 0x0012f360u: return stage_preview_request;
     case 0x00135410u: return stage_select_row_entry;
     case 0x001354a0u: return stage_select_build_rows;

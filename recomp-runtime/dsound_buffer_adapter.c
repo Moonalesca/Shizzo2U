@@ -51,6 +51,8 @@ typedef struct Buffer {
     uint32_t prefill_bytes;
     /* Names each restart of this buffer's playback for heard[]. */
     uint32_t generation;
+    /* Names this buffer among all created; 64 bits leave no padding for SyncTest to compare. */
+    uint64_t serial;
 } Buffer;
 static Buffer buffers[BUFFER_COUNT];
 static uint64_t active_mask[4], playing_mask[4], dirty_3d_mask[4];
@@ -91,11 +93,16 @@ typedef struct Heard {
     RecompDsoundBufferModel model;
     RecompHrtfVoice hrtf;
     uint32_t identity, generation;
+    uint64_t serial;
 } Heard;
 static Heard heard[BUFFER_COUNT];
 /* Names each buffer created in a slot for heard[]. Outside the rollback state,
    so a create run again gets a new name and SyncTest sees the same buffers. */
 static uint32_t identity[BUFFER_COUNT], identities;
+/* The last Buffer.serial given. Inside the rollback state, so a rewind that puts
+   an older buffer back in a slot also brings back its serial, which identity[]
+   cannot show, and a create run again saves the same bytes. */
+static uint64_t buffer_serial;
 /* Host-only flag set when reset_output or dispose runs during suppressed hidden
    frames, so a same-generation rollback restart still flushes stale host PCM. */
 static bool hidden_reset[BUFFER_COUNT];
@@ -143,7 +150,7 @@ static uint64_t game_pump_ms;
 /* The snapshot packs the live buffers: a header, then per buffer its slot, whether
    its HRTF voice follows, the Buffer bytes before the voice, the voice (only when
    not all zero, as in a 2D buffer) and the bytes after it. Dead slots are zero. */
-typedef struct BufferHead { uint32_t count, used; } BufferHead;
+typedef struct BufferHead { uint32_t count, used; uint64_t serial; } BufferHead;
 enum {
     VOICE_OFFSET = offsetof(Buffer, hrtf),
     AFTER_VOICE = VOICE_OFFSET + sizeof(RecompHrtfVoice),
@@ -188,8 +195,8 @@ void recomp_dsound_buffer_state_save(void *state)
             ++count;
         }
     }
+    const BufferHead head = {count, (uint32_t)(at - out - sizeof head), buffer_serial};
     recomp_dsound_output_unlock();
-    const BufferHead head = {count, (uint32_t)(at - out - sizeof head)};
     memcpy(out, &head, sizeof head);
 }
 void recomp_dsound_buffer_state_restore(const void *state)
@@ -199,6 +206,7 @@ void recomp_dsound_buffer_state_restore(const void *state)
     bool saved[BUFFER_COUNT] = {false};
     memcpy(&head, state, sizeof head);
     recomp_dsound_output_lock();
+    buffer_serial = head.serial;
     for (uint32_t i = 0u; i < head.count; ++i) {
         uint32_t record[2];
         memcpy(record, at, sizeof record), at += sizeof record;
@@ -261,7 +269,7 @@ void recomp_dsound_buffer_set_output_suppressed(bool suppressed)
     const bool resuming = output_suppressed && !suppressed;
     output_suppressed = suppressed;
     /* Reconcile voices after a rollback's hidden rerun frames: any slot whose
-       generation, identity, or hidden-frame reset diverged from what host output
+       generation, identity, serial, or hidden-frame reset diverged from what host output
        last heard drops its stale host PCM queue, and every live slot re-applies
        its restored routing on this owner thread. Unchanged voices keep playing. */
     if (resuming && frame_clock) {
@@ -271,6 +279,7 @@ void recomp_dsound_buffer_set_output_suppressed(bool suppressed)
             const bool alive = mask_test(active_mask, slot);
             if (heard[slot].identity != 0u &&
                 (!alive || had_hidden_reset || heard[slot].identity != identity[slot] ||
+                    heard[slot].serial != buffers[slot].serial ||
                     heard[slot].generation != buffers[slot].generation)) {
                 recomp_audio_output_reset_voice(slot);
                 heard[slot].identity = 0u;
@@ -684,11 +693,13 @@ static uint32_t heard_span(Buffer *buffer, uint64_t now, uint64_t wall, bool bac
     recomp_dsound_buffer_cursor(guest, now);
     /* A re-simulated frame neither plays nor moves output, which resumes at real time. */
     if (output_suppressed) return 0u;
-    if (h->identity != identity[buffer - buffers] || h->generation != buffer->generation ||
+    if (h->identity != identity[buffer - buffers] || h->serial != buffer->serial ||
+        h->generation != buffer->generation ||
         h->model.size_bytes != guest->size_bytes || h->model.block_align != guest->block_align ||
         h->model.loop_start_bytes != guest->loop_start_bytes ||
         h->model.loop_end_bytes != guest->loop_end_bytes || h->model.play_flags != guest->play_flags) {
         h->identity = identity[buffer - buffers];
+        h->serial = buffer->serial;
         h->generation = buffer->generation;
         h->model = *guest;
         h->model.last_ms = wall;
@@ -1224,7 +1235,7 @@ static void create_buffer_locked(void)
         .rate = rate, .frequency = rate, .headroom = (desc[1] & 0x382010u) ? 0u : 600u, .is3d = is3d,
         /* 3D defaults from the 5849 template at 0x3803B4. */
         .min_distance = 1.0f, .max_distance = 1000000000.0f, .distance_factor = 1.0f, .rolloff = 1.0f,
-        .pan_rear = -10000};
+        .pan_rear = -10000, .serial = ++buffer_serial};
     if (!buffer->root || !buffer->settings) { dispose(buffer); kernel_return(4u, RECOMP_DSOUND_OUT_OF_MEMORY); return; }
     mask_set(active_mask, slot);
     mask_clear(dirty_3d_mask, slot);
