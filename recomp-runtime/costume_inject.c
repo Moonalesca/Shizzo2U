@@ -136,6 +136,7 @@ void recomp_costume_inject_reset_present_cache(void)
         inject.pass_present[f] = UINT32_MAX;
         inject.pass_count[f] = 0u;
         inject.slot_map_present[f] = UINT32_MAX;
+        reset_fighter_hands(f);
     }
 }
 
@@ -522,6 +523,8 @@ static void measure_hand_obj(unsigned fighter, unsigned hand_idx, uint32_t prese
             const float lo = hands.lo[fighter][hand_idx];
             const float hi = hands.hi[fighter][hand_idx];
             const float x = hand_idx == 0u ? (hi - fmaxf(lo, 0.0f)) : (fminf(hi, 0.0f) - lo);
+            /* x <= 0 means only cuff geometry was drawn: no finger sample,
+               so keep the last one rather than snap the hand open. */
             if (x > 0.0f) {
                 const float f = (0.160f - x) / (0.160f - 0.095f);
                 const float fl = (x - 0.172f) / (0.180f - 0.172f);

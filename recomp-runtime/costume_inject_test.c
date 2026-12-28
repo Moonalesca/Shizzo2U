@@ -899,11 +899,29 @@ static int test_synctest_replay_redraws_same_present(void)
     CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
     CHECK(submitted.count == 0u && pose_log.calls == 1u);
 
-    /* SyncTest rewinds swap_counter to 40: resetting the present cache lets the replay draw the suit again. */
+    /* Frames the rewind will abandon clench both hands. */
+    const float fist_r[6] = {0.0f, 0.0f, 0.0f, 0.09f, 0.0f, 0.0f};
+    const float fist_l[6] = {0.0f, 0.0f, 0.0f, -0.09f, 0.0f, 0.0f};
+    const RecompD3dPresenterDrawCommand r_draw = make_draw(fist_r, 2u, dummy_idx, 2u);
+    const RecompD3dPresenterDrawCommand l_draw = make_draw(fist_l, 2u, dummy_idx, 2u);
+    for (stub_swap_counter = 41u; stub_swap_counter <= 42u; ++stub_swap_counter) {
+        *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = obj_addr(24u);
+        CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &r_draw, NULL, NULL));
+        *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = obj_addr(37u);
+        CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &l_draw, NULL, NULL));
+    }
+    *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = obj_addr(2u);
+    CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(approx(pose_log.fist[0], 1.0f) && approx(pose_log.fist[1], 1.0f));
+
+    /* SyncTest rewinds swap_counter to 40: resetting the present cache lets the
+       replay draw the suit again, without the abandoned frames' hand closure. */
+    stub_swap_counter = 40u;
     recomp_costume_inject_reset_present_cache();
     submitted.count = 0u;
     CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
-    CHECK(submitted.count == 2u && pose_log.calls == 2u);
+    CHECK(submitted.count == 2u && pose_log.calls == 5u);
+    CHECK(approx(pose_log.fist[0], 0.0f) && approx(pose_log.fist[1], 0.0f));
 
     stub_asset = NULL;
     return 0;
