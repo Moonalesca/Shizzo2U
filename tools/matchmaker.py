@@ -51,7 +51,9 @@ DIGEST = 64  # the build's hex SHA-256; Live sessions only meet the same build
 PAIR_SECONDS = 600.0  # a pair's relay lasts this long after its last packet
 CONNECTS_PER_SECOND = 10  # per address; a client repeats CONNECT until it hears
 RELAY_PER_SECOND = 250  # per direction: 60 frames a second, plus repeats while waiting for the other player
-RELAY_PER_ADDRESS = 2 * RELAY_PER_SECOND  # a second, so one address cannot relay through every pair it makes
+RELAY_BULK_PER_PAIR = 75  # per direction: 50 Opus voice + 12 spectator msg10 + margin, kept apart from fight packets
+RELAY_PER_ADDRESS = 600  # a second across all pairs: 250 reserved for fight/control plus 350 for voice/spectators
+RELAY_BULK_PER_ADDRESS = RELAY_PER_ADDRESS - RELAY_PER_SECOND  # voice and spectator cap so fight packets never lose to them
 PAIRS_PER_ADDRESS = 16  # each lasts PAIR_SECONDS; without a cap one address adds 10 a second
 MAX_RELAY = 1200
 
@@ -128,6 +130,8 @@ LIVE_PER_SECOND = 100  # Live packets per address between sweeps; resends every 
 LIVE_BYTES_PER_SECOND = 256 * 1024  # answer bytes per address between sweeps: three full 100-row group-7 reads
 DATAGRAM_MAGIC = b"D2GD"  # the game's datagram, as live_transport.c wraps it
 DATAGRAM_FIRST, DATAGRAM_LAST = 1, 4  # the kinds: a game datagram, a punch, a QoS probe or host voice
+DATAGRAM_GAME, DATAGRAM_VOICE = 1, 4
+GAME_VOICE_TYPE, GAME_SPECTATOR_TYPE = 7, 16  # XHV voice and lobby msg10 spectator state
 DATAGRAM_HEAD = 11  # magic, version, 4-byte sender virtual address, 2-byte guest port
 LIVE_RELAY_DESTINATION = 4  # the virtual address a LIVE_RELAY body starts with
 QOS_BODY = 5  # tag u16, entry, sequence, flags; flags bit 0 marks an answer
@@ -307,6 +311,16 @@ def over(counts, address, cap):
     count = counts.get(address, 0) + 1
     counts[address] = count
     return count > cap
+
+
+def relay_bulk(data, datagram):
+    """True for high-rate voice (Opus kind 4 or XHV type 7) and lobby spectator streams (type 16)."""
+    kind = data[datagram + 4]
+    if kind == DATAGRAM_VOICE:
+        return True
+    if kind == DATAGRAM_GAME and len(data) >= datagram + DATAGRAM_HEAD + 3:
+        return data[datagram + DATAGRAM_HEAD + 2] in (GAME_VOICE_TYPE, GAME_SPECTATOR_TYPE)
+    return False
 
 
 def expire_prefix(table, is_expired, drop=None):
@@ -794,17 +808,26 @@ class LivePair:
         self.used, self.second = now, int(now)
         self.first = None  # the XUID that relayed first; the pair's other XUID counts in count_second
         self.count_first = self.count_second = 0
+        self.bulk_first = self.bulk_second = 0
         self.connected = set()  # the XUIDs that have CONNECTed; both means they met
         self.met = None  # when the second of them connected, which allows writing each other's stats
         self.relay_logged = False  # once per pair when LIVE_RELAY actually forwards a packet
 
-    def tick(self, xuid, now):
-        """Counts one packet from xuid in this second and returns the count."""
+    def tick(self, xuid, now, bulk=False):
+        """Counts one packet from xuid in this second and returns the count for its class."""
         second = int(now)
         if second != self.second:
-            self.second, self.count_first, self.count_second = second, 0, 0
+            self.second = second
+            self.count_first = self.count_second = 0
+            self.bulk_first = self.bulk_second = 0
         if self.first is None:
             self.first = xuid
+        if bulk:
+            if xuid == self.first:
+                self.bulk_first += 1
+                return self.bulk_first
+            self.bulk_second += 1
+            return self.bulk_second
         if xuid == self.first:
             self.count_first += 1
             return self.count_first
@@ -819,6 +842,7 @@ class Matchmaker:
         if log_level not in LOG_LEVELS:
             raise ValueError(f"unknown log_level: {log_level!r}")
         self.relay_counts = {}  # RELAYs per address since the last sweep
+        self.relay_bulk_counts = {}  # voice and spectator RELAYs per address since the last sweep
         self.account_days, self.day = {}, None  # accounts each address registered today
         self.answer_bytes = {}  # Live answer bytes per address since the last sweep
         self.relay_only = relay_only  # players never learn each other's address
@@ -973,7 +997,7 @@ class Matchmaker:
 
     def sweep(self, now):
         self.swept = now
-        for counts in (self.relay_counts, self.live_counts, self.answer_bytes,
+        for counts in (self.relay_counts, self.relay_bulk_counts, self.live_counts, self.answer_bytes,
                        self.connect_counts, self.qos_counts, self.ed_counts):
             counts.clear()
         self.ed_global_count = 0
@@ -1120,12 +1144,21 @@ class Matchmaker:
         if (pair is None or now - pair.used > PAIR_SECONDS or not data.startswith(DATAGRAM_MAGIC, datagram) or
                 not DATAGRAM_FIRST <= data[datagram + 4] <= DATAGRAM_LAST):
             return refresh
-        # As another pair's relay: the pair's own cap is checked first, so its
-        # drops do not use up the address's share.
-        if pair.tick(me.xuid, now) > RELAY_PER_SECOND or over(self.relay_counts, source(sender), RELAY_PER_ADDRESS):
+        # Voice and lobby spectator streams share a bulk cap below RELAY_PER_ADDRESS so at least
+        # RELAY_PER_SECOND stays free for fight and control packets. Check the caps before charging
+        # the address counters so a dropped packet never consumes another budget.
+        src = source(sender)
+        bulk = relay_bulk(data, datagram)
+        pair_cap = RELAY_BULK_PER_PAIR if bulk else RELAY_PER_SECOND
+        if ((bulk and self.relay_bulk_counts.get(src, 0) >= RELAY_BULK_PER_ADDRESS) or
+                self.relay_counts.get(src, 0) >= RELAY_PER_ADDRESS or
+                pair.tick(me.xuid, now, bulk) > pair_cap):
             self.over_cap += 1
             self.log_cap("relay", me)
             return refresh
+        self.relay_counts[src] = self.relay_counts.get(src, 0) + 1
+        if bulk:
+            self.relay_bulk_counts[src] = self.relay_bulk_counts.get(src, 0) + 1
         pair.used = now
         if not pair.relay_logged:
             pair.relay_logged = True
@@ -2474,6 +2507,14 @@ LIVE_CHECKS = {CHALLENGE: _fixed_body(CHALLENGE_BODY.size),
                CHAT: live_chat_ok, **TV_CHECKS}
 
 
+def wire_target(target, dual_stack):
+    """The sendto address for a (host, port) on the server's socket."""
+    if not dual_stack:
+        return target
+    # Windows' proactor drops a 2-tuple to an IPv6 socket's peer.
+    return (target[0] if ipv6(target) else "::ffff:" + target[0], target[1], 0, 0)
+
+
 class Server(asyncio.DatagramProtocol):
     def __init__(self, matchmaker, dual_stack=False):
         self.matchmaker = matchmaker
@@ -2488,10 +2529,7 @@ class Server(asyncio.DatagramProtocol):
         if (len(sender) >= 4 and sender[3] != 0) or "%" in sender[0]:
             return
         for packet, target in self.matchmaker.handle(data, normalize_sender(sender), self.loop.time()):
-            if self.dual_stack:
-                # Windows' proactor drops a 2-tuple to an IPv6 socket's peer.
-                target = (target[0] if ipv6(target) else "::ffff:" + target[0], target[1], 0, 0)
-            self.transport.sendto(packet, target)
+            self.transport.sendto(packet, wire_target(target, self.dual_stack))
 
 
 def bind_udp(address, port, dual_stack=False):
@@ -2527,7 +2565,7 @@ async def save_store(matchmaker, lock, now):
             matchmaker.dirty = True
 
 
-async def save_loop(matchmaker, lock, stop, transport=None):
+async def save_loop(matchmaker, lock, stop, transport=None, dual_stack=False):
     """Saves a changed store every STORE_SECONDS and runs 1 s sweeps for DOA TV timers, until stop is set."""
     loop = asyncio.get_running_loop()
     while True:
@@ -2539,7 +2577,7 @@ async def save_loop(matchmaker, lock, stop, transport=None):
         now = loop.time()
         if transport is not None and now - matchmaker.swept >= 1.0:
             for packet, target in matchmaker.sweep(now):
-                transport.sendto(packet, target)
+                transport.sendto(packet, wire_target(target, dual_stack))
         if matchmaker.dirty and now - matchmaker.stored >= STORE_SECONDS:
             await save_store(matchmaker, lock, now)
 
@@ -2578,7 +2616,7 @@ async def serve(address, port, relay_only, status_seconds, store=None, log_level
             signals.append(signum)
         except (NotImplementedError, RuntimeError):
             pass  # Windows' loop has none; Ctrl+C still cancels asyncio.run's task
-    saver = asyncio.create_task(save_loop(matchmaker, lock, stop, transport))
+    saver = asyncio.create_task(save_loop(matchmaker, lock, stop, transport, dual_stack))
     try:
         while True:
             try:

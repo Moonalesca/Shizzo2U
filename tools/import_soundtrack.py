@@ -55,7 +55,8 @@ import sys
 import tempfile
 
 from build_prerequisites import ffmpeg as fetch_ffmpeg, find_ffmpeg
-from disc_source import Ctr, Folder, MAGIC, PARTITIONS, SECTOR, Xdvdfs, detect, disc_root, open_source
+from disc_source import (Ctr, Folder, MAGIC, PARTITIONS, SECTOR, Xdvdfs, detect, disc_root, open_source,
+                         resolve_disc_file)
 import optional_discs
 import xbe_info
 from xact import afs_table, cue_tracks, wave_bank, xma1_riff
@@ -1011,11 +1012,7 @@ def _doaxbv_disc_path(path):
     candidate = Path(path)
     if candidate.is_file() and candidate.name.lower() not in _LOOSE_SOUND_BANK_NAMES:
         return candidate
-    if (candidate.is_dir() and (candidate / "datahdd.afs").is_file()
-            and (candidate / "datadvd.afs").is_file()
-            and not (candidate / "datahdd2.afs").is_file()):
-        return candidate
-    return None
+    return candidate if optional_discs._is_doaxbv_folder(candidate) else None
 
 
 def _doa4_mods_label(costumes, slopes):
@@ -1063,7 +1060,7 @@ def _sync_doa4(source_path):
                   "Import the disc again with the game closed.", flush=True)
         return
     disc_dir = optional_discs._christie_disc_dir(root)
-    if not (disc_dir / "DOA2" / "datahdd2.afs").is_file():
+    if resolve_disc_file(disc_dir, "DOA2/datahdd2.afs") is None:
         print(f"DOA4 soundtrack imported; build the game to finish importing {label}.", flush=True)
         return
     if costumes_needed:
@@ -1092,7 +1089,7 @@ def _sync_doa4(source_path):
             elif optional_discs._has_christie_slope_throws(root):
                 print("Christie DOA4 slope throws imported.", flush=True)
             else:
-                print("Warning: DOA4 slope throws need a DOA3 disc; "
+                print("Warning: DOA4 slope throws need a DOA3 Japan (3.1) or Europe (3.2) disc; "
                       "soundtrack was still imported.", flush=True)
 
 
@@ -1196,7 +1193,7 @@ def _sync_doa3_costumes(source_path):
                   "Import the disc again with the game closed.", flush=True)
         return
     disc_dir = optional_discs._christie_disc_dir(root)
-    if not (disc_dir / "DOA2" / "datahdd2.afs").is_file():
+    if resolve_disc_file(disc_dir, "DOA2/datahdd2.afs") is None:
         print("DOA3 soundtrack imported; build the game to finish importing DOA3 costumes.", flush=True)
         return
     print("Importing DOA3 costumes...", flush=True)

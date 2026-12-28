@@ -1,4 +1,15 @@
+#ifdef __linux__
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#elif defined(__APPLE__)
+#ifndef _DARWIN_C_SOURCE
+#define _DARWIN_C_SOURCE
+#endif
+#endif
+
 #include "guest_snapshot.h"
+#include "platform_random.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -7,6 +18,18 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#else
+#include <pthread.h>
+#include <setjmp.h>
+#include <signal.h>
+#include <stdatomic.h>
+#include <sys/mman.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#ifndef MAP_ANON
+#define MAP_ANON MAP_ANONYMOUS
+#endif
+extern void recomp_guest_ram_force_mprotect_for_test(bool force);
 #endif
 
 enum { PAGE = RECOMP_SNAPSHOT_PAGE_SIZE, PAGES = 256, RAM_SIZE = PAGES * PAGE };
@@ -323,6 +346,8 @@ static int allocated(void)
         }
 #ifdef _WIN32
         if (!s.write_watch) return fail("allocated", "Windows RAM is not watched");
+#else
+        if (!write_watch || !s.write_watch) return fail("allocated", "POSIX RAM is not watched");
 #endif
         if (s.write_watch != write_watch) return fail("allocated", "init dropped write watch");
         fill(ram, 40, 0x41);
@@ -338,11 +363,399 @@ static int allocated(void)
     return 0;
 }
 
+#ifndef _WIN32
+static sigjmp_buf chain_jmp;
+static volatile sig_atomic_t chain_hits;
+static volatile uintptr_t chain_last_addr;
+
+static void chain_prev_handler(int sig, siginfo_t *info, void *ucontext)
+{
+    (void)sig;
+    (void)ucontext;
+    chain_hits = chain_hits + 1;
+    chain_last_addr = info != NULL ? (uintptr_t)info->si_addr : 0u;
+    siglongjmp(chain_jmp, 1);
+}
+
+typedef struct SimpleBarrier {
+    pthread_mutex_t lock;
+    pthread_cond_t cond;
+    unsigned target;
+    unsigned waiting;
+    unsigned generation;
+} SimpleBarrier;
+
+static void barrier_init(SimpleBarrier *b, unsigned count)
+{
+    pthread_mutex_init(&b->lock, NULL);
+    pthread_cond_init(&b->cond, NULL);
+    b->target = count;
+    b->waiting = 0u;
+    b->generation = 0u;
+}
+
+static void barrier_destroy(SimpleBarrier *b)
+{
+    pthread_cond_destroy(&b->cond);
+    pthread_mutex_destroy(&b->lock);
+}
+
+static void barrier_wait(SimpleBarrier *b)
+{
+    pthread_mutex_lock(&b->lock);
+    const unsigned gen = b->generation;
+    if (++b->waiting == b->target) {
+        b->waiting = 0u;
+        ++b->generation;
+        pthread_cond_broadcast(&b->cond);
+    } else {
+        while (b->generation == gen) pthread_cond_wait(&b->cond, &b->lock);
+    }
+    pthread_mutex_unlock(&b->lock);
+}
+
+typedef struct ThreadWriter {
+    uint8_t *ram;
+    unsigned id;
+    SimpleBarrier *barrier;
+} ThreadWriter;
+
+static void *concurrent_writer(void *arg)
+{
+    const ThreadWriter *w = (const ThreadWriter *)arg;
+    for (unsigned round = 0u; round < 32u; ++round) {
+        barrier_wait(w->barrier);
+        /* Shared page: all threads race to fault on the exact same protected page. */
+        const size_t shared_page = 16u + round;
+        w->ram[shared_page * PAGE + w->id * 64u] = (uint8_t)(0xa0u + w->id + round);
+        /* Disjoint pages per thread. */
+        const size_t own_page = 64u + round * 4u + w->id;
+        w->ram[own_page * PAGE + 17u] = (uint8_t)(0x40u + w->id + round);
+        barrier_wait(w->barrier);
+    }
+    return NULL;
+}
+
+typedef struct StressWriter {
+    uint8_t *ram;
+    _Atomic int *stop;
+    _Atomic unsigned *ready;
+    uint32_t lane;
+    uint32_t seed;
+} StressWriter;
+
+static void *stress_writer(void *arg)
+{
+    StressWriter *w = (StressWriter *)arg;
+    uint32_t rng = w->seed;
+    const size_t lane_pages = PAGES / 3u;
+    bool signaled = false;
+    while (atomic_load_explicit(w->stop, memory_order_relaxed) == 0) {
+        rng = rng * 1664525u + 1013904223u;
+        const size_t page = w->lane + ((rng >> 16) % lane_pages) * 3u;
+        w->ram[page * PAGE + (rng & 0xfffu)] = (uint8_t)(rng ^ (rng >> 8));
+        if (!signaled) {
+            atomic_fetch_add_explicit(w->ready, 1u, memory_order_release);
+            signaled = true;
+        }
+    }
+    return NULL;
+}
+
+static int test_mprotect_stress(void)
+{
+    int result = 0;
+    bool watch = false;
+    uint8_t *ram = recomp_guest_ram_allocate(RAM_SIZE, &watch);
+    RecompGuestSnapshots s = {0};
+    if (ram == NULL || !watch || !recomp_snapshots_init(&s, ram, RAM_SIZE, watch, 2u)) {
+        recomp_snapshots_free(&s);
+        recomp_guest_ram_free(ram);
+        return fail("mprotect", "stress init");
+    }
+    for (unsigned batch = 0u; result == 0 && batch < 50u; ++batch) {
+        /* Writers are stopped around reset/save (guest_snapshot.h); odd batches exercise
+           concurrent disarm/drain via pause() while three disjoint-lane writers fault. */
+        recomp_snapshots_reset(&s);
+        if (!s.mprotect_armed) {
+            result = fail("mprotect", "stress reset left tracking unarmed");
+            break;
+        }
+        _Atomic int stop = 0;
+        _Atomic unsigned ready = 0u;
+        StressWriter sw[3];
+        pthread_t writers[3];
+        unsigned started = 0u;
+        for (unsigned i = 0u; i < 3u; ++i) {
+            sw[i] = (StressWriter){ram, &stop, &ready, i, 0x12345678u ^ (i * 0x9e3779b9u) ^ (batch * 0x85ebca6bu)};
+            if (pthread_create(&writers[i], NULL, stress_writer, &sw[i]) == 0) ++started;
+            else break;
+        }
+        if (started < 3u) result = fail("mprotect", "stress pthread_create");
+        else {
+            struct timespec poll = {0, 100000}; /* 0.1 ms */
+            unsigned waited = 0u;
+            while (atomic_load_explicit(&ready, memory_order_acquire) < 3u && waited < 20000u) {
+                nanosleep(&poll, NULL);
+                ++waited;
+            }
+            if (atomic_load_explicit(&ready, memory_order_acquire) < 3u) {
+                recomp_snapshots_pause(&s);
+                result = fail("mprotect", "stress writers did not fault in time");
+            } else {
+                struct timespec brief = {0, 200000}; /* 0.2 ms for concurrent faults */
+                nanosleep(&brief, NULL);
+                if ((batch & 1u) != 0u) recomp_snapshots_pause(&s);
+            }
+        }
+        atomic_store_explicit(&stop, 1, memory_order_release);
+        while (started > 0u) pthread_join(writers[--started], NULL);
+        if (result == 0 && (!recomp_snapshots_save(&s) || memcmp(s.shadow, ram, RAM_SIZE) != 0)) {
+            result = fail("mprotect", "a concurrent write was never tracked");
+        }
+    }
+
+    /* After stopping the writers: reset, write, save, and load must give the right bytes. */
+    memset(ram, 0x22, RAM_SIZE);
+    recomp_snapshots_reset(&s);
+    ram[10 * PAGE + 3] = 0x99u;
+    ram[200 * PAGE + 7] = 0x88u;
+    if (result == 0 && !recomp_snapshots_save(&s)) result = fail("mprotect", "stress post-save");
+    ram[10 * PAGE + 3] = 0x11u;
+    ram[200 * PAGE + 7] = 0x22u;
+    ram[50 * PAGE] = 0x33u;
+    if (result == 0 && (!recomp_snapshots_load(&s, 0u) ||
+        ram[10 * PAGE + 3] != 0x99u || ram[200 * PAGE + 7] != 0x88u || ram[50 * PAGE] != 0x22u)) {
+        result = fail("mprotect", "stress post-load 0");
+    }
+    if (result == 0 && (!recomp_snapshots_load(&s, 1u) ||
+        ram[10 * PAGE + 3] != 0x22u || ram[200 * PAGE + 7] != 0x22u)) {
+        result = fail("mprotect", "stress post-load 1");
+    }
+    recomp_snapshots_free(&s);
+    recomp_guest_ram_free(ram);
+    return result;
+}
+
+/* Run in a fresh forked child before any test installs guest_snapshot's handler
+   so the prior handler is genuinely captured at first install. */
+static int test_mprotect_chain(void)
+{
+    const pid_t pid = fork();
+    if (pid < 0) return fail("mprotect", "fork for chain test");
+    if (pid != 0) {
+        int status = 0;
+        if (waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+            return fail("mprotect", "chain test child failed");
+        }
+        return 0;
+    }
+
+    int result = 0;
+    recomp_guest_ram_force_mprotect_for_test(true);
+    const size_t hpage = (size_t)sysconf(_SC_PAGESIZE);
+    uint8_t *outside_none = mmap(NULL, hpage, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    uint8_t *outside_ro = mmap(NULL, hpage, PROT_READ, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (outside_none == MAP_FAILED || outside_ro == MAP_FAILED) _exit(1);
+
+    struct sigaction prev = {0};
+    prev.sa_sigaction = chain_prev_handler;
+    prev.sa_flags = SA_SIGINFO;
+    sigemptyset(&prev.sa_mask);
+    if (sigaction(SIGSEGV, &prev, NULL) != 0) _exit(1);
+#ifdef __APPLE__
+    if (sigaction(SIGBUS, &prev, NULL) != 0) _exit(1);
+#endif
+    chain_hits = 0;
+    chain_last_addr = 0u;
+
+    bool watch = false;
+    uint8_t *ram = recomp_guest_ram_allocate(RAM_SIZE, &watch);
+    RecompGuestSnapshots s = {0};
+    if (ram == NULL || !watch || !recomp_snapshots_init(&s, ram, RAM_SIZE, watch, 2u)) {
+        result = fail("mprotect", "chain test init");
+    }
+    if (result == 0) {
+        /* Write inside tracked guest RAM must be handled, not forwarded. */
+        ram[5 * PAGE] = 0x55u;
+        if (chain_hits != 0 || ram[5 * PAGE] != 0x55u) result = fail("mprotect", "tracked write chained");
+    }
+    if (result == 0) {
+        /* Fault on PROT_NONE outside guest RAM must chain to previous handler. */
+        if (sigsetjmp(chain_jmp, 1) == 0) {
+            *(volatile uint8_t *)outside_none = 1u;
+            result = fail("mprotect", "PROT_NONE write did not fault");
+        } else if (chain_hits != 1 || chain_last_addr != (uintptr_t)outside_none) {
+            result = fail("mprotect", "PROT_NONE fault did not chain cleanly");
+        }
+    }
+    if (result == 0) {
+        /* Write fault on PROT_READ outside guest RAM must also chain. */
+        if (sigsetjmp(chain_jmp, 1) == 0) {
+            *(volatile uint8_t *)outside_ro = 1u;
+            result = fail("mprotect", "outside PROT_READ write did not fault");
+        } else if (chain_hits != 2 || chain_last_addr != (uintptr_t)outside_ro) {
+            result = fail("mprotect", "outside PROT_READ fault did not chain cleanly");
+        }
+    }
+    if (result == 0) {
+        /* Guest RAM run as code is no write: the previous handler gets it, not an endless retry. */
+        uint8_t *const page = ram + 8 * PAGE;
+        void (*code)(void);
+        memcpy(&code, &page, sizeof code);
+        alarm(20u);
+        if (sigsetjmp(chain_jmp, 1) == 0) {
+            code();
+            result = fail("mprotect", "guest RAM ran as code");
+        } else if (chain_hits != 3 || chain_last_addr != (uintptr_t)page) {
+            result = fail("mprotect", "guest RAM run as code did not chain");
+        }
+        alarm(0u);
+        chain_hits = 2;
+    }
+    if (result == 0) {
+        /* Pause turns tracking off; guest RAM writes succeed and outside faults still chain. */
+        recomp_snapshots_pause(&s);
+        if (s.mprotect_armed) result = fail("mprotect", "pause did not disarm tracking");
+        ram[6 * PAGE] = 0x66u;
+        if (result == 0 && (chain_hits != 2 || ram[6 * PAGE] != 0x66u)) {
+            result = fail("mprotect", "write while paused chained");
+        }
+        if (result == 0) {
+            if (sigsetjmp(chain_jmp, 1) == 0) {
+                *(volatile uint8_t *)outside_ro = 1u;
+                result = fail("mprotect", "outside fault while paused did not fault");
+            } else if (chain_hits != 3 || chain_last_addr != (uintptr_t)outside_ro) {
+                result = fail("mprotect", "outside fault while paused did not chain");
+            }
+        }
+    }
+    if (result == 0) {
+        /* Reset (rematch) re-arms tracking and tracks later writes again. */
+        recomp_snapshots_reset(&s);
+        if (!s.mprotect_armed) result = fail("mprotect", "reset did not re-arm tracking");
+        ram[7 * PAGE] = 0x77u;
+        if (result == 0 && (!recomp_snapshots_load(&s, 0u) || ram[7 * PAGE] != 0u || ram[6 * PAGE] != 0x66u)) {
+            result = fail("mprotect", "load after pause and reset failed");
+        }
+    }
+    recomp_snapshots_free(&s);
+    recomp_guest_ram_free(ram);
+    munmap(outside_none, hpage);
+    munmap(outside_ro, hpage);
+    _exit(result != 0 ? 1 : 0);
+}
+
+static int test_mprotect_tracking(void)
+{
+    int result = 0;
+    recomp_guest_ram_force_mprotect_for_test(true);
+
+    /* 1. Full save/load/hash suite over mprotect tracking. */
+    bool watch = false;
+    uint8_t *ram = recomp_guest_ram_allocate(RAM_SIZE, &watch);
+    if (ram == NULL || !watch) {
+        recomp_guest_ram_force_mprotect_for_test(false);
+        return fail("mprotect", "allocate did not enable mprotect tracking");
+    }
+    result = run(ram, watch, "mprotect");
+    if (result == 0) result = fused(ram, watch, "mprotect");
+    recomp_guest_ram_free(ram);
+    if (result != 0) {
+        recomp_guest_ram_force_mprotect_for_test(false);
+        return result;
+    }
+
+    /* 2. Mod window above tracked range stays writable and untouched by load;
+          platform_random_bytes into tracked RAM faults cleanly instead of EFAULT. */
+    ram = recomp_guest_ram_allocate(2u * RAM_SIZE, &watch);
+    RecompGuestSnapshots s = {0};
+    if (ram == NULL || !watch || !recomp_snapshots_init(&s, ram, RAM_SIZE, watch, 2u) ||
+        !s.mprotect_watch || !s.mprotect_armed) {
+        recomp_snapshots_free(&s);
+        recomp_guest_ram_free(ram);
+        recomp_guest_ram_force_mprotect_for_test(false);
+        return fail("mprotect", "init over 2x block with tracked prefix");
+    }
+    /* Upper half (mod window) is outside tracked_size and stays RW. */
+    ram[RAM_SIZE + PAGE] = 0x77u;
+    ram[30 * PAGE] = 0x11u;
+    if (!recomp_snapshots_save(&s) || s.records[s.newest].count != 1u) {
+        recomp_snapshots_free(&s);
+        recomp_guest_ram_free(ram);
+        recomp_guest_ram_force_mprotect_for_test(false);
+        return fail("mprotect", "mod window write polluted tracked save");
+    }
+    /* getrandom / arc4random_buf into a protected guest page must not fail with EFAULT. */
+    if (!recomp_platform_random_bytes(ram + 31 * PAGE, PAGE)) {
+        recomp_snapshots_free(&s);
+        recomp_guest_ram_free(ram);
+        recomp_guest_ram_force_mprotect_for_test(false);
+        return fail("mprotect", "platform_random_bytes into protected RAM failed");
+    }
+    if (!recomp_snapshots_load(&s, 0u) || ram[31 * PAGE] != 0u || ram[RAM_SIZE + PAGE] != 0x77u) {
+        recomp_snapshots_free(&s);
+        recomp_guest_ram_free(ram);
+        recomp_guest_ram_force_mprotect_for_test(false);
+        return fail("mprotect", "load did not undo random write or touched mod window");
+    }
+
+    /* 3. Concurrent multi-thread faults on shared and disjoint protected pages. */
+    ram[30 * PAGE] = 0u;
+    SimpleBarrier barrier;
+    barrier_init(&barrier, 5u);
+    pthread_t threads[4];
+    ThreadWriter args[4];
+    for (unsigned i = 0u; i < 4u; ++i) {
+        args[i] = (ThreadWriter){ram, i, &barrier};
+        if (pthread_create(&threads[i], NULL, concurrent_writer, &args[i]) != 0) {
+            barrier_destroy(&barrier);
+            recomp_snapshots_free(&s);
+            recomp_guest_ram_free(ram);
+            recomp_guest_ram_force_mprotect_for_test(false);
+            return fail("mprotect", "pthread_create");
+        }
+    }
+    for (unsigned round = 0u; round < 32u; ++round) {
+        recomp_snapshots_reset(&s);
+        barrier_wait(&barrier);
+        barrier_wait(&barrier);
+        const size_t shared_page = 16u + round;
+        for (unsigned i = 0u; result == 0 && i < 4u; ++i) {
+            const size_t own_page = 64u + round * 4u + i;
+            if (ram[shared_page * PAGE + i * 64u] != (uint8_t)(0xa0u + i + round) ||
+                ram[own_page * PAGE + 17u] != (uint8_t)(0x40u + i + round)) {
+                result = fail("mprotect", "multithread write did not land");
+            }
+        }
+        if (result == 0 && !recomp_snapshots_load(&s, 0u)) result = fail("mprotect", "multithread load");
+        for (unsigned i = 0u; result == 0 && i < 4u; ++i) {
+            const size_t own_page = 64u + round * 4u + i;
+            if (ram[shared_page * PAGE + i * 64u] != 0u || ram[own_page * PAGE + 17u] != 0u) {
+                result = fail("mprotect", "multithread write was missed");
+            }
+        }
+    }
+    for (unsigned i = 0u; i < 4u; ++i) pthread_join(threads[i], NULL);
+    barrier_destroy(&barrier);
+    recomp_snapshots_free(&s);
+    recomp_guest_ram_free(ram);
+    if (result == 0) result = test_mprotect_stress();
+    recomp_guest_ram_force_mprotect_for_test(false);
+    return result;
+}
+#endif
+
 int main(void)
 {
+#ifndef _WIN32
+    if (test_mprotect_chain() != 0) return 1;
+#endif
     if (hash_ranges() != 0 || reset() != 0 || allocated() != 0) return 1;
 #ifdef _WIN32
     if (failed_save_hash() != 0) return 1;
+#else
+    if (test_mprotect_tracking() != 0) return 1;
 #endif
     bool write_watch = false;
     uint8_t *ram = recomp_guest_ram_allocate(RAM_SIZE, &write_watch);

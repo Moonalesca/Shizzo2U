@@ -1246,6 +1246,7 @@ class JukeboxSyncTests(unittest.TestCase):
         import contextlib
         import io
         import json
+        from test_optional_discs import fake_doa4_costume_import
 
         root = self.root
         doa4 = self.make_doa4_disc()
@@ -1265,7 +1266,7 @@ class JukeboxSyncTests(unittest.TestCase):
             if script == "import_doa4_voices.py":
                 return self.fake_voice_import()(cmd)
             if script == "import_doa4_costumes.py":
-                return 0
+                return fake_doa4_costume_import(cmd)
             if script == "import_christie.py":
                 (christie / "edges.bin").write_bytes(b"edges")
                 return 0
@@ -1276,6 +1277,7 @@ class JukeboxSyncTests(unittest.TestCase):
                 mock.patch.object(soundtrack, "find_encoder", return_value=None), \
                 mock.patch.object(soundtrack, "resolve_ffmpeg", return_value="ffmpeg"), \
                 mock.patch.object(soundtrack, "import_doa4", return_value=1), \
+                mock.patch.object(soundtrack.optional_discs, "_doa3_supports_christie", return_value=True), \
                 mock.patch.dict(soundtrack.sys.modules,
                                 {"game_process": SimpleNamespace(game_running=lambda root: False)}), \
                 mock.patch.object(soundtrack.subprocess, "call", side_effect=call), \
@@ -1421,6 +1423,7 @@ class JukeboxSyncTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(soundtrack, "find_encoder", return_value=None))
                 stack.enter_context(mock.patch.object(soundtrack, "resolve_ffmpeg", return_value="ffmpeg"))
                 stack.enter_context(mock.patch.object(soundtrack, "import_doa4", return_value=1))
+                stack.enter_context(mock.patch.object(soundtrack.optional_discs, "_doa3_supports_christie", return_value=True))
                 stack.enter_context(mock.patch.dict(
                     soundtrack.sys.modules,
                     {"game_process": SimpleNamespace(game_running=lambda _root: False)}))
@@ -1509,7 +1512,7 @@ class JukeboxSyncTests(unittest.TestCase):
                 contextlib.redirect_stdout(buf):
             self.assertEqual(soundtrack.main(), 0)
         self.assertNotIn("Christie DOA4 slope throws imported.", buf.getvalue())
-        self.assertIn("Warning: DOA4 slope throws need a DOA3 disc", buf.getvalue())
+        self.assertIn("Warning: DOA4 slope throws need a DOA3 Japan (3.1) or Europe (3.2) disc", buf.getvalue())
 
     def test_doaxbv_jukebox_import_remembers_disc_and_writes_swimsuit_path(self):
         import contextlib
