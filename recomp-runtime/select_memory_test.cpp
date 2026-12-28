@@ -724,8 +724,8 @@ bool test_virtual_row()
     check(stepList(0).suits[0].tile_count == 1 && chosen[0] == 3 && !recomp_input_keyboard_text_wanted(),
         "case-insensitive search releases keyboard");
     check(!stepList(0x100).suits[0].browsing && !confirmations, "first A accepts browser result");
-    check(!stepList(0x100).suits[0].visible && confirmations == 1 && chosen[0] == 3 && !pickerActive[0],
-        "second A confirms and closes");
+    check(!holdList(8, 0x100).suits[0].visible && confirmations == 1 && chosen[0] == 3 && !pickerActive[0],
+        "second A confirms and closes, even as a held Right repeats");
     record(0)[0] = 0;
     groupCount = 1;
     check(stepList(1).suits[0].active && chosen[0] == 3, "one unlocked group and remembered suit");

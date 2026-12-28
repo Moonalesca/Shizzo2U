@@ -631,9 +631,10 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
         }
         return true;
     }
-    /* A tapped direction wears each costume at once; a held one repeats. */
+    /* A tapped direction wears each costume at once; a held one repeats, but
+       gives way to a new press, which the game may have to see. */
     const bool tapped = (pressed & kDirections) != 0;
-    const uint32_t moves = tapped ? pressed : buttons.repeated;
+    const uint32_t moves = pressed ? pressed : buttons.repeated;
     if (p.scrolling && !(pressed & back) && (!(buttons.held & kDirections) || (pressed & ~kDirections))) {
         const int target = static_cast<int>(p.matches[p.position]);
         preview(slot, 0, false);
