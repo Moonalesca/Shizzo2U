@@ -28,8 +28,9 @@ Volleyball_ (Xbox) disc.
 2. **Show the game where it is:**
    - **Windows, macOS, Linux, and Steam Deck:** open **Gameplay** > **Import
      Costumes** in the launcher and choose your DOAXBV `.iso` (or `datahdd.afs`
-     in its extracted folder, or the folder itself on macOS). Dropping an `.iso`
-     on the Windows/macOS launcher window still imports its soundtrack, not the
+     in its extracted folder, or the folder itself on macOS);
+   - **or in any launcher:** import the disc from **Jukebox** > **Import
+     Disc**, or drop it on the launcher window, which also saves it for the
      swimsuits;
    - **or automatically on any platform:** put the `.iso` (with _xtreme_, _doax_
      or _beach_ in its name) in `private/`, write its path on the first line of

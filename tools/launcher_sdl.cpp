@@ -56,6 +56,9 @@ const char *const kSharpenLabels[] = {"Off", "Low", "Medium", "High"};
 const char *const kDumpLabels[] = {"Off", "PNG", "DDS"};
 const char *const kDisplayLabels[] = {"Windowed", "Borderless", "Fullscreen"};
 const char *const kHitVoiceLabels[] = {"Off", "Quiet", "Normal", "Loud"};
+const char *const kHitVoicesOffUnsaved = "Voices imported, but Hit Voices Off could not be saved to private/launcher.json";
+// Short, so it and the notice it follows fit the two-line footer.
+const char *const kHitVoicesOffSuffix = ". Hit Voices Off could not be saved";
 const char *const kKeyboardPortLabels[] = {"P1", "P2", "P3", "P4"};
 
 enum Item {
@@ -97,7 +100,7 @@ const Row kRows[] = {
     {"Keyboard Player", 4, false, "Controls", "Which player port the keyboard controls when a controller is also plugged in"},
     {"Key Bindings", 1, false, nullptr, "View and change the keyboard keys bound to each controller button"},
     {"Import DOA3 Christie", 1, false, nullptr, "Choose your Dead or Alive 3 ISO (Japan or Europe), plus an optional DOA4 ISO for slope throws; build the game first"},
-    {"Import Disc", 1, false, "Custom Soundtracks", "Choose or drop a DOA3, DOA4, DOAXBV ISO or DOA Dimensions .cci to import music; DOA3 also adds costumes and DOA4 adds hit voices"},
+    {"Import Disc", 1, false, "Custom Soundtracks", "Choose or drop a DOA3, DOA4, DOAXBV ISO or DOA Dimensions .cci to import music; DOA3 adds costumes, DOA4 costumes and hit voices, and DOAXBV sets up swimsuits"},
     {"Music Folder", 1, false, nullptr, "Open the user_music folder for your own MP3, WAV and FLAC songs; they appear in the Jukebox as USER"},
     {"Release Check", 1, false, "Release Updates", "Checks GitHub for a newer release and installs it"},
     {"Check at Startup", 2, true, nullptr, "Looks for a newer release automatically when the launcher opens"},
@@ -494,11 +497,12 @@ Settings loadSettings(const std::string &path)
     return settings;
 }
 
-bool saveSettings(const std::string &path, const Settings &settings)
+using SettingEntries = std::vector<std::pair<std::string, std::string>>;
+
+// The file is shared: the Windows launcher, the in-game PC SETTINGS page
+// and run_game.py read keys this launcher does not write, so keep every entry it does not own.
+bool readEntries(const std::string &path, SettingEntries &entries)
 {
-    // The file is shared: the Windows launcher, the in-game PC SETTINGS page
-    // and run_game.py read keys this launcher does not write, so keep every entry it does not own.
-    std::vector<std::pair<std::string, std::string>> entries;
     std::ifstream existing(path, std::ios::binary);
     if (existing.is_open()) {
         const std::string text{std::istreambuf_iterator<char>(existing), std::istreambuf_iterator<char>()};
@@ -509,11 +513,32 @@ bool saveSettings(const std::string &path, const Settings &settings)
         std::error_code error;
         if (std::filesystem::exists(path, error) || error) return false;
     }
-    const auto put = [&entries](const char *key, const std::string &value) {
-        for (auto &entry : entries)
-            if (entry.first == key) { entry.second = value; return; }
-        entries.emplace_back(key, value);
-    };
+    return true;
+}
+
+void putEntry(SettingEntries &entries, const char *key, const std::string &value)
+{
+    for (auto &entry : entries)
+        if (entry.first == key) { entry.second = value; return; }
+    entries.emplace_back(key, value);
+}
+
+bool writeEntries(const std::string &path, const SettingEntries &entries);
+
+// Saves only Hit Voices Off, keeping what an import or the game wrote meanwhile.
+bool saveHitVoicesOff(const std::string &path)
+{
+    SettingEntries entries;
+    if (!readEntries(path, entries)) return false;
+    putEntry(entries, "hitVoices", "false");
+    return writeEntries(path, entries);
+}
+
+bool saveSettings(const std::string &path, const Settings &settings)
+{
+    SettingEntries entries;
+    if (!readEntries(path, entries)) return false;
+    const auto put = [&entries](const char *key, const std::string &value) { putEntry(entries, key, value); };
     put("height", std::to_string(settings.height));
     put("displayMode", std::string("\"") + settings.display_mode + "\"");
     put("msaa", std::to_string(settings.msaa));
@@ -542,6 +567,11 @@ bool saveSettings(const std::string &path, const Settings &settings)
     put("textureDump", std::string("\"") + settings.texture_dump + "\"");
     put("keyboardPort", std::to_string(settings.keyboard_port & 3));
     if (!settings.game_source.empty()) put("game_source", "\"" + jsonEscape(settings.game_source) + "\"");
+    return writeEntries(path, entries);
+}
+
+bool writeEntries(const std::string &path, const SettingEntries &entries)
+{
     const std::string temp = path + ".tmp";
     {
         std::ofstream file(temp, std::ios::trunc);
@@ -783,13 +813,12 @@ struct Launcher {
     size_t optional_prompt_index = 0;
     bool waiting_optional_file = false;
     std::string voice_receipt_before_build;
-    int hit_voices_at_build_start = 0;
+    bool hit_voices_edited_during_task = false;
     std::string optional_last_error;
-    // Disc detection via tools/import_soundtrack.py --detect, and the DOA4 ISO to chain voices after its music.
+    // Disc detection via tools/import_soundtrack.py --detect.
     SDL_Process *detect = nullptr;
     std::string detect_path;
     bool detect_fallback_build = false;
-    std::string voices_next;
 
     std::string readVoiceReceiptStamp() const
     {
@@ -955,9 +984,15 @@ struct Launcher {
         return "";
     }
 
+    void setChoice(int item, int value)
+    {
+        choice[item] = value;
+        if (item == HIT_VOICES && build != nullptr) hit_voices_edited_during_task = true;
+    }
+
     void change(int item, int step)
     {
-        choice[item] = wrapIndex(choice[item] + step, kRows[item].count);
+        setChoice(item, wrapIndex(choice[item] + step, kRows[item].count));
     }
 
     std::string updateStatus() const
@@ -1516,7 +1551,7 @@ struct Launcher {
         if (!kPages[menu].has_defaults) return;
         const Uint64 now = SDL_GetTicks();
         if (reset_armed_page == menu && now < reset_armed_until) {
-            for (int r : rows()) if (!isButton(r)) choice[r] = defaults[r];
+            for (int r : rows()) if (!isButton(r)) setChoice(r, defaults[r]);
             reset_armed_page = -1;
             notice = std::string("Defaults restored on ") + kPages[menu].name;
         } else {
@@ -1712,7 +1747,7 @@ struct Launcher {
             return;
         }
         if (last == "doa3" || last == "doa4" || last == "doaxbv" || last == "doad") {
-            startDiscImport(path, last == "doa4");
+            startDiscImport(path);
         } else if (last == "doa2u" && fallback) {
             useDisc(path);
         } else if (isCardImageExtension(path)) {
@@ -1726,16 +1761,15 @@ struct Launcher {
         }
     }
 
-    void startDiscImport(const std::string &path, bool chain_voices)
+    void startDiscImport(const std::string &path)
     {
         if (hasTask()) { notice = "Wait for the current task to finish"; return; }
         if (installing) { notice = "Wait for the update to finish"; return; }
-        voices_next = chain_voices ? path : "";
         const std::string python = pythonExecutable();
         const std::string script = root + "/tools/import_soundtrack.py";
         const std::vector<const char *> args{python.c_str(), script.c_str(), path.c_str()};
         startTask(args, TaskKind::Soundtrack);
-        if (build == nullptr) { voices_next.clear(); return; }
+        if (build == nullptr) return;
         menu = kJukeboxPage;
         in_page = true;
         row = rowIndexOf(IMPORT_DISC);
@@ -2060,10 +2094,8 @@ struct Launcher {
                 : "Cannot start the build: ") + SDL_GetError();
             return;
         }
-        if (kind == TaskKind::Build) {
-            voice_receipt_before_build = readVoiceReceiptStamp();
-            hit_voices_at_build_start = choice[HIT_VOICES];
-        }
+        if (kind == TaskKind::Build) voice_receipt_before_build = readVoiceReceiptStamp();
+        hit_voices_edited_during_task = false;
         build_pid = static_cast<int>(SDL_GetNumberProperty(SDL_GetProcessProperties(build), SDL_PROP_PROCESS_PID_NUMBER, 0));
         build_start = SDL_GetTicks();
         next_log = 0;
@@ -2099,6 +2131,16 @@ struct Launcher {
         if (!file) return false;
         std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
         return text.find(needle) != std::string::npos;
+    }
+
+    // After a voice import, Hit Voices turns on unless the player switched it off mid-task.
+    // Returns false when that Off could not be saved over the importer's On.
+    bool settleHitVoices(int imported)
+    {
+        if (choice[HIT_VOICES] != 0) return true;
+        if (hit_voices_edited_during_task) return saveHitVoicesOff(root + "/private/launcher.json");
+        choice[HIT_VOICES] = imported;
+        return true;
     }
 
     void pollBuild()
@@ -2145,26 +2187,45 @@ struct Launcher {
             return;
         }
         if (finished == TaskKind::Soundtrack) {
-            const std::string chain_iso = voices_next;
-            voices_next.clear();
-            if (code == 0 && !chain_iso.empty()) {
-                startVoicesImport(chain_iso);
-                return;
-            }
+            const auto logged = [this](const char *text) { return logContains("/private/import.log", text); };
             if (code == 0) {
-                if (logContains("/private/import.log", "Warning: DOA3 costumes")) {
+                const std::string tail = logTail("/private/import.log");
+                const bool voices = logged("DOA4 hit voices imported.");
+                const bool voices_saved = !voices || settleHitVoices(defaults[HIT_VOICES]);
+                const auto join = [](std::string &list, const char *separator, const char *name) {
+                    list += (list.empty() ? "" : separator) + std::string(name);
+                };
+                const bool doa4_pending = tail.rfind("DOA4 soundtrack imported;", 0) == 0;
+                if (logged("Warning: DOA3 costumes")) {
                     notice = "Soundtrack imported, but DOA3 costumes failed; see private/import.log";
+                } else if (logged("Warning: DOAXBV disc path could not be saved")) {
+                    notice = "Soundtrack imported, but the DOAXBV swimsuit disc path could not be saved; see private/import.log";
+                } else if (logged("DOAXBV soundtrack imported (music only)")) {
+                    notice = "DOAXBV soundtrack imported (music only); disc is missing readable swimsuit archives";
+                } else if (logged("Warning: DOA4")) {
+                    std::string failed;
+                    if (logged("Warning: DOA4 hit voices")) join(failed, " and ", "hit voices");
+                    if (logged("Warning: DOA4 costumes")) join(failed, " and ", "costumes");
+                    if (logged("Warning: DOA4 slope throws") || logged("Warning: DOA4 costumes and slope throws"))
+                        join(failed, " and ", "slope throws");
+                    notice = (failed.empty() ? "Soundtrack imported, but a DOA4 extra failed"
+                                             : "Soundtrack imported, but DOA4 " + failed + " failed") + "; see private/import.log";
+                    if (doa4_pending) notice += ". " + utf8Truncate(tail, 140);
+                } else if (tail.rfind("DOA3 soundtrack and costumes imported.", 0) == 0) {
+                    notice = "DOA3 soundtrack and costumes imported. Open JUKEBOX or Character Select";
+                } else if (tail.rfind("DOA3 soundtrack imported; build the game to finish importing DOA3 costumes.", 0) == 0) {
+                    notice = "Soundtrack imported. Build the game to finish importing DOA3 costumes";
+                } else if (doa4_pending || tail.rfind("DOA3 soundtrack", 0) == 0) {
+                    notice = utf8Truncate(tail, 140);
                 } else {
-                    const std::string tail = logTail("/private/import.log");
-                    if (tail.rfind("DOA3 soundtrack and costumes imported.", 0) == 0)
-                        notice = "DOA3 soundtrack and costumes imported. Open JUKEBOX or Character Select";
-                    else if (tail.rfind("DOA3 soundtrack imported; build the game to finish importing DOA3 costumes.", 0) == 0)
-                        notice = "Soundtrack imported. Build the game to finish importing DOA3 costumes";
-                    else if (tail.rfind("DOA3 soundtrack", 0) == 0)
-                        notice = utf8Truncate(tail, 140);
-                    else
-                        notice = "Imported. Open JUKEBOX in the game's main menu";
+                    std::string extras;
+                    if (voices) join(extras, ", ", "hit voices");
+                    if (logged("DOA4 costumes imported.")) join(extras, ", ", "costumes");
+                    if (logged("Christie DOA4 slope throws imported.")) join(extras, ", ", "slope throws");
+                    notice = extras.empty() ? "Imported. Open JUKEBOX in the game's main menu"
+                                            : "DOA4 soundtrack imported with " + extras + ". Open JUKEBOX in the game's main menu";
                 }
+                if (!voices_saved) notice += kHitVoicesOffSuffix;
             } else {
                 const std::string tail = logTail("/private/import.log");
                 const std::string head = tail.empty() ? "Import failed" : "Import failed: " + tail;
@@ -2175,13 +2236,11 @@ struct Launcher {
         if (finished == TaskKind::Voices) {
             const std::string tail = logTail("/private/voice-import.log");
             if (code == 0) {
-                bool enabled = false;
-                if (choice[HIT_VOICES] == 0) {
-                    choice[HIT_VOICES] = defaults[HIT_VOICES];
-                    enabled = true;
-                }
-                notice = enabled ? "Voices imported. Hit Voices is on; adjust its volume on the Audio page"
-                                 : "Voices imported. Existing clip selections are kept";
+                const bool was_off = choice[HIT_VOICES] == 0;
+                const bool saved = settleHitVoices(defaults[HIT_VOICES]);
+                notice = !saved ? kHitVoicesOffUnsaved
+                    : was_off && choice[HIT_VOICES] != 0 ? "Voices imported. Hit Voices is on; adjust its volume on the Audio page"
+                    : "Voices imported. Existing clip selections are kept";
             } else {
                 const std::string head = tail.empty() ? "Voice import failed" : "Voice import failed: " + tail;
                 notice = utf8Truncate(head, 140) + " (see private/voice-import.log)";
@@ -2193,14 +2252,14 @@ struct Launcher {
         needs_rebuild = built && (code == 0 ? needsUpdateRebuild(root) : needs_rebuild || needsUpdateRebuild(root));
         if (code == 0) {
             const std::string voice_receipt_after = readVoiceReceiptStamp();
-            if (!voice_receipt_after.empty() && voice_receipt_after != voice_receipt_before_build
-                && hit_voices_at_build_start == 0 && choice[HIT_VOICES] == 0) {
+            bool voices_saved = true;
+            if (!voice_receipt_after.empty() && voice_receipt_after != voice_receipt_before_build) {
                 const Settings latest = loadSettings(root + "/private/launcher.json");
-                if (latest.hit_voices) {
-                    choice[HIT_VOICES] = latest.hit_voice_volume == "quiet" ? 1 : latest.hit_voice_volume == "loud" ? 3 : 2;
-                }
+                if (latest.hit_voices)
+                    voices_saved = settleHitVoices(latest.hit_voice_volume == "quiet" ? 1 : latest.hit_voice_volume == "loud" ? 3 : 2);
             }
-            notice = logContains("/private/build.log", "Skipping playable Christie")
+            notice = !voices_saved ? kHitVoicesOffUnsaved
+                : logContains("/private/build.log", "Skipping playable Christie")
                 ? "Build complete. Christie skipped (needs DOA3 Japan 3.1/Europe 3.2)"
                 : "Build complete. Choose Play (or press F5) to start";
             if (menu == kGamePage) { in_page = true; row = kPlayRow; scroll_px = 0; }
@@ -2246,7 +2305,6 @@ struct Launcher {
         SDL_WaitProcess(build, true, nullptr);
         SDL_DestroyProcess(build);
         build = nullptr;
-        voices_next.clear();
         task_progress.clear();
         stop_armed = false;
         update_build = false;
@@ -2256,6 +2314,9 @@ struct Launcher {
             : task_kind == TaskKind::Voices ? "Voice import cancelled"
             : "Build cancelled";
         task_kind = TaskKind::Build;
+        // The stopped task may already have saved Hit Voices On over the player's Off.
+        if (hit_voices_edited_during_task && !settleHitVoices(0))
+            notice += kHitVoicesOffSuffix;
     }
 
     int exitRequested()
@@ -2644,7 +2705,7 @@ struct Launcher {
             change(item, 1);
         } else {
             const int seg = hitSeg(i, x, y);
-            if (seg >= 0 && seg < kRows[item].count) choice[item] = seg;
+            if (seg >= 0 && seg < kRows[item].count) setChoice(item, seg);
             else change(item, 1);
         }
         return -1;
