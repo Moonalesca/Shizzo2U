@@ -375,8 +375,10 @@ static void test_hash_ranges(void)
         {0x008783a9u, true}, {0x008783a8u, false}, {0x0087cfa4u, true}, {0x0087cfa5u, true}, {0x0087cfa6u, false},
         {0x00878392u, false}, {0x00878393u, true}, {0x00878394u, false}, /* g_language bounds */
         {0x0087af87u, false}, {0x0087af88u, true}, {0x0087af8fu, true}, {0x0087af90u, false}, /* slots 2, 3 scale */
-        {0x0087ae51u, false}, {0x0087ae52u, true}, {0x0087ae53u, false}, /* side 0's model slot */
-        {0x0087aee5u, false}, {0x0087aee6u, true}, {0x0087aee7u, false}, /* side 1's model slot */
+        {0x0087ad73u, false}, {0x0087ad74u, true}, {0x0087ad75u, true}, /* g_fighter_bank_loaded */
+        {0x0087ad76u, true}, {0x0087ad77u, true}, {0x0087ad78u, false},
+        {0x0087ae50u, false}, {0x0087ae51u, true}, {0x0087ae52u, true}, {0x0087ae53u, false}, /* side 0's slots */
+        {0x0087aee4u, false}, {0x0087aee5u, true}, {0x0087aee6u, true}, {0x0087aee7u, false}, /* side 1's slots */
         {0x00879cefu, false}, {0x00879cf0u, true}, {0x0087a8efu, true}, {0x0087a8f0u, false}, /* g_launch_data bounds */
     };
     for (size_t p = 0u; p < sizeof probes / sizeof *probes; ++p) {
@@ -1333,6 +1335,34 @@ static void test_fight_pair_lockstep(void)
     CHECK(opponent == other_ina);
 }
 
+/* A spectator's view of the same two. */
+static void test_fighters(void)
+{
+    const uint64_t first = 0x0009000000000001ull, second = 0x0009000000000002ull;
+    const uint32_t first_ina = ina(10u, 0u, 0u, 1u), second_ina = ina(10u, 0u, 0u, 2u);
+    uint32_t pair[2] = {0u, 0u};
+
+    reset_guest();
+    set_member(RECORD_A, first, first_ina, false);
+    set_member(RECORD_B, second, second_ina, false);
+    set_slots(RECORD_A, RECORD_B);
+    set_slot_count(2u);
+    CHECK(recomp_game_live_fighters(pair) && pair[0] == first_ina && pair[1] == second_ina);
+    /* Slot 1 keeps the record of a player who left. */
+    set_slot_count(1u);
+    CHECK(!recomp_game_live_fighters(pair));
+
+    set_slot_count(2u);
+    set_lockstep_pair(second, first);
+    CHECK(recomp_game_live_fighters(pair) && pair[0] == first_ina && pair[1] == second_ina);
+    /* No participant yet, though a record has no XUID either. */
+    set_member(RECORD_B, 0u, second_ina, false);
+    set_lockstep_pair(0u, first);
+    CHECK(!recomp_game_live_fighters(pair));
+    set_lockstep_pair(first, 0u);
+    CHECK(!recomp_game_live_fighters(pair));
+}
+
 static void test_round_start(void)
 {
     const uint64_t me = 0x0009000000000001ull, other = 0x0009000000000002ull;
@@ -1448,17 +1478,56 @@ static void test_round_start(void)
     for (size_t i = 0u; i < sizeof fight_ram; ++i) untouched += fight_ram[i] == 0xa5u;
     CHECK(untouched == sizeof fight_ram);
 
-    /* A plain fight unloads a fighter bank left in slot 2 or 3 (here 3, as a
-       former spectator has it) through the game's own unload, and the call
-       leaves the registers and the stack as they were. A Tag match (0x87d49d)
-       keeps all 4 slots. A 1v1 Team Battle unloads each side's idle slot
-       (active ^ 2), including slot 1 (0x87ad75) when side 1 is in slot 3. */
+    /* A Single match's fighter lists come out the same whichever bank slot each
+       side is in: battle_start_fight wrote place active >> 1 and left an old
+       value in the other. Places 0 and 1 take the side's own fighter, the rest
+       clear. A Tag match keeps both partners. */
+    for (uint32_t tag = 0u; tag < 2u; ++tag) {
+        for (uint32_t place = 0u; place < 2u; ++place) {
+            memset(fight_ram, 0xa5, sizeof fight_ram);
+            fight_ram[0x0087cfa0u - FIGHT_BASE] = 5u;
+            fight_ram[0x0087d49du - FIGHT_BASE] = (uint8_t)tag;
+            for (uint32_t side = 0u; side < 2u; ++side) {
+                const uint8_t character = (uint8_t)(3u + side), costume = (uint8_t)(6u + side);
+                fight_ram[0x0087ae51u + side * 0x94u - FIGHT_BASE] = (uint8_t)(side + place * 2u);
+                fight_ram[0x0087ae31u + side * 0x94u - FIGHT_BASE] = character;
+                fight_ram[0x0087ae32u + side * 0x94u - FIGHT_BASE] = costume;
+                fight_ram[0x0087ae0cu + side * 7u + place - FIGHT_BASE] = character;
+                fight_ram[0x0087d24cu + side * 7u + place - FIGHT_BASE] = costume;
+            }
+            round_start_eax = 0u;
+            recomp_runtime.registers.esp = 0x1c00u;
+            round_start();
+            for (uint32_t side = 0u; side < 2u; ++side) {
+                const uint32_t chars = 0x0087ae0cu + side * 7u, costumes = 0x0087d24cu + side * 7u;
+                for (uint32_t i = 0u; i < 7u; ++i) {
+                    const bool own = tag != 0u ? i == place : i < 2u;
+                    const uint8_t other = tag != 0u ? 0xa5u : 0u;
+                    CHECK(fight_ram[chars + i - FIGHT_BASE] == (own ? 3u + side : other));
+                    CHECK(fight_ram[costumes + i - FIGHT_BASE] == (own ? 6u + side : other));
+                }
+            }
+            CHECK(fight_ram[0x0087ae0bu - FIGHT_BASE] == 0xa5u && fight_ram[0x0087ae1au - FIGHT_BASE] == 0xa5u);
+            CHECK(fight_ram[0x0087d24bu - FIGHT_BASE] == 0xa5u && fight_ram[0x0087d25au - FIGHT_BASE] == 0xa5u);
+        }
+    }
+
+    /* A Single match or a 1v1 Team Battle unloads the bank left in each side's
+       idle slot (active ^ 2; slot 3 for a former spectator, slot 0 or 1 when
+       the side is in 2 or 3) through the game's own unload, keeps the active
+       slots, and the call leaves the registers and the stack as they were. A
+       Tag match (0x87d49d) keeps all 4 slots. */
     static const struct {
         uint8_t tag, mode, active0, active1, loaded[4];
         unsigned unloaded;
     } banks[] = {
         {0u, 5u, 0u, 1u, {1u, 1u, 0u, 1u}, 1u << 3},
+        {0u, 5u, 2u, 1u, {1u, 1u, 1u, 0u}, 1u << 0},
+        {0u, 5u, 0u, 3u, {1u, 1u, 0u, 1u}, 1u << 1},
+        {0u, 5u, 2u, 3u, {1u, 1u, 1u, 1u}, (1u << 0) | (1u << 1)},
+        {0u, 5u, 2u, 3u, {0u, 0u, 1u, 1u}, 0u},
         {1u, 5u, 0u, 1u, {1u, 1u, 0u, 1u}, 0u},
+        {1u, 5u, 2u, 3u, {1u, 1u, 1u, 1u}, 0u},
         {0u, 8u, 0u, 3u, {1u, 1u, 0u, 1u}, 1u << 1},
         {0u, 8u, 2u, 1u, {1u, 1u, 1u, 0u}, 1u << 0},
         {0u, 8u, 0u, 1u, {1u, 1u, 1u, 1u}, (1u << 2) | (1u << 3)},
@@ -1512,6 +1581,7 @@ int main(void)
     test_stop_lockstep();
     test_fight_pair();
     test_fight_pair_lockstep();
+    test_fighters();
     test_round_start();
     if (failures != 0) {
         fprintf(stderr, "live_fight_test: %d failure(s)\n", failures);

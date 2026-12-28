@@ -165,7 +165,8 @@ static bool env_default_on(int *cache, const char *name)
 
 static bool chest_placement_enabled(void) { static int on = -1; return env_default_on(&on, "RECOMP_CHEST_PLACE"); }
 static bool neck_follow_enabled(void) { static int on = -1; return env_default_on(&on, "RECOMP_NECK_FOLLOW"); }
-static bool skirt_physics_enabled(void) { static int on = -1; return env_default_on(&on, "RECOMP_SKIRT_PHYSICS"); }
+/* The costume pictures pose suits on their own thread, beside the game. */
+static bool skirt_physics_enabled(void) { static _Thread_local int on = -1; return env_default_on(&on, "RECOMP_SKIRT_PHYSICS"); }
 
 static bool chest_to_head(RecompCostumeAsset *a, float out[16])
 {
@@ -206,8 +207,22 @@ static void doax_bank(const RecompCostumeAsset *a,
             else extra = (int)i;
         }
         if (relative >= 0) {
+            if (extra < 0 && parent == 0u && (bone == 16u || bone == 20u)) {
+                /* DOA2U's 15-bone palette omits clavicles (16, 20), and the
+                   recipe's relative matrices capture arbitrary idle-frame tilts
+                   while part offsets are pure translations. Keep each clavicle
+                   aligned to the chest so shoulders do not drop or yaw across
+                   suits and girls, and chest/clavicle seams stay aligned. */
+                const float *t = a->relative[relative] + 12, *pm = b[parent];
+                for (unsigned r = 0; r < 3; ++r)
+                    memcpy(b[bone] + r * 4, pm + r * 4, 3 * sizeof(float));
+                for (unsigned c = 0; c < 3; ++c)
+                    b[bone][12 + c] = t[0] * pm[c] + t[1] * pm[4 + c] + t[2] * pm[8 + c] + pm[12 + c];
+                b[bone][15] = 1.0f;
+                continue;
+            }
             recomp_costume_mat_mul(a->relative[relative], b[parent], b[bone]);
-            static int neck = -1;
+            static _Thread_local int neck = -1;
             if (neck < 0) { const char *t = getenv("RECOMP_COSTUME_NECK"); neck = t ? atoi(t) : 50; }
             if (extra >= 0 && a->relative_parent[extra] < 15u && neck > 0) {
                 float carried[16], mid[16];
@@ -605,6 +620,76 @@ static void skin_part(RecompCostumeAsset *a, RecompCostumePart *p,
         out[6] = uv[0];
         out[7] = uv[1];
     }
+}
+
+/* The bind that puts a chest-physics part's vertices in the chest bone's space,
+   or NULL for any other part. */
+static const float *soft_chest_bind(const RecompCostumePart *p)
+{
+    if (!p->soft || !p->mask || p->soft_params[0] < 100.0f) return NULL;
+    for (uint32_t k = 0; k < p->world_count; ++k) if (p->bones[k] == 0u) return p->offsets[k];
+    return NULL;
+}
+
+static void rest_position(const RecompCostumePart *p, const float bind[16], uint32_t v, float out[3])
+{
+    float pos[3];
+    memcpy(pos, p->vertices + (size_t)v * p->stride, 12);
+    for (unsigned c = 0; c < 3; ++c)
+        out[c] = pos[0] * bind[c] + pos[1] * bind[4 + c] + pos[2] * bind[8 + c] + bind[12 + c];
+}
+
+/* The recipes' softness masks were captured per part, so skin can swing further
+   than the fabric over it and show through. Fabric within 1 cm of the skin
+   takes the skin's softness, fading back to its own at 2 cm. */
+static void match_chest_softness(RecompCostumeAsset *a)
+{
+    enum { NEAREST = 6 };
+    size_t count = 0;
+    for (uint32_t i = 0; i < a->part_count; ++i)
+        if (!(a->parts[i].flags & 16u) && soft_chest_bind(&a->parts[i])) count += a->parts[i].vertex_count;
+    float (*skin)[4] = count ? malloc(count * sizeof *skin) : NULL;
+    a->chest_matched = skin || !count; /* out of memory: try again next pose */
+    if (!skin) return;
+    count = 0;
+    for (uint32_t i = 0; i < a->part_count; ++i) {
+        const RecompCostumePart *p = &a->parts[i];
+        const float *bind = soft_chest_bind(p);
+        if ((p->flags & 16u) || !bind) continue;
+        for (uint32_t v = 0; v < p->vertex_count; ++v, ++count) {
+            rest_position(p, bind, v, skin[count]);
+            skin[count][3] = p->mask[v];
+        }
+    }
+    for (uint32_t i = 0; i < a->part_count; ++i) {
+        RecompCostumePart *p = &a->parts[i];
+        const float *bind = soft_chest_bind(p);
+        if (!(p->flags & 16u) || !bind) continue;
+        for (uint32_t v = 0; v < p->vertex_count; ++v) {
+            float at[3], best[NEAREST], soft[NEAREST] = {0};
+            rest_position(p, bind, v, at);
+            for (unsigned k = 0; k < NEAREST; ++k) best[k] = INFINITY;
+            for (size_t s = 0; s < count; ++s) {
+                const float x = skin[s][0] - at[0], y = skin[s][1] - at[1], z = skin[s][2] - at[2];
+                const float d = x * x + y * y + z * z;
+                if (d >= best[NEAREST - 1]) continue;
+                unsigned k = NEAREST - 1;
+                for (; k > 0 && d < best[k - 1]; --k) { best[k] = best[k - 1]; soft[k] = soft[k - 1]; }
+                best[k] = d;
+                soft[k] = skin[s][3];
+            }
+            const float share = clamp01((0.02f - sqrtf(best[0])) / 0.01f);
+            if (share == 0.0f) continue;
+            float sum = 0.0f, total = 0.0f;
+            for (unsigned k = 0; k < NEAREST && best[k] < INFINITY; ++k) {
+                const float w = 1.0f / (best[k] + 1e-8f);
+                sum += w * soft[k];
+                total += w;
+            }
+            p->mask[v] += share * (sum / total - p->mask[v]);
+        }
+    }
+    free(skin);
 }
 
 static void step_soft(RecompCostumeFighterPose *pose, const RecompCostumeAsset *a,
@@ -1047,6 +1132,7 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     if (keep_head) attach_head(a, game_bones, bank);
     recomp_costume_hand_shift(game_bones[5], bank[5], pose->hand_shift[0]);
     recomp_costume_hand_shift(game_bones[11], bank[11], pose->hand_shift[1]);
+    if (!a->chest_matched) match_chest_softness(a);
     step_soft(pose, a, bank, present);
 
     const bool skip_doax_hands = keep_head && keep_native_hands;

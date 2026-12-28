@@ -102,12 +102,16 @@ typedef struct RecompCostumeAsset {
     float head_up, head_forward;
     float chest_to_head[16];
     int chest_to_head_state;
-    bool cloth_bound;
+    bool cloth_bound, chest_matched;
     uint32_t serial, skirt_count;
     RecompCostumeAssetSkirt *skirts;
     uint32_t chain_count;
     RecompCostumeAssetChain *chains;
 } RecompCostumeAsset;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 /* Builds a suit recipe from pack[pack_index] against disc and parses its DXC1
    image into out (zero-initialized by the caller). slot assigns synthetic
@@ -136,5 +140,9 @@ typedef struct RecompCostumeCache {
 RecompCostumeAsset *recomp_costume_cache_get(RecompCostumeCache *cache,
     RecompSuitPack *pack, RecompSuitDisc *disc, int index, bool *failed,
     RecompCostumeAsset *const *worn, unsigned worn_count);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

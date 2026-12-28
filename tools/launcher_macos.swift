@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// macOS launcher: pick resolution, display mode, anti-aliasing, sharpening, ambient occlusion,
-// lighting, widescreen, 5.1 surround, hit voices, the free camera, the intro skip, the staff-roll
-// dedication card and texture dumping, remember them in private/launcher.json, then exit 0 so
-// launcher.sh starts the game. Mirrors tools/launcher.cs, including the GAME page,
+// macOS launcher: build the game from your Disc 2 ISO and pick resolution, display mode,
+// anti-aliasing, sharpening, ambient occlusion, lighting, widescreen, VRR, 5.1 surround,
+// DOA4 hit voices, the free camera, the intro skip, unlocks, costumes, the staff-roll dedication
+// card, texture dumping and keyboard bindings, plus Jukebox imports; remember them in
+// private/launcher.json, then exit 0 so launcher.sh starts the game. Mirrors tools/launcher.cs,
 // with MSAA up to SDL_GPU's 8x. Adapted from committed DOA3 tools/launcher_macos.swift at ce393e4.
 // Keyboard, mouse and GameController pads all work. Exits 1 if the window is closed.
 import AppKit
@@ -12,9 +13,20 @@ import UniformTypeIdentifiers
 let root = URL(fileURLWithPath: CommandLine.arguments.count > 1
     ? CommandLine.arguments[1] : FileManager.default.currentDirectoryPath)
 let settingsURL = root.appendingPathComponent("private/launcher.json")
+let keyboardURL = root.appendingPathComponent("private/keyboard.json")
 let updaterAvailable = FileManager.default.fileExists(atPath: root.appendingPathComponent("VERSION").path)
 let doa3CostumesImporter = root.appendingPathComponent("tools/import_doa3_costumes.py").path
 let doa3CostumesAvailable = FileManager.default.fileExists(atPath: doa3CostumesImporter)
+let doa4CostumesImporter = root.appendingPathComponent("tools/import_doa4_costumes.py").path
+let doa4CostumesAvailable = FileManager.default.fileExists(atPath: doa4CostumesImporter)
+let importDiscExtras: String = {
+    var extras: [String] = []
+    if doa3CostumesAvailable { extras.append("DOA3 costumes") }
+    if doa4CostumesAvailable { extras.append("DOA4 costumes") }
+    extras.append("DOA4 hit voices")
+    extras.append("DOAXBV swimsuits")
+    return extras.joined(separator: ", ")
+}()
 
 let heights = [480, 720, 1080, 1440, 2160]
 let samples = [1, 2, 4, 8]
@@ -45,6 +57,15 @@ var gameSource: String = settings["game_source"] as? String ?? ""
 let buildLogURL = root.appendingPathComponent("private/build.log")
 func isBuilt() -> Bool {
     FileManager.default.fileExists(atPath: root.appendingPathComponent("build/recomp-program/recomp_program_runner").path)
+}
+// The albums tools/import_soundtrack.py has put in jukebox/ for the game's Jukebox.
+func jukeboxStatus() -> String {
+    let albums = ["doa3", "doa4", "doaxbv", "doad"]
+        .filter { FileManager.default.fileExists(atPath: root.appendingPathComponent("jukebox/\($0)/tracks.txt").path) }
+        .map { $0 == "doaxbv" ? "DOAX" : $0.uppercased() }
+    return albums.isEmpty
+        ? "Import your DOA3, DOA4, DOAXBV or DOA Dimensions disc to add its soundtrack to the in-game Jukebox"
+        : "In the Jukebox: DOA2U, " + albums.joined(separator: ", ") + ". Import another disc to add its soundtrack"
 }
 func installedVersion() -> String? {
     let url = root.appendingPathComponent("VERSION")
@@ -80,6 +101,11 @@ func boolSetting(_ key: String, _ fallback: Bool) -> Bool {
 }
 func stringSetting(_ key: String, _ fallback: String) -> String {
     settings[key] as? String ?? fallback
+}
+func hitVoicesIndex(_ saved: [String: Any]) -> Int {
+    guard (saved["hitVoices"] as? NSNumber)?.boolValue ?? true else { return 0 }
+    let volume = saved["hitVoiceVolume"] as? String
+    return volume == "quiet" ? 1 : volume == "loud" ? 3 : 2
 }
 func screenSetting() -> String {
     settings["screen"] as? String ?? (boolSetting("widescreen", true) ? "16:9" : "4:3")
@@ -216,7 +242,7 @@ final class LauncherView: NSView {
     static let footerY: CGFloat = h - 52, footerH: CGFloat = 52
     static let taskBarH: CGFloat = 30, taskBarY: CGFloat = footerY - taskBarH - 8
     static let rowH: CGFloat = 32, rowGap: CGFloat = 2, gameRowH: CGFloat = 42, sectionH: CGFloat = 22, sectionGap: CGFloat = 8
-    static let gamePage = 0, videoPage = 1, jukeboxPage = 4, updatePage = 5
+    static let gamePage = 0, videoPage = 1, audioPage = 2, jukeboxPage = 4, updatePage = 5
     static let discordUrl = "https://discord.gg/56TGGxZnE3"
 
     static let defaultHeightIdx = heights.lastIndex(where: { $0 <= screenHeight }) ?? 0
@@ -242,25 +268,28 @@ final class LauncherView: NSView {
                  ["Off", "On"], boolSetting("ambientOcclusion", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
     let lighting = Row("Lighting", "Per-pixel smooths fighter and stage lighting; Original is Xbox vertex lighting",
                        ["Original", "Per-pixel"], stringSetting("lighting", "original") == "per-pixel" ? 1 : 0, defaultIndex: 0)
+    let uiUpscale = Row("UI Upscaling", "Redraws menus, fonts and the HUD smoother with xBRZ; Off keeps the original art", ["Off", "On"],
+                        boolSetting("uiUpscale", true) ? 1 : 0, defaultIndex: 1, isToggle: true)
+    let vrr = Row("VRR", "For G-SYNC and FreeSync displays; fixed-refresh displays will tear when enabled",
+                  ["Off", "On"], boolSetting("vrr", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
     let surround = Row("Output", "5.1 plays the game's native surround mix", ["Stereo", "5.1"],
                        boolSetting("surround", false) ? 1 : 0, defaultIndex: 0, section: "Sound")
-    let hitVoices: Row = {
-        let on = boolSetting("hitVoices", true)
-        let vol = stringSetting("hitVoiceVolume", "normal")
-        let idx = !on ? 0 : vol == "quiet" ? 1 : vol == "loud" ? 3 : 2
-        return Row("Hit Voices", "Imported DOA4 hit grunts and KO voices in offline fights",
-                   ["Off", "Quiet", "Normal", "Loud"], idx, defaultIndex: 2, section: "DOA4 Hit Voices")
-    }()
-    let musicFolder = Row("Music Folder", "Open user_music for MP3, WAV and FLAC songs; they appear in the Jukebox as USER",
-                          ["Open"], 0, defaultIndex: 0, section: "User Music")
+    let hitVoices = Row("Hit Voices", "Imported DOA4 hit grunts and KO voices in offline fights",
+                        ["Off", "Quiet", "Normal", "Loud"], hitVoicesIndex(settings), defaultIndex: 2,
+                        section: "DOA4 Hit Voices")
+    let importVoicesRow = Row("Import DOA4 Voices", "Choose your Dead or Alive 4 ISO; existing clip selections are kept", ["Choose ISO"], 0)
+    let musicFolder = Row("Music Folder", "Open the user_music folder for your own MP3, WAV and FLAC songs; they appear in the Jukebox as USER",
+                          ["Open"], 0)
     let intro = Row("Intro Movies", "Skip jumps straight to the title screen at boot", ["Play", "Skip"],
                     boolSetting("skipIntro", false) ? 1 : 0, defaultIndex: 0, section: "Experience")
+    let mainMenu = Row("Main Menu", "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row",
+                       ["Grouped", "Original"], boolSetting("menuCategories", true) ? 0 : 1, defaultIndex: 0)
     let playRow = Row("Start Game", "Saves your settings and launches the game (F5 or Cmd+Return from any page)", ["Launch"], 0)
     let christieRow = Row("Import DOA3 Christie", "Choose your Dead or Alive 3 ISO (Japan or Europe), plus an optional DOA4 ISO for slope throws",
                           ["Choose ISO"], 0)
     let chooseGame = Row("Disc 2 ISO", "", ["Choose ISO"], 0)
-    let importDiscRow = Row("Import Disc", "Choose or drop a DOA3, DOA4, DOAXBV ISO or DOA Dimensions .cci to import music" +
-                            (doa3CostumesAvailable ? ". DOA3 also adds costumes" : ""),
+    let importDiscRow = Row("Import Disc", "Choose or drop a DOA3, DOA4, DOAXBV ISO or DOA Dimensions .cci to import music; also adds " +
+                            importDiscExtras,
                             ["Choose ISO"], 0, defaultIndex: 0, section: "Custom Soundtracks")
     let updateRow = Row("Release Check", updaterAvailable ? "Choose Check to look for a newer release"
                         : "Updates are for the release ZIP; this is a source checkout", ["Check"], 0, section: "Release Updates")
@@ -274,29 +303,32 @@ final class LauncherView: NSView {
                         ["Off", "On"], boolSetting("swimsuits", true) ? 1 : 0, defaultIndex: 1, isToggle: true)
     let startFavorite = Row("Start In Favorite", "Each fighter starts in her first favorite swimsuit (L3 + X / B)",
                             ["Off", "On"], boolSetting("swimsuit_start_favorite", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
-    let disc = Row("DOAXBV Disc", "", ["Choose Disc"], 0)
+    let importCostumes = Row("Import Costumes", "", ["Choose Disc"], 0)
     let cpuCostumes = Row("CPU Costumes", "Random dresses CPU opponents in any unlocked costume; offline only", ["Default", "Random"],
                           boolSetting("randomCpuCostumes", false) ? 1 : 0, defaultIndex: 0)
     let dedication = Row("Dedication Card", "Tomonobu Itagaki memorial card before the Story Mode credits", ["Show", "Hide"],
                          boolSetting("dedicationCard", true) ? 0 : 1, defaultIndex: 0)
+    let stageSelect = Row("Stage Select", "Wide Hero shows a large live preview and every stage; Original keeps the game's strip", ["Wide Hero", "Original"],
+                          boolSetting("classicStageSelect", false) ? 1 : 0, defaultIndex: 0)
     let textureDump = Row("Texture Dump", "Writes each texture once to textures/dumps for editing; may stutter while writing",
                           ["Off", "PNG", "DDS"], dumps.firstIndex(of: stringSetting("textureDump", "off")) ?? 0, defaultIndex: 0)
     let keyboardPort = Row("Keyboard Player", "Which player port the keyboard controls when a controller is also plugged in",
                            ["P1", "P2", "P3", "P4"], { let port = intSetting("keyboardPort", 0); return (0...3).contains(port) ? port : 0 }(),
                            defaultIndex: 0, section: "Controls")
+    let keyBindingsRow = Row("Key Bindings", "View and change the keyboard keys bound to each controller button",
+                             ["Open Editor"], 0)
 
     lazy var pages: [Page] = [
         Page(name: "Game", info: "Starts the game, or builds it from your own Disc 2 ISO",
              rows: [playRow, chooseGame], hasDefaults: false),
         Page(name: "Video", info: "Display, frame rate, anti-aliasing, post-processing, and aspect ratio settings",
-             rows: [resolution, displayMode, screen, fps, msaa, smaa, sharpen, ao, lighting], hasDefaults: true),
-        Page(name: "Audio", info: "Surround output, DOA4 hit voice volume, and the user_music folder",
-             rows: [surround, hitVoices, musicFolder], hasDefaults: true),
+             rows: [resolution, displayMode, screen, fps, msaa, smaa, sharpen, ao, lighting, uiUpscale, vrr], hasDefaults: true),
+        Page(name: "Audio", info: "Surround output and DOA4 hit voices",
+             rows: [surround, hitVoices, importVoicesRow], hasDefaults: true),
         Page(name: "Gameplay", info: "Boot behavior, unlocks, costumes, swimsuits, free camera, texture dumping, and keyboard port",
-             rows: [intro, unlock, cpuCostumes, dedication, freeCamera, swimsuits, startFavorite, disc, textureDump, keyboardPort, christieRow], hasDefaults: true),
-        Page(name: "Jukebox", info: doa3CostumesAvailable ? "Import soundtracks from other discs and costumes from DOA3"
-             : "Import soundtracks from other discs",
-             rows: [importDiscRow], hasDefaults: false),
+             rows: [intro, mainMenu, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, importCostumes, textureDump, keyboardPort, keyBindingsRow, christieRow], hasDefaults: true),
+        Page(name: "Jukebox", info: jukeboxStatus(),
+             rows: [importDiscRow, musicFolder], hasDefaults: false),
         Page(name: "Updates", info: updaterAvailable ? "Checks GitHub for a newer release and installs it"
              : "Updates are for the release ZIP; this is a source checkout",
              rows: [updateRow, checkAtStart], hasDefaults: true),
@@ -318,7 +350,7 @@ final class LauncherView: NSView {
     var rowRects: [NSRect] = []
     var segRects: [[NSRect]] = []
 
-    enum TaskKind { case build, christie, soundtrack }
+    enum TaskKind { case build, christie, soundtrack, costumes, voices }
     var buildProcess: Process?
     var taskKind: TaskKind = .build
     var optionalPlanProcess: Process?
@@ -329,7 +361,7 @@ final class LauncherView: NSView {
     var pending: String?
     var updating = false, installing = false, planningOptional = false
     var voiceReceiptBeforeBuild: String?
-    var hitVoicesAtBuildStart = 0
+    var hitVoicesEditedDuringTask = false
     let voiceReceiptURL = root.appendingPathComponent("private/doa4-voice-all/.import-complete")
 
     func readVoiceReceiptStamp() -> String? {
@@ -377,7 +409,9 @@ final class LauncherView: NSView {
         playRow.action = { [weak self] in self?.startGame() }
         christieRow.action = { [weak self] in self?.chooseChristie() }
         chooseGame.action = { [weak self] in self?.chooseGameDisc() }
-        disc.action = { [weak self] in self?.chooseDisc() }
+        importCostumes.action = { [weak self] in self?.chooseCostumes() }
+        importVoicesRow.action = { [weak self] in self?.chooseVoices() }
+        keyBindingsRow.action = { [weak self] in self?.chooseKeyBindings() }
         musicFolder.action = { [weak self] in
             guard let self = self else { return }
             let folder = root.appendingPathComponent("user_music", isDirectory: true)
@@ -385,7 +419,7 @@ final class LauncherView: NSView {
             NSWorkspace.shared.open(folder)
         }
         showGame()
-        showDisc()
+        showCostumes()
         registerForDraggedTypes([.fileURL])
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
         padTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.pollGamepads() }
@@ -438,6 +472,9 @@ final class LauncherView: NSView {
             "sharpen": sharpens[sharpen.index],
             "ambientOcclusion": ao.index == 1,
             "lighting": lighting.index == 1 ? "per-pixel" : "original",
+            "uiUpscale": uiUpscale.index == 1,
+            "menuCategories": mainMenu.index == 0,
+            "vrr": vrr.index == 1,
             "fps": fpsValues[fps.index],
             "skipIntro": intro.index == 1,
             "surround": surround.index == 1,
@@ -449,6 +486,7 @@ final class LauncherView: NSView {
             "swimsuits": swimsuits.index == 1,
             "swimsuit_start_favorite": startFavorite.index == 1,
             "dedicationCard": dedication.index == 0,
+            "classicStageSelect": stageSelect.index == 1,
             "textureDump": dumps[textureDump.index],
             "keyboardPort": keyboardPort.index,
         ]
@@ -467,27 +505,76 @@ final class LauncherView: NSView {
         return chosen
     }
 
-    func showDisc() {
-        disc.info = doaxbvPath.isEmpty ? "No DOAXBV disc chosen; choose its .iso or folder"
-            : "Disc: " + (doaxbvPath as NSString).lastPathComponent
+    func saveSettings() {
+        guard var latest = readSettings() else { return }
+        latest.merge(chosen(over: latest, forPlay: false)) { $1 }
+        try? FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONSerialization.data(withJSONObject: latest, options: [.prettyPrinted, .sortedKeys]).write(to: settingsURL, options: .atomic)
     }
 
-    func chooseDisc() {
+    // Saves only Hit Voices Off over a fresh read, as an import may have turned it on; returns the error, if any.
+    func saveHitVoicesOff() -> String? {
+        guard var latest = readSettings() else { return "could not read private/launcher.json to save Hit Voices Off" }
+        latest["hitVoices"] = false
+        do {
+            try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONSerialization.data(withJSONObject: latest, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: settingsURL, options: .atomic)
+            return nil
+        } catch {
+            return "could not save Hit Voices Off: \(error.localizedDescription)"
+        }
+    }
+
+    func showCostumes() {
+        doaxbvPath = (try? String(contentsOf: doaxbvPathURL, encoding: .utf8))?
+            .components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespaces) ?? ""
+        importCostumes.info = doaxbvPath.isEmpty
+            ? "Choose a DOA3, DOA4, or DOAXBV disc for costumes or swimsuits"
+            : "Choose a DOA3, DOA4, or DOAXBV disc (DOAXBV: \((doaxbvPath as NSString).lastPathComponent))"
+    }
+
+    func chooseCostumes() {
+        guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
         let panel = NSOpenPanel()
-        panel.message = "Choose your DOAXBV disc image (.iso) or its extracted folder"
+        panel.message = "Choose a Dead or Alive 3, 4, or Xtreme Beach Volleyball disc image or extracted folder"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let chosen = url.path
-        do {
-            try FileManager.default.createDirectory(at: doaxbvPathURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try (chosen + "\n").write(to: doaxbvPathURL, atomically: true, encoding: .utf8)
-            doaxbvPath = chosen
-            showDisc()
-        } catch {
-            notice = "Could not save DOAXBV disc path: \(error.localizedDescription)"
+        guard panel.runModal() == .OK, let path = panel.url?.path else { return }
+        let venv = root.appendingPathComponent("private/venv/bin/python3").path
+        let python = FileManager.default.isExecutableFile(atPath: venv) ? venv : "python3"
+        startTask("/usr/bin/env", [python, root.appendingPathComponent("tools/optional_discs.py").path, "--import-costumes", path],
+                  kind: .costumes)
+    }
+
+    func chooseVoices() {
+        guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
+        guard let iso = chooseISO("Import voices from your Dead or Alive 4 ISO") else { return }
+        startVoiceImport(iso)
+    }
+
+    func startVoiceImport(_ iso: String) {
+        guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
+        let venv = root.appendingPathComponent("private/venv/bin/python3").path
+        let python = FileManager.default.isExecutableFile(atPath: venv) ? venv : "python3"
+        startTask("/usr/bin/env", [python, root.appendingPathComponent("tools/import_doa4_voices.py").path, iso],
+                  kind: .voices)
+        guard buildProcess != nil else { return }
+        tab = LauncherView.audioPage
+        inPage = true
+        row = 2
+        scrollPx = 0
+        needsDisplay = true
+    }
+
+    func chooseKeyBindings() {
+        let dialog = KeyBindingsDialog()
+        if dialog.run() {
+            notice = "Key bindings saved to private/keyboard.json"
         }
+        window?.makeFirstResponder(self)
+        needsDisplay = true
     }
 
     func showGame() {
@@ -686,8 +773,16 @@ final class LauncherView: NSView {
         taskKind = .build
         updateBuild = false
         if kind == .build { showGame() }
-        notice = kind == .christie ? "Christie import cancelled" : kind == .soundtrack ? "Disc import cancelled" : "Build cancelled"
-        if kind == .soundtrack { syncSavedDiscSources() }
+        notice = kind == .christie ? "Christie import cancelled"
+            : kind == .costumes ? "Costume import cancelled"
+            : kind == .soundtrack ? "Disc import cancelled"
+            : kind == .voices ? "Voice import cancelled"
+            : "Build cancelled"
+        // The stopped task may already have saved Hit Voices On over the player's Off.
+        if hitVoicesEditedDuringTask && hitVoices.index == 0, let error = saveHitVoicesOff() {
+            notice = (notice ?? "") + ", but " + error
+        }
+        if kind == .soundtrack || kind == .costumes { syncSavedDiscSources(); showCostumes() }
         needsDisplay = true
     }
 
@@ -741,8 +836,26 @@ final class LauncherView: NSView {
     }
 
     func promptMissingOptionalDiscs(_ items: inout [OptionalDiscPlan]) -> Bool {
+        var useAll = false
         for i in items.indices {
-            if items[i].imported || items[i].found != nil { continue }
+            if items[i].imported { continue }
+            if let found = items[i].found {
+                if useAll { continue }
+                let alert = NSAlert()
+                alert.messageText = "Found \(items[i].title) disc"
+                alert.informativeText = "\(items[i].summary).\n\n\(found)\n\nUse it in this build, use every disc found, or skip it."
+                alert.addButton(withTitle: "Use Disc")
+                alert.addButton(withTitle: "Use All")
+                alert.addButton(withTitle: "Skip")
+                alert.addButton(withTitle: "Cancel")
+                switch alert.runModal() {
+                case .alertFirstButtonReturn: break
+                case .alertSecondButtonReturn: useAll = true
+                case .alertThirdButtonReturn: items[i].found = nil
+                default: return false
+                }
+                continue
+            }
             var lastError: String? = nil
             while true {
                 let alert = NSAlert()
@@ -783,6 +896,8 @@ final class LauncherView: NSView {
                     args.append(path)
                 }
             }
+        } else {
+            args.append("--discs-not-asked")
         }
         updateBuild = false
         showGame()
@@ -804,7 +919,9 @@ final class LauncherView: NSView {
 
     func startTask(_ executable: String, _ args: [String], kind: TaskKind) {
         let logURL = kind == .christie ? root.appendingPathComponent("private/christie-import.log")
+            : kind == .costumes ? root.appendingPathComponent("private/costume-import.log")
             : kind == .soundtrack ? root.appendingPathComponent("private/import.log")
+            : kind == .voices ? root.appendingPathComponent("private/voice-import.log")
             : buildLogURL
         let manager = FileManager.default
         try? manager.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -827,20 +944,25 @@ final class LauncherView: NSView {
         }
         do { try process.run() } catch {
             notice = (kind == .christie ? "Cannot start Christie import: "
+                : kind == .costumes ? "Cannot start costume import: "
                 : kind == .soundtrack ? "Cannot start import: "
+                : kind == .voices ? "Cannot start voice import: "
                 : "Cannot start the build: ") + error.localizedDescription
             return
         }
         taskKind = kind
+        hitVoicesEditedDuringTask = false
         if kind == .build {
             voiceReceiptBeforeBuild = readVoiceReceiptStamp()
-            hitVoicesAtBuildStart = hitVoices.index
         }
         buildProcess = process
         stopDeadline = .distantPast
         buildStart = Date()
         if kind != .build {
-            taskProgress = kind == .christie ? "Importing Christie..." : "Importing disc..."
+            taskProgress = kind == .christie ? "Importing Christie..."
+                : kind == .costumes ? "Importing costumes..."
+                : kind == .soundtrack ? "Importing disc..."
+                : "Importing DOA4 hit voices..."
             notice = nil
             needsDisplay = true
             return
@@ -884,19 +1006,75 @@ final class LauncherView: NSView {
             needsDisplay = true
             return
         }
+        if kind == .costumes {
+            syncSavedDiscSources()
+            showCostumes()
+            let logURL = root.appendingPathComponent("private/costume-import.log")
+            let tail = logTail(logURL)
+            if exited && status == 0 {
+                notice = tail.isEmpty ? "Costumes imported." : tail
+            } else {
+                notice = "Costume import failed" + (tail.isEmpty ? "" : ": " + tail) + " (see private/costume-import.log)"
+            }
+            needsDisplay = true
+            return
+        }
         if kind == .soundtrack {
             syncSavedDiscSources()
+            showCostumes()
+            pages[LauncherView.jukeboxPage].info = jukeboxStatus()
             if exited && status == 0 {
                 let logURL = root.appendingPathComponent("private/import.log")
                 let tail = logTail(logURL)
                 let logText = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
+                let lines = logText.split(whereSeparator: \.isNewline)
+                    .map { String($0).trimmingCharacters(in: .whitespaces) }
+                let voicesImported = logText.contains("DOA4 hit voices imported.")
+                var voiceSaveNotice: String?
+                if !hitVoicesEditedDuringTask && logText.contains("Kept the Hit Voices setting saved during the import.") {
+                    // The game or another launcher saved it, so it is newer than this row.
+                    if let latest = readSettings() { hitVoices.index = hitVoicesIndex(latest) }
+                } else if voicesImported && hitVoices.index == 0 {
+                    if !hitVoicesEditedDuringTask {
+                        hitVoices.index = hitVoices.defaultIndex
+                    } else if let error = saveHitVoicesOff() {
+                        voiceSaveNotice = "Voices imported, but " + error
+                    }
+                }
+                let doa4Status = lines.last(where: {
+                    $0.hasPrefix("DOA4 soundtrack imported; restart the game") ||
+                    $0.hasPrefix("DOA4 soundtrack imported; build the game")
+                })
                 if logText.contains("Warning: DOA3 costumes") {
                     notice = "Soundtrack imported, but DOA3 costumes failed; see private/import.log"
+                } else if logText.contains("Warning: DOAXBV disc path could not be saved") {
+                    notice = "Soundtrack imported, but the DOAXBV swimsuit disc path could not be saved; see private/import.log"
+                } else if logText.contains("DOAXBV soundtrack imported (music only)") {
+                    notice = "DOAXBV soundtrack imported (music only); disc is missing readable swimsuit archives"
+                } else if lines.contains(where: { $0.contains("Warning: DOA4") }) {
+                    var failed: [String] = []
+                    if lines.contains(where: { $0.contains("Warning: DOA4 hit voices") }) { failed.append("hit voices") }
+                    if lines.contains(where: { $0.contains("Warning: DOA4 costumes") }) { failed.append("costumes") }
+                    if lines.contains(where: { $0.contains("Warning: DOA4 slope throws") || $0.contains("Warning: DOA4 costumes and slope throws") }) { failed.append("slope throws") }
+                    var message = failed.isEmpty
+                        ? "Soundtrack imported, but a DOA4 extra failed; see private/import.log"
+                        : "Soundtrack imported, but DOA4 " + failed.joined(separator: " and ") + " failed; see private/import.log"
+                    if let doa4Status = doa4Status { message += ". " + doa4Status }
+                    notice = message
                 } else if tail.hasPrefix("DOA3 soundtrack") {
                     notice = tail
+                } else if let doa4Status = doa4Status {
+                    notice = doa4Status
                 } else {
-                    notice = "Soundtrack imported. Open the Jukebox in-game to play it"
+                    var extras: [String] = []
+                    if voicesImported { extras.append("hit voices") }
+                    if logText.contains("DOA4 costumes imported.") { extras.append("costumes") }
+                    if logText.contains("Christie DOA4 slope throws imported.") { extras.append("slope throws") }
+                    notice = extras.isEmpty
+                        ? "Soundtrack imported. Open the Jukebox in-game to play it"
+                        : "DOA4 soundtrack imported with " + extras.joined(separator: ", ") + ". Open the Jukebox in-game to play it"
                 }
+                if let voiceSaveNotice = voiceSaveNotice { notice = voiceSaveNotice }
             } else {
                 let tail = logTail(root.appendingPathComponent("private/import.log"))
                 notice = "Import failed" + (tail.isEmpty ? "" : ": " + tail) + " (see private/import.log)"
@@ -904,10 +1082,31 @@ final class LauncherView: NSView {
             needsDisplay = true
             return
         }
+        if kind == .voices {
+            if exited && status == 0 {
+                if hitVoices.index == 0 && !hitVoicesEditedDuringTask {
+                    hitVoices.index = hitVoices.defaultIndex
+                    saveSettings()
+                    notice = "Voices imported. Hit Voices is on; adjust its volume on the Audio page"
+                } else if hitVoices.index == 0, let error = saveHitVoicesOff() {
+                    notice = "Voices imported, but " + error
+                } else {
+                    notice = "Voices imported. Existing clip selections are kept"
+                }
+            } else {
+                let tail = logTail(root.appendingPathComponent("private/voice-import.log"))
+                notice = "Voice import failed" + (tail.isEmpty ? "" : ": " + tail) + " (see private/voice-import.log)"
+            }
+            needsDisplay = true
+            return
+        }
         updateBuild = false
         built = isBuilt()
         needsRebuild = built && ((exited && status == 0) ? needsUpdateRebuild() : (needsRebuild || needsUpdateRebuild()))
+        pages[LauncherView.jukeboxPage].info = jukeboxStatus()
         showGame()
+        showCostumes()
+        var buildNotice: String?
         if exited && status == 0 {
             if let data = try? Data(contentsOf: settingsURL),
                let latest = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -917,14 +1116,20 @@ final class LauncherView: NSView {
                 let voiceReceiptAfter = readVoiceReceiptStamp()
                 if let after = voiceReceiptAfter,
                     after != voiceReceiptBeforeBuild,
-                    hitVoicesAtBuildStart == 0,
                     hitVoices.index == 0,
                     (latest["hitVoices"] as? Bool) == true {
-                    let vol = latest["hitVoiceVolume"] as? String ?? "normal"
-                    hitVoices.index = vol == "quiet" ? 1 : vol == "loud" ? 3 : hitVoices.defaultIndex
+                    if !hitVoicesEditedDuringTask {
+                        let vol = latest["hitVoiceVolume"] as? String ?? "normal"
+                        hitVoices.index = vol == "quiet" ? 1 : vol == "loud" ? 3 : hitVoices.defaultIndex
+                    } else if let error = saveHitVoicesOff() {
+                        buildNotice = "Build complete, but " + error
+                    }
                 }
             }
-            notice = "Build complete. Choose Play (or press F5) to start"
+            let buildLogText = (try? String(contentsOf: root.appendingPathComponent("private/build.log"), encoding: .utf8)) ?? ""
+            notice = buildNotice ?? (buildLogText.contains("Skipping playable Christie")
+                ? "Build complete. Christie skipped (needs DOA3 Japan 3.1/Europe 3.2)"
+                : "Build complete. Choose Play (or press F5) to start")
             if tab == LauncherView.gamePage { inPage = true; row = 0; scrollPx = 0 }
         } else {
             let tail = logTail()
@@ -952,7 +1157,9 @@ final class LauncherView: NSView {
         if Date() < stopDeadline { stopBuild(); return false }
         stopDeadline = Date().addingTimeInterval(4)
         notice = taskKind == .christie ? "Quit again or click Cancel to stop importing Christie"
+            : taskKind == .costumes ? "Quit again or click Cancel to stop importing costumes"
             : taskKind == .soundtrack ? "Quit again to stop the import"
+            : taskKind == .voices ? "Quit again or click Cancel to stop importing voices"
             : "A build is running. Quit again (or click Cancel) to stop it"
         needsDisplay = true
         return true
@@ -1005,7 +1212,10 @@ final class LauncherView: NSView {
         guard pages[tab].hasDefaults else { return }
         let now = Date()
         if resetArmedPage == tab && now < resetArmedUntil {
-            for r in rows where r.action == nil { r.index = r.defaultIndex }
+            for r in rows where r.action == nil {
+                r.index = r.defaultIndex
+                if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
+            }
             resetArmedPage = -1
             notice = "Defaults restored on \(pages[tab].name)"
         } else {
@@ -1020,6 +1230,7 @@ final class LauncherView: NSView {
         let r = rows[row]
         guard r.action == nil else { return false }
         r.index = wrapIndex(r.index + delta, r.names.count)
+        if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
         return true
     }
 
@@ -1187,7 +1398,7 @@ final class LauncherView: NSView {
         case 12 where noMod, 116: switchPage(-1) // Q, PageUp
         case 14 where noMod, 121: switchPage(1) // E, PageDown
         case 36, 76, 49: accept() // Return, Enter, Space
-        case 53: back(canClose: true) // Esc
+        case 53 where !event.isARepeat: back(canClose: true) // Esc
         case 51: back(canClose: false) // Backspace never quits the window
         default: super.keyDown(with: event); return
         }
@@ -1276,7 +1487,10 @@ final class LauncherView: NSView {
         else if r.isToggle { change(1) }
         else {
             let seg = hitSeg(i, p)
-            if seg >= 0 && seg < r.names.count { r.index = seg }
+            if seg >= 0 && seg < r.names.count {
+                r.index = seg
+                if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
+            }
             else { change(1) }
         }
     }
@@ -1598,6 +1812,580 @@ final class LauncherView: NSView {
         let infoRect = NSRect(x: contentX, y: footerY + 10, width: max(120, contentRight - hintW - contentX - 18), height: footerH - 14)
         NSAttributedString(string: info, attributes: [.font: metaFont, .foregroundColor: notice != nil ? gold : inkSoft, .paragraphStyle: style])
             .draw(with: infoRect, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
+    }
+}
+
+struct BindingSpec {
+    let jsonKey: String
+    let label: String
+    let defaultKey: String
+}
+
+struct KeyboardJSONEntry {
+    var key: String
+    var rawValue: String
+}
+
+final class KeyBindingsView: NSView {
+    static let dialogWidth: CGFloat = 540, dialogHeight: CGFloat = 430
+    static let specs: [BindingSpec] = [
+        BindingSpec(jsonKey: "a", label: "A", defaultKey: "Z"),
+        BindingSpec(jsonKey: "b", label: "B", defaultKey: "X"),
+        BindingSpec(jsonKey: "x", label: "X", defaultKey: "A"),
+        BindingSpec(jsonKey: "y", label: "Y", defaultKey: "S"),
+        BindingSpec(jsonKey: "white", label: "White", defaultKey: "Q"),
+        BindingSpec(jsonKey: "black", label: "Black", defaultKey: "W"),
+        BindingSpec(jsonKey: "ltrig", label: "L Trigger", defaultKey: "E"),
+        BindingSpec(jsonKey: "rtrig", label: "R Trigger", defaultKey: "R"),
+        BindingSpec(jsonKey: "up", label: "D-Pad Up", defaultKey: "Up"),
+        BindingSpec(jsonKey: "down", label: "D-Pad Down", defaultKey: "Down"),
+        BindingSpec(jsonKey: "left", label: "D-Pad Left", defaultKey: "Left"),
+        BindingSpec(jsonKey: "right", label: "D-Pad Right", defaultKey: "Right"),
+        BindingSpec(jsonKey: "start", label: "Start", defaultKey: "Enter"),
+        BindingSpec(jsonKey: "back", label: "Back", defaultKey: "Backspace"),
+        // The menus' Confirm and Cancel: A and B outside fights, so they may share keys with the buttons.
+        BindingSpec(jsonKey: "confirm", label: "Confirm", defaultKey: "Z"),
+        BindingSpec(jsonKey: "cancel", label: "Cancel", defaultKey: "X"),
+    ]
+    static let firstMenuKey = 14
+
+    var bindings: [String] = []
+    var listening = -1
+    var hint = "Click a key to rebind it. Click it again to cancel."
+    var onFinish: ((NSApplication.ModalResponse) -> Void)?
+    var bindingRects: [NSRect] = []
+    var defaultsRect: NSRect = .zero
+    var cancelRect: NSRect = .zero
+    var saveRect: NSRect = .zero
+    var hoverBinding = -1
+    var hoverDefaults = false, hoverCancel = false, hoverSave = false
+    var usingHandCursor = false
+
+    let titleFont = NSFont.systemFont(ofSize: 20, weight: .bold)
+    let labelFont = NSFont.systemFont(ofSize: 12.5, weight: .semibold)
+    let buttonFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    let hintFont = NSFont.systemFont(ofSize: 12, weight: .regular)
+
+    override var isFlipped: Bool { true }
+    override var acceptsFirstResponder: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        loadBindings()
+        bindingRects = Array(repeating: NSRect.zero, count: Self.specs.count)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    static func sameKind(_ i: Int, _ j: Int) -> Bool {
+        (i >= firstMenuKey) == (j >= firstMenuKey)
+    }
+
+    static func setMenuKey(_ menu: inout [String], _ m: Int, _ key: String) {
+        for k in menu.indices where menu[k].caseInsensitiveCompare(key) == .orderedSame {
+            menu[k] = menu[m]
+        }
+        menu[m] = key
+    }
+
+    static func canonicalKeyName(_ name: String) -> String? {
+        if name.isEmpty { return nil }
+        if name.count == 1 {
+            let upper = name.uppercased()
+            if upper.count == 1, let scalar = upper.unicodeScalars.first,
+               (scalar.value >= 0x41 && scalar.value <= 0x5A) || (scalar.value >= 0x30 && scalar.value <= 0x39) {
+                return upper
+            }
+            return nil
+        }
+        let named = ["Backspace", "Tab", "Enter", "Shift", "Ctrl", "Esc", "Space",
+                     "Left", "Up", "Right", "Down",
+                     "F1", "F2", "F3", "F4", "F5", "F6", "F7", "F8", "F9", "F12"]
+        for each in named where name.caseInsensitiveCompare(each) == .orderedSame { return each }
+        return nil
+    }
+
+    static func skipWhitespace(_ bytes: [UInt8], _ at: inout Int) {
+        while at < bytes.count {
+            let b = bytes[at]
+            if b == 0x20 || b == 0x09 || b == 0x0D || b == 0x0A { at += 1 } else { break }
+        }
+    }
+
+    // Top-level keys and raw values in file order, preserving unrelated keys when saving.
+    static func parseEntries(_ text: String) -> [KeyboardJSONEntry]? {
+        let bytes = Array(text.utf8)
+        var at = 0
+        skipWhitespace(bytes, &at)
+        guard at < bytes.count, bytes[at] == 0x7B else { return nil }
+        at += 1
+        var entries: [KeyboardJSONEntry] = []
+        while true {
+            skipWhitespace(bytes, &at)
+            guard at < bytes.count else { return nil }
+            if bytes[at] == 0x7D { return entries }
+            guard bytes[at] == 0x22 else { return nil }
+            let keyStart = at + 1
+            at += 1
+            var closed = false
+            while at < bytes.count {
+                let b = bytes[at]
+                if b == 0x5C {
+                    at += 2
+                    continue
+                }
+                if b == 0x22 {
+                    closed = true
+                    break
+                }
+                at += 1
+            }
+            guard closed, at < bytes.count else { return nil }
+            let key = String(decoding: bytes[keyStart..<at], as: UTF8.self)
+            at += 1
+            skipWhitespace(bytes, &at)
+            guard at < bytes.count, bytes[at] == 0x3A else { return nil }
+            at += 1
+            skipWhitespace(bytes, &at)
+            guard at < bytes.count else { return nil }
+            let valueStart = at
+            var depth = 0
+            var quoted = false
+            while at < bytes.count {
+                let b = bytes[at]
+                if quoted {
+                    if b == 0x5C {
+                        at += 2
+                        continue
+                    }
+                    if b == 0x22 { quoted = false }
+                    at += 1
+                    continue
+                }
+                if b == 0x22 {
+                    quoted = true
+                    at += 1
+                    continue
+                }
+                if b == 0x7B || b == 0x5B {
+                    depth += 1
+                    at += 1
+                    continue
+                }
+                if b == 0x7D || b == 0x5D {
+                    if depth == 0 { break }
+                    depth -= 1
+                    at += 1
+                    continue
+                }
+                if b == 0x2C && depth == 0 { break }
+                at += 1
+            }
+            guard at < bytes.count else { return nil }
+            var valueEnd = at
+            while valueEnd > valueStart {
+                let b = bytes[valueEnd - 1]
+                if b == 0x20 || b == 0x09 || b == 0x0D || b == 0x0A { valueEnd -= 1 } else { break }
+            }
+            guard valueEnd > valueStart else { return nil }
+            let rawValue = String(decoding: bytes[valueStart..<valueEnd], as: UTF8.self)
+            entries.append(KeyboardJSONEntry(key: key, rawValue: rawValue))
+            if bytes[at] == 0x7D { return entries }
+            guard bytes[at] == 0x2C else { return nil }
+            at += 1
+        }
+    }
+
+    static func decodeJSONString(_ raw: String) -> String? {
+        let bytes = Array(raw.utf8)
+        guard bytes.count >= 2, bytes[0] == 0x22, bytes[bytes.count - 1] == 0x22 else { return nil }
+        var out: [UInt8] = []
+        var i = 1
+        let end = bytes.count - 1
+        while i < end {
+            let b = bytes[i]
+            if b == 0x5C {
+                guard i + 1 < end else { return nil }
+                i += 1
+                let esc = bytes[i]
+                switch esc {
+                case 0x22: out.append(0x22)
+                case 0x5C: out.append(0x5C)
+                case 0x2F: out.append(0x2F)
+                case 0x62: out.append(0x08)
+                case 0x66: out.append(0x0C)
+                case 0x6E: out.append(0x0A)
+                case 0x72: out.append(0x0D)
+                case 0x74: out.append(0x09)
+                default: return nil
+                }
+            } else {
+                out.append(b)
+            }
+            i += 1
+        }
+        return String(decoding: out, as: UTF8.self)
+    }
+
+    func loadBindings() {
+        bindings = Self.specs.map { $0.defaultKey }
+        guard let data = try? Data(contentsOf: keyboardURL),
+              let text = String(data: data, encoding: .utf8),
+              let entries = Self.parseEntries(text) else { return }
+        var given = Array(repeating: false, count: Self.specs.count)
+        for i in Self.specs.indices {
+            guard let entry = entries.first(where: { $0.key == Self.specs[i].jsonKey }),
+                  let decoded = Self.decodeJSONString(entry.rawValue) else { continue }
+            if decoded.isEmpty {
+                bindings[i] = ""
+                given[i] = true
+            } else if let canonical = Self.canonicalKeyName(decoded) {
+                bindings[i] = canonical
+                given[i] = true
+            }
+        }
+        // Replay the game's menu keys: A's and B's keys from a file before them, then "confirm" and
+        // "cancel" in file order, each swapping with the other menu key that held it.
+        let menuCount = Self.specs.count - Self.firstMenuKey
+        var menu = (0..<menuCount).map { Self.specs[Self.firstMenuKey + $0].defaultKey }
+        for m in 0..<menuCount where given[m] && !bindings[m].isEmpty {
+            Self.setMenuKey(&menu, m, bindings[m])
+        }
+        for entry in entries {
+            for m in 0..<menuCount {
+                if entry.key == Self.specs[Self.firstMenuKey + m].jsonKey && given[Self.firstMenuKey + m] && !bindings[Self.firstMenuKey + m].isEmpty {
+                    Self.setMenuKey(&menu, m, bindings[Self.firstMenuKey + m])
+                }
+            }
+        }
+        for m in 0..<menuCount {
+            bindings[Self.firstMenuKey + m] = menu[m]
+            given[Self.firstMenuKey + m] = true
+        }
+        for i in Self.specs.indices {
+            for j in Self.specs.indices {
+                if !given[i] && given[j] && Self.sameKind(i, j) && !bindings[i].isEmpty &&
+                    bindings[i].caseInsensitiveCompare(bindings[j]) == .orderedSame {
+                    bindings[i] = ""
+                }
+            }
+        }
+    }
+
+    func saveBindings() -> String? {
+        let manager = FileManager.default
+        var entries: [KeyboardJSONEntry] = []
+        if manager.fileExists(atPath: keyboardURL.path) {
+            guard let text = try? String(contentsOf: keyboardURL, encoding: .utf8) else {
+                return "Cannot read private/keyboard.json"
+            }
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                guard let existing = Self.parseEntries(text) else { return "Cannot read private/keyboard.json" }
+                entries = existing
+            }
+        }
+        for i in Self.specs.indices {
+            // The game refuses an empty Confirm or Cancel, so write the default instead.
+            var key = bindings[i]
+            if key.isEmpty && i >= Self.firstMenuKey { key = Self.specs[i].defaultKey }
+            let escaped = key.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            let raw = "\"" + escaped + "\""
+            let jsonKey = Self.specs[i].jsonKey
+            if let index = entries.firstIndex(where: { $0.key == jsonKey }) {
+                entries[index].rawValue = raw
+            } else {
+                entries.append(KeyboardJSONEntry(key: jsonKey, rawValue: raw))
+            }
+        }
+        var text = "{\n"
+        for (i, entry) in entries.enumerated() {
+            text += (i == 0 ? "  \"" : ",\n  \"") + entry.key + "\": " + entry.rawValue
+        }
+        text += "\n}\n"
+        do {
+            try manager.createDirectory(at: keyboardURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try text.write(to: keyboardURL, atomically: true, encoding: .utf8)
+        } catch {
+            return "Cannot write private/keyboard.json"
+        }
+        return nil
+    }
+
+    func resetBindings() {
+        listening = -1
+        bindings = Self.specs.map { $0.defaultKey }
+        hint = "Defaults restored. Click Save to keep them."
+        needsDisplay = true
+    }
+
+    func toggleListen(_ index: Int) {
+        guard index >= 0, index < Self.specs.count else { return }
+        if listening == index {
+            listening = -1
+            hint = "Click a key to rebind it. Click it again to cancel."
+        } else {
+            listening = index
+            hint = "Press the new key for \(Self.specs[index].label)..."
+        }
+        needsDisplay = true
+    }
+
+    func applyKey(_ name: String) {
+        guard listening >= 0, listening < Self.specs.count else { return }
+        let index = listening
+        for i in Self.specs.indices {
+            if i != index && Self.sameKind(i, index) && bindings[i].caseInsensitiveCompare(name) == .orderedSame {
+                bindings[i] = bindings[index]
+            }
+        }
+        bindings[index] = name
+        listening = -1
+        hint = "Click a key to rebind it. Click it again to cancel."
+        needsDisplay = true
+    }
+
+    static func keyName(from keyCode: UInt16) -> String? {
+        switch keyCode {
+        case 0: return "A"
+        case 11: return "B"
+        case 8: return "C"
+        case 2: return "D"
+        case 14: return "E"
+        case 3: return "F"
+        case 5: return "G"
+        case 4: return "H"
+        case 34: return "I"
+        case 38: return "J"
+        case 40: return "K"
+        case 37: return "L"
+        case 46: return "M"
+        case 45: return "N"
+        case 31: return "O"
+        case 35: return "P"
+        case 12: return "Q"
+        case 15: return "R"
+        case 1: return "S"
+        case 17: return "T"
+        case 32: return "U"
+        case 9: return "V"
+        case 13: return "W"
+        case 7: return "X"
+        case 16: return "Y"
+        case 6: return "Z"
+        case 29: return "0"
+        case 18: return "1"
+        case 19: return "2"
+        case 20: return "3"
+        case 21: return "4"
+        case 23: return "5"
+        case 22: return "6"
+        case 26: return "7"
+        case 28: return "8"
+        case 25: return "9"
+        case 51: return "Backspace"
+        case 48: return "Tab"
+        case 36: return "Enter" // the game has no keypad Enter
+        case 56, 60: return "Shift"
+        case 59, 62: return "Ctrl"
+        case 53: return "Esc"
+        case 49: return "Space"
+        case 123: return "Left"
+        case 126: return "Up"
+        case 124: return "Right"
+        case 125: return "Down"
+        case 122: return "F1"
+        case 120: return "F2"
+        case 99: return "F3"
+        case 118: return "F4"
+        case 96: return "F5"
+        case 97: return "F6"
+        case 98: return "F7"
+        case 100: return "F8"
+        case 101: return "F9"
+        case 111: return "F12"
+        default: return nil
+        }
+    }
+
+    override func keyDown(with event: NSEvent) {
+        // A held key must not bind itself or close the editor.
+        if event.isARepeat { return }
+        if listening >= 0 {
+            if let name = Self.keyName(from: event.keyCode) { applyKey(name) }
+            return
+        }
+        if event.keyCode == 53 { cancelDialog() }
+    }
+
+    override func flagsChanged(with event: NSEvent) {
+        guard listening >= 0 else { return }
+        let mods = event.modifierFlags
+        if (event.keyCode == 56 || event.keyCode == 60) && mods.contains(.shift) {
+            applyKey("Shift")
+        } else if (event.keyCode == 59 || event.keyCode == 62) && mods.contains(.control) {
+            applyKey("Ctrl")
+        }
+    }
+
+    func saveBindingsAndClose() {
+        if let error = saveBindings() {
+            hint = error
+            needsDisplay = true
+            return
+        }
+        setHandCursor(false)
+        onFinish?(.OK)
+    }
+
+    func cancelDialog() {
+        setHandCursor(false)
+        onFinish?(.cancel)
+    }
+
+    func setHandCursor(_ hand: Bool) {
+        guard hand != usingHandCursor else { return }
+        usingHandCursor = hand
+        (hand ? NSCursor.pointingHand : NSCursor.arrow).set()
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        var hotBinding = -1
+        for (i, rect) in bindingRects.enumerated() where !rect.isEmpty && rect.contains(p) {
+            hotBinding = i
+            break
+        }
+        let overDefaults = !defaultsRect.isEmpty && defaultsRect.contains(p)
+        let overCancel = !cancelRect.isEmpty && cancelRect.contains(p)
+        let overSave = !saveRect.isEmpty && saveRect.contains(p)
+        setHandCursor(hotBinding >= 0 || overDefaults || overCancel || overSave)
+        if hotBinding != hoverBinding || overDefaults != hoverDefaults || overCancel != hoverCancel || overSave != hoverSave {
+            hoverBinding = hotBinding
+            hoverDefaults = overDefaults
+            hoverCancel = overCancel
+            hoverSave = overSave
+            needsDisplay = true
+        }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if hoverBinding >= 0 || hoverDefaults || hoverCancel || hoverSave {
+            hoverBinding = -1
+            hoverDefaults = false
+            hoverCancel = false
+            hoverSave = false
+            needsDisplay = true
+        }
+        setHandCursor(false)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        _ = window?.makeFirstResponder(self)
+        let p = convert(event.locationInWindow, from: nil)
+        for (i, rect) in bindingRects.enumerated() where !rect.isEmpty && rect.contains(p) {
+            toggleListen(i)
+            return
+        }
+        if !defaultsRect.isEmpty && defaultsRect.contains(p) { resetBindings(); return }
+        if !cancelRect.isEmpty && cancelRect.contains(p) { cancelDialog(); return }
+        if !saveRect.isEmpty && saveRect.contains(p) { saveBindingsAndClose(); return }
+    }
+
+    func drawText(_ s: String, _ f: NSFont, _ color: NSColor, _ rect: NSRect, _ align: NSTextAlignment = .left) {
+        let style = NSMutableParagraphStyle()
+        style.alignment = align
+        style.lineBreakMode = .byTruncatingTail
+        let attributes: [NSAttributedString.Key: Any] = [.font: f, .foregroundColor: color, .paragraphStyle: style]
+        let string = NSAttributedString(string: s, attributes: attributes)
+        let height = min(rect.height, string.boundingRect(with: rect.size, options: [.usesLineFragmentOrigin]).height)
+        string.draw(in: NSRect(x: rect.minX, y: rect.minY + (rect.height - height) / 2, width: rect.width, height: height))
+    }
+
+    func drawActionButton(_ rect: NSRect, _ title: String, hovered: Bool, primary: Bool) {
+        let fill = primary ? (hovered ? rgb(186, 74, 52) : rgb(164, 58, 36))
+            : (hovered ? rgb(72, 58, 50) : rgb(52, 42, 38))
+        let border = primary ? rgb(206, 114, 86) : rgb(120, 98, 84)
+        let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+        fill.setFill()
+        path.fill()
+        border.setStroke()
+        path.lineWidth = 1
+        path.stroke()
+        drawText(title, buttonFont, rgb(248, 240, 230), rect, .center)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let w = bounds.width, h = bounds.height
+        let margin: CGFloat = 22
+        let ink = rgb(248, 240, 230), labelInk = rgb(228, 218, 208), muted = rgb(196, 180, 166)
+        rgb(24, 20, 18).setFill()
+        bounds.fill()
+        drawText("Key Bindings", titleFont, ink, NSRect(x: margin, y: 12, width: w - margin * 2, height: 28))
+        let colGap: CGFloat = 18
+        let colW = (w - margin * 2 - colGap) / 2
+        let labelW: CGFloat = 108, rowH: CGFloat = 30, rowPitch: CGFloat = 38, gridTop: CGFloat = 56
+        for (i, spec) in Self.specs.enumerated() {
+            let col = i / 8, r = i % 8
+            let x = margin + CGFloat(col) * (colW + colGap)
+            let y = gridTop + CGFloat(r) * rowPitch
+            drawText(spec.label, labelFont, labelInk, NSRect(x: x, y: y, width: labelW, height: rowH))
+            let rect = NSRect(x: x + labelW + 8, y: y, width: colW - labelW - 8, height: rowH)
+            if i < bindingRects.count { bindingRects[i] = rect }
+            let activeListen = i == listening
+            let hovered = i == hoverBinding
+            let path = NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5)
+            (activeListen ? rgb(164, 58, 36) : (hovered ? rgb(62, 50, 44) : rgb(44, 36, 32))).setFill()
+            path.fill()
+            (activeListen ? rgb(240, 198, 145) : rgb(110, 92, 80)).setStroke()
+            path.lineWidth = 1
+            path.stroke()
+            let title = activeListen ? "Press a key..." : (i < bindings.count && !bindings[i].isEmpty ? bindings[i] : "-")
+            drawText(title, buttonFont, ink, rect, .center)
+        }
+        drawText(hint, hintFont, muted, NSRect(x: margin, y: h - 70, width: w - margin * 2, height: 20))
+        let actionY = h - 42, actionH: CGFloat = 30
+        defaultsRect = NSRect(x: margin, y: actionY, width: 112, height: actionH)
+        saveRect = NSRect(x: w - margin - 106, y: actionY, width: 106, height: actionH)
+        cancelRect = NSRect(x: saveRect.minX - 10 - 96, y: actionY, width: 96, height: actionH)
+        drawActionButton(defaultsRect, "Defaults", hovered: hoverDefaults, primary: false)
+        drawActionButton(cancelRect, "Cancel", hovered: hoverCancel, primary: false)
+        drawActionButton(saveRect, "Save", hovered: hoverSave, primary: true)
+    }
+}
+
+final class KeyBindingsDialog: NSObject, NSWindowDelegate {
+    private let panel: NSPanel
+    private let bindingsView: KeyBindingsView
+
+    override init() {
+        let frame = NSRect(x: 0, y: 0, width: KeyBindingsView.dialogWidth, height: KeyBindingsView.dialogHeight)
+        panel = NSPanel(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        bindingsView = KeyBindingsView(frame: frame)
+        super.init()
+        panel.title = "Key Bindings"
+        panel.isReleasedWhenClosed = false
+        panel.acceptsMouseMovedEvents = true
+        panel.delegate = self
+        panel.contentView = bindingsView
+        bindingsView.onFinish = { [weak self] response in
+            guard let self = self else { return }
+            NSApp.stopModal(withCode: response)
+            self.panel.orderOut(nil)
+        }
+    }
+
+    func run() -> Bool {
+        panel.center()
+        panel.makeKeyAndOrderFront(nil)
+        _ = panel.makeFirstResponder(bindingsView)
+        let response = NSApp.runModal(for: panel)
+        panel.orderOut(nil)
+        return response == .OK
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        bindingsView.cancelDialog()
+        return false
     }
 }
 
