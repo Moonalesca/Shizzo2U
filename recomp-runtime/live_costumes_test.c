@@ -5,6 +5,7 @@
 #include "extra_costumes.h"
 #include "game_state.h"
 #include "live_chat.h"
+#include "live_session.h"
 #include "live_transport.h"
 #include "live_tv.h"
 #include "netplay_wire.h"
@@ -35,8 +36,11 @@ static uint32_t their_revision = 9u;
 static char notice[200];
 static bool chat_open = true;
 static bool spectator, both_here; /* both_here: with both of the fighters it watches */
+static bool rollback_active;
 static uint32_t my_revision;
 static unsigned stale_helds;
+
+bool recomp_live_rollback_active(void) { return rollback_active; }
 
 unsigned recomp_extra_costumes_units(const RecompCostumeUnit **units) { *units = mine; return mine_count; }
 static uint32_t their_blends[700];
@@ -325,6 +329,42 @@ static void test_spectator(void)
     spectator = both_here = false;
 }
 
+/* The room's host lost, and is out of the pair before its rollback session ends: its list stays
+   until then, and is the next pair's before their fight's header. */
+static void test_loser_watches(void)
+{
+    enum { HEADER = 3u + 0x1du };
+    uint8_t header[HEADER] = {0u, 0u, 16u};
+    header[3u + 0x10u] = 2u;
+    header[3u + 0x18u] = 5u;
+    header[3u + 0x19u] = 83u;
+    both_here = true;
+    start();
+    recomp_live_costumes_tick(now);
+    grid_hook(0x12u);
+    CHECK(shared.local == 1);
+    spectator = rollback_active = true;
+    unshared = false;
+    for (unsigned i = 0u; i < 3u; ++i) {
+        now += 300u;
+        recomp_live_costumes_tick(now);
+        CHECK(shared.local == 1);
+    }
+    session_players = 0u; /* nor does leaving the room take it away */
+    recomp_live_costumes_tick(now);
+    CHECK(shared.local == 1 && !unshared);
+    session_players = 2u;
+    rollback_active = false;
+    recomp_live_costumes_tick(now);
+    CHECK(shared.local == -1 && shared.count[0] == UNITS && shared.blends != NULL);
+    CHECK(filter(THEM, header, sizeof header));
+    session_players = 0u;
+    recomp_live_costumes_tick(now);
+    CHECK(unshared);
+    session_players = 2u;
+    spectator = both_here = false;
+}
+
 int main(void)
 {
     /* The other has three parts of DOA4 outfits; one part is lost and asked for again. */
@@ -550,6 +590,7 @@ int main(void)
     test_orders();
     CHECK(stale_helds != 0u);
     test_spectator();
+    test_loser_watches();
 
     if (failures == 0) printf("live costumes: ok\n");
     return failures == 0 ? 0 : 1;

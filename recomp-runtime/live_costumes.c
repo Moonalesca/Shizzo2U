@@ -6,6 +6,7 @@
 #include "game_state.h"
 #include "host_time.h"
 #include "live_chat.h"
+#include "live_session.h"
 #include "live_transport.h"
 #include "live_tv.h"
 #include "netplay_wire.h"
@@ -426,6 +427,9 @@ void recomp_live_costumes_tick(uint64_t now_ms)
         if (screen.match_role <= LOBBY_ROLE) stopping = 0u; /* the match is over some other way */
         else stop_match(now_ms);
     }
+    /* A list renumbers picks the session's desync check covers, and a host that
+       lost leaves the pair before its session ends. */
+    if (recomp_live_rollback_active()) return;
     if (screen.session_players != 0u) follow_fighters();
     else if (recomp_live_tv_mode() != RECOMP_LIVE_TV_WATCHING) restore();
 }
