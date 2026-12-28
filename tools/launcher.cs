@@ -1584,7 +1584,8 @@ class LauncherForm : Form
                 {
                     args.Append(" --").Append(entry.Id).Append(' ').Append(Game.QuoteArg(entry.Path));
                     if (extra == null) extra = new Dictionary<string, object>();
-                    extra[entry.Id + "_source"] = entry.Path;
+                    // build_game.py saves doa3_source itself: it must see the old one to keep a Japan/Europe disc.
+                    if (entry.Id != "doa3") extra[entry.Id + "_source"] = entry.Path;
                 }
             }
         }

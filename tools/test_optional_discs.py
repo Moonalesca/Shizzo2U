@@ -125,6 +125,23 @@ class DiscoveryTests(unittest.TestCase):
                 self.root, reference_iso=reference_iso, needed=needed, steam_home=steam_home
             )
 
+    def test_an_ineligible_extracted_doa3_folder_does_not_hide_the_images_in_it(self):
+        usa = self.base / "roms" / "DOA3"
+        make_doa3_folder(usa)
+        beside, below = usa / "doa3_jp.iso", usa / "more" / "doa3_eu.iso"
+        below.parent.mkdir()
+        for image in (beside, below):
+            make_doa3_iso(image)
+            with patch.object(optional_discs, "_doa3_supports_christie",
+                              side_effect=lambda p: Path(p).resolve() == image.resolve()), \
+                    patch("optional_discs._extra_volume_roots", return_value=[]), \
+                    patch("optional_discs.Path.home", return_value=self.home):
+                found = optional_discs.discover_discs(
+                    self.root, reference_iso=usa / "disc2.iso", needed=("doa3",), doa3_require_christie=True
+                )
+            self.assertEqual(found, {"doa3": image.resolve()})
+            image.unlink()
+
     def test_finds_doa3_and_doa4_beside_and_in_sibling_folders_of_disc2(self):
         xbox = self.base / "roms" / "Xbox"
         x360 = self.base / "roms" / "Xbox360"

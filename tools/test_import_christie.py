@@ -875,6 +875,13 @@ class ImporterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             importer.image(b"not an executable")
 
+    def test_a_section_past_an_xbox_memory_is_refused_before_allocating(self):
+        xbe = bytearray(xbe_image({0: b"table"}, base=0x10000))
+        struct.pack_into("<I", xbe, 0x238 + 8, 0xfff00000)  # the second section's virtual size
+        with mock.patch.object(importer, "bytearray", create=True, side_effect=AssertionError("allocated")), \
+                self.assertRaises(ValueError):
+            importer.image(bytes(xbe))
+
     def test_it_stops_without_the_built_disc(self):
         with tempfile.TemporaryDirectory() as empty, self.assertRaises(SystemExit) as stop:
             importer.main([empty, "--disc", empty, "--out", os.path.join(empty, "out")])

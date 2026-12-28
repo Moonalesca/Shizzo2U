@@ -844,10 +844,12 @@ def discover_discs(root, reference_iso=None, needed=None, *, max_dirs=400, steam
         if ("bgm.afs" in file_names_lower or "snd.afs" in file_names_lower
                 or ("doad" in remaining and any(e.name.lower() == "sound" for e in sub_entries))):
             kind = probe_disc(directory)
-            if kind in remaining and accepts(kind, directory):
+            rejected = kind in remaining and not accepts(kind, directory)
+            if kind in remaining and not rejected:
                 found[kind] = Path(directory).resolve()
                 remaining.remove(kind)
-            if kind is not None:
+            # A rejected disc may still hold an eligible image beside or below it.
+            if kind is not None and not rejected:
                 return
 
         image_entries.sort(key=lambda e: e.name.lower())

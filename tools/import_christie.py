@@ -235,12 +235,19 @@ def camera_script(template, script3):
     return bytes(out)
 
 
+# An Xbox has 64 MiB of memory (a debug kit 128 MiB): no section of a real executable ends past it.
+MAX_IMAGE = 128 << 20
+
+
 def image(xbe):
     """An Xbox executable as it is loaded: its sections at their addresses."""
     if xbe is None or xbe[:4] != b"XBEH":
         raise ValueError("no Xbox executable")
     _base, sections = xbe_info.load(xbe)
-    out = bytearray(max(virtual + size for virtual, size, _on_disc, _offset, _name in sections))
+    end = max(virtual + size for virtual, size, _on_disc, _offset, _name in sections)
+    if end > MAX_IMAGE:
+        raise ValueError(f"the executable's sections end at {end:#x}, past an Xbox's memory")
+    out = bytearray(end)
     for virtual, _size, on_disc, offset, _name in sections:
         out[virtual:virtual + on_disc] = xbe[offset:offset + on_disc]
     return bytes(out)
