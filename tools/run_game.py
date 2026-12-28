@@ -192,12 +192,14 @@ def doaxbv_disc():
 def suit_pack():
     """The suit recipes ship as recipes/doaxbv-suits.pack.gz (a copy in
     private/ is used only when that is missing); the runtime reads them
-    unpacked, so unpack once into private/."""
+    unpacked, so unpack once into private/. The unpacked copy takes the archive's
+    time, so an update always replaces it, even one packaged before it was unpacked."""
     pack = ROOT / "private" / "doaxbv-suits.pack"
     packed = next((p for p in (ROOT / "recipes" / "doaxbv-suits.pack.gz",
                                ROOT / "private" / "doaxbv-suits.pack.gz") if p.is_file()),
                   ROOT / "recipes" / "doaxbv-suits.pack.gz")
-    if packed.is_file() and (not pack.is_file() or pack.stat().st_mtime < packed.stat().st_mtime):
+    # Two seconds: some file systems store no finer time.
+    if packed.is_file() and (not pack.is_file() or abs(pack.stat().st_mtime - packed.stat().st_mtime) > 2):
         import gzip
         import tempfile
         pack.parent.mkdir(parents=True, exist_ok=True)
@@ -206,6 +208,7 @@ def suit_pack():
         try:
             with gzip.open(packed, "rb") as source, staging.open("wb") as target:
                 shutil.copyfileobj(source, target)
+            os.utime(staging, (packed.stat().st_mtime,) * 2)
             staging.replace(pack)
         except BaseException:
             staging.unlink(missing_ok=True)

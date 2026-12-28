@@ -634,7 +634,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
             with patch("run_game.ROOT", root), patch.dict(os.environ, RECOMP_DOAXBV_DISC=""):
                 self.assertEqual(doaxbv_disc(), upper)
 
-    def test_suit_pack_unpacks_once_and_again_when_the_archive_is_newer(self):
+    def test_suit_pack_unpacks_once_and_again_when_the_archive_changes(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "recipes").mkdir()
@@ -644,10 +644,15 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 packed.write_bytes(gzip.compress(b"one"))
                 self.assertEqual(suit_pack(), pack)
                 self.assertEqual(pack.read_bytes(), b"one")
-                packed.write_bytes(gzip.compress(b"two"))
-                os.utime(packed, (pack.stat().st_mtime + 10,) * 2)
-                self.assertEqual(suit_pack(), pack)
-                self.assertEqual(pack.read_bytes(), b"two")
+                with patch("gzip.open") as unpack:
+                    self.assertEqual(suit_pack(), pack)
+                    unpack.assert_not_called()
+                # An update can be packaged before the player unpacked the last one.
+                for text, age in ((b"two", 10), (b"three", -10)):
+                    packed.write_bytes(gzip.compress(text))
+                    os.utime(packed, (pack.stat().st_mtime + age,) * 2)
+                    self.assertEqual(suit_pack(), pack)
+                    self.assertEqual(pack.read_bytes(), text)
                 self.assertEqual(list(pack.parent.glob(pack.name + ".*.tmp")), [])
 
     def test_swimsuit_env_needs_a_disc_and_a_pack(self):
