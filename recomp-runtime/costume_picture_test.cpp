@@ -102,6 +102,25 @@ File makeXpr()
     return f;
 }
 
+/* makeXpr with the second object replaced by one of many records that draw nothing. */
+File makeLongXpr(uint32_t records)
+{
+    const File whole = makeXpr();
+    constexpr uint32_t mdl = 40u, object = mdl + 0x20u + 0x130u;
+    File f(whole.begin(), whole.end() - 16);
+    const uint32_t at = static_cast<uint32_t>(f.size());
+    f.insert(f.end(), whole.begin() + object, whole.begin() + object + 0xa0u);
+    File record(whole.begin() + object + 0xa0u, whole.begin() + object + 0x130u);
+    put(record, 0x80u, 24u);
+    for (uint32_t i = 0u; i < records; ++i) f.insert(f.end(), record.begin(), record.end());
+    put(f, mdl + 0x18u, at);
+    put(f, 36u, static_cast<uint32_t>(f.size()) - mdl);
+    put(f, 8u, static_cast<uint32_t>(f.size()));
+    f.insert(f.end(), whole.end() - 16, whole.end());
+    put(f, 4u, static_cast<uint32_t>(f.size()));
+    return f;
+}
+
 /* Both objects on the hips, the front one drawn first. */
 File makeCat()
 {
@@ -282,6 +301,11 @@ int main()
             }
         save(path, whole);
     }
+    save(xprPath, makeLongXpr(100u));
+    check(draw(newKey()) == RECOMP_COSTUME_PICTURE_READY, "records that draw nothing are skipped");
+    save(xprPath, makeLongXpr(1u << 14));
+    check(draw(newKey()) == RECOMP_COSTUME_PICTURE_FAILED, "they count towards the limit");
+    save(xprPath, xpr);
     check(recomp_costume_picture_copy(first, picture.data()) == RECOMP_COSTUME_PICTURE_PENDING, "the oldest pictures are dropped");
 
     /* A new list replaces the old one's undrawn pictures. */
@@ -297,6 +321,10 @@ int main()
     recomp_costume_picture_shutdown(); /* while busy */
     recomp_costume_picture_shutdown();
     check(draw(newKey()) == RECOMP_COSTUME_PICTURE_READY, "asking again starts the thread again");
+    const uint32_t again = newKey();
+    recomp_costume_picture_want(0u, &again, 1u);
+    recomp_costume_picture_shutdown();
+    check(draw(again) == RECOMP_COSTUME_PICTURE_READY, "so does the same list");
     recomp_costume_picture_shutdown();
     fs::remove_all(root);
     std::puts("costume picture tests passed");

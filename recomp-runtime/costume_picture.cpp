@@ -36,6 +36,7 @@
 #include <mutex>
 #include <random>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -471,7 +472,7 @@ struct Model {
     std::vector<Object> objects;
     std::vector<size_t> textureRecords;
     std::vector<Texture> textures;
-    size_t dataAt = 0u, texels = 0u, vertices = 0u;
+    size_t dataAt = 0u, texels = 0u, vertices = 0u, records = 0u;
 
     explicit Model(const Bytes &xpr) : file(xpr) {}
 
@@ -569,7 +570,7 @@ struct Model {
             const size_t tail = q + size - 16u;
             const uint32_t stride = file.u32(tail), first = file.u32(tail + 4u);
             d.indexCount = file.u32(tail + 8u) + size_t{2};
-            if (file.bad || draws.size() >= kMaxDraws || first > o.indexCount || d.indexCount > o.indexCount - first) return false;
+            if (file.bad || ++records > kMaxDraws || first > o.indexCount || d.indexCount > o.indexCount - first) return false;
             d.indices = file.data.data() + o.indices + first * size_t{2};
             if (stride == 32u) draws.push_back(d); /* 24-byte vertices are effects */
             q += size;
@@ -1015,7 +1016,12 @@ void recomp_costume_picture_want(unsigned side, const uint32_t *keys, unsigned c
         if (s.next() == 0u) return;
         if (!s.worker.joinable()) {
             s.stop = false;
-            s.worker = std::thread(work);
+            try {
+                s.worker = std::thread(work);
+            } catch (const std::system_error &) { /* the figures stay plain; the next frame tries again */
+                s.wanted[side].clear();
+                return;
+            }
         }
     }
     s.wake.notify_one();
@@ -1044,4 +1050,5 @@ void recomp_costume_picture_shutdown(void)
     }
     s.wake.notify_one();
     s.worker.join();
+    for (auto &keys : s.wanted) keys.clear(); /* so the same list starts the thread again */
 }
