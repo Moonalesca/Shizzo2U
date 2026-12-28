@@ -818,7 +818,7 @@ class OptionalDiscBuildTests(unittest.TestCase):
     def test_no_optional_discs_flag_skips_auto_search(self):
         iso = self.root / "disc2.iso"
         iso.write_bytes(b"synthetic")
-        # A source saved by an earlier build would be imported at the next game start.
+        # Unmarked, a source saved by an earlier build would be imported at the next game start.
         settings = self.root / "private/launcher.json"
         settings.write_text(json.dumps({"height": 720, "doa3_source": "doa3.iso"}), encoding="utf-8")
         call = Mock(return_value=0)
@@ -829,7 +829,28 @@ class OptionalDiscBuildTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(), 0)
         plan_fn.assert_not_called()
-        self.assertEqual(json.loads(settings.read_text(encoding="utf-8")), {"height": 720})
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8")),
+                         {"height": 720, "doa3_source": "doa3.iso",
+                          **{f"{disc_id}_skipped": True for disc_id in ("doa3", "doa4", "doaxbv", "doad")}})
+
+    def test_update_does_not_rediscover_a_skipped_partially_imported_disc(self):
+        from test_optional_discs import make_doa3_iso
+        make_doa3_iso(self.root / "doa3.iso")
+        for album in ("doa1u", "doa2u-movies", "doa3"):
+            (self.root / "jukebox" / album).mkdir(exist_ok=True)
+            (self.root / "jukebox" / album / "tracks.txt").write_text("#title\tsynthetic\n")
+        (self.root / "tools").mkdir(exist_ok=True)
+        (self.root / "tools" / "import_doa3_costumes.py").write_text("# stub\n")
+        (self.root / "private" / "play-disc" / "DOA2.xbe").write_bytes(b"XBEH")
+        settings = self.root / "private/launcher.json"
+        for skipped in (False, True):
+            settings.write_text(json.dumps({"game_source": str(self.root / "disc2.iso"), "doa3_skipped": skipped}),
+                                encoding="utf-8")
+            (self.root / "disc2.iso").write_bytes(b"synthetic")
+            call = Mock(return_value=0)
+            self.assertEqual(self.run_main(["--update"], call)[0], 0)
+            imported = any("import_doa3_costumes.py" in " ".join(map(str, c.args[0])) for c in call.call_args_list)
+            self.assertEqual(imported, not skipped)
 
     def test_update_imports_missing_doa3_costumes_from_remembered_or_partial_disc(self):
         from test_optional_discs import make_doa3_iso, make_doa4_iso

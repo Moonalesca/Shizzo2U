@@ -23,14 +23,15 @@ from optional_discs import (
     disc_partially_imported,
     discover_discs,
     ensure_numpy,
-    forget_skipped_discs,
     import_optional_assets,
+    mark_skipped_discs,
     plan_optional_discs,
     prompt_missing_discs,
     remember_discs,
     remembered_discs,
     run_costume_import,
     saved_game_source,
+    skipped_discs,
 )
 from disc_source import resolve_disc_file
 from extract_iso import extract, run_logged, sha256
@@ -729,11 +730,13 @@ def resolve_optional_discs(args):
             # For upgrades from older installs that already imported part of a disc
             # (e.g. DOA3 music or Christie before DOA3 disc costumes existed), locate
             # that disc non-interactively without auto-importing unrelated optional discs.
+            skipped = skipped_discs(ROOT)
             partial_needed = [
                 spec["id"] for spec in OPTIONAL_DISCS
                 if spec["id"] in missing_by_id
                 and spec["id"] not in selected
                 and spec["id"] not in remembered
+                and spec["id"] not in skipped
                 and disc_partially_imported(ROOT, spec["id"])
             ]
             if partial_needed:
@@ -938,8 +941,11 @@ def main():
             build(args.build_only, args.lift_only, args.iso, args.disassemble, args.extractor, args.update)
             if optional_selected:
                 remember_discs(ROOT, optional_selected)
-            if args.iso is not None and not args.lift_only:
-                forget_skipped_discs(ROOT, optional_selected)
+            asked = args.no_optional_discs or (sys.stdin.isatty() and sys.stdout.isatty())
+            if (args.iso is not None and not args.lift_only and asked
+                    and not mark_skipped_discs(ROOT, optional_selected)):
+                print("Warning: could not save the discs you left out in private/launcher.json; "
+                      "a later start may import them.", flush=True)
     except (OSError, ValueError, KeyError, ImportError, subprocess.CalledProcessError) as error:
         print(f"Build failed: {error}", file=sys.stderr)
         return 1

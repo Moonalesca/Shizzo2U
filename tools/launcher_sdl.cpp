@@ -2007,7 +2007,7 @@ struct Launcher {
             box.numbuttons = static_cast<int>(std::size(buttons)) - (found ? 0 : 1);
             box.buttons = buttons;
             int chosen = 0;
-            if (!SDL_ShowMessageBox(&box, &chosen) || chosen == 0) {
+            if (!SDL_ShowMessageBox(&box, &chosen) || chosen <= 0) { // -1: closed without a button
                 optional_discs.clear();
                 optional_last_error.clear();
                 notice = "Build cancelled";

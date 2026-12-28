@@ -2890,9 +2890,12 @@ class OptionalDiscsDialog : Form
 {
     readonly List<OptionalDiscEntry> entries;
     readonly OptionalDiscChecker checker;
+    readonly string[] found;
     readonly Label[] statusLabels;
     readonly Button[] pickButtons;
+    const string HintText = "You can also import soundtracks later from the Jukebox.";
     readonly Label hint;
+    readonly Button useAllBtn;
     readonly Timer padTimer = new Timer { Interval = 16 };
     Button continueBtn;
     int padHeld, padDirY;
@@ -2958,6 +2961,8 @@ class OptionalDiscsDialog : Form
             {
                 if (string.IsNullOrEmpty(entry.Path)) { PickDisc(index); return; }
                 entry.Path = null;
+                hint.ForeColor = Color.FromArgb(196, 180, 166);
+                hint.Text = HintText;
                 RefreshRows();
             };
             pickButtons[i] = btn;
@@ -2965,15 +2970,14 @@ class OptionalDiscsDialog : Form
         }
 
         hint = new Label {
-            Text = "You can also import soundtracks later from the Jukebox.",
+            Text = HintText,
             Font = new Font("Arial", 8.5f, FontStyle.Italic), ForeColor = Color.FromArgb(196, 180, 166),
             Location = new Point(18, height - 74), Size = new Size(504, 24)
         };
         Controls.Add(hint);
 
-        string[] found = entries.Select(entry => entry.Path).ToArray();
-        var useAllBtn = MakeButton("Use All", 212, height - 42, 96, Color.FromArgb(52, 42, 38), entries.Count);
-        useAllBtn.Enabled = entries.Any(entry => !entry.Imported && !string.IsNullOrEmpty(entry.Path));
+        found = entries.Select(entry => entry.Path).ToArray();
+        useAllBtn = MakeButton("Use All", 212, height - 42, 96, Color.FromArgb(52, 42, 38), entries.Count);
         useAllBtn.Click += delegate
         {
             // Takes back any Skip; a disc the player picked in its place stays.
@@ -3099,6 +3103,7 @@ class OptionalDiscsDialog : Form
 
     void RefreshRows()
     {
+        useAllBtn.Enabled = entries.Where((entry, i) => !entry.Imported && !string.IsNullOrEmpty(entry.Path ?? found[i])).Any();
         for (int i = 0; i < entries.Count; i++)
         {
             OptionalDiscEntry entry = entries[i];

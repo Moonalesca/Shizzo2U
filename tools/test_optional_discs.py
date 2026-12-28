@@ -337,6 +337,9 @@ class PlanAndPromptTests(unittest.TestCase):
         for answer, expected in (("s", {"doa4": doa4}), ("", {"doa3": doa3, "doa4": doa4})):
             self.assertEqual(optional_discs.prompt_missing_discs(
                 found, input_fn=Mock(side_effect=[answer]), output=io.StringIO()), expected)
+        # A typo asks again instead of importing the disc.
+        self.assertEqual(optional_discs.prompt_missing_discs(
+            found, input_fn=Mock(side_effect=["skp", "s"]), output=io.StringIO()), {"doa4": doa4})
 
         # Use All takes every later found disc without asking, but not one already skipped, and still offers to add a missing one.
         several = [dict(plan[0], id=disc_id, found=path, source="found" if path else None)
@@ -346,15 +349,40 @@ class PlanAndPromptTests(unittest.TestCase):
                          {"doa4": doa4, "doad": Path("doad.cci")})
         self.assertEqual(ask.call_count, 3)
 
-    def test_forget_skipped_discs_keeps_selected_and_imported_sources(self):
+    def test_mark_skipped_discs_hides_left_out_sources_until_chosen_again(self):
         settings = self.root / "private" / "launcher.json"
         settings.parent.mkdir(parents=True, exist_ok=True)
-        settings.write_text(json.dumps({"height": 720, "doa3_source": "a", "doa4_source": "b", "doaxbv_source": "c"}),
-                            encoding="utf-8")
+        doa4 = self.root / "doa4.iso"
+        make_doa4_iso(doa4)
+        saved = {"height": 720, "doa3_source": "a", "doa4_source": str(doa4), "doaxbv_source": "c"}
+        settings.write_text(json.dumps(saved), encoding="utf-8")
         with patch("optional_discs.disc_imported", side_effect=lambda _root, disc_id: disc_id == "doaxbv"):
-            optional_discs.forget_skipped_discs(self.root, {"doa4": Path("b")})
+            with patch("optional_discs.os.replace", side_effect=PermissionError):
+                self.assertFalse(optional_discs.mark_skipped_discs(self.root, {"doa3": Path("a")}))
+            self.assertTrue(optional_discs.mark_skipped_discs(self.root, {"doa3": Path("a")}))
+            self.assertTrue(optional_discs.mark_skipped_discs(self.root, {"doa3": Path("a")}))
         self.assertEqual(json.loads(settings.read_text(encoding="utf-8")),
-                         {"height": 720, "doa4_source": "b", "doaxbv_source": "c"})
+                         {**saved, "doa4_skipped": True, "doad_skipped": True})
+        self.assertEqual(optional_discs.remembered_discs(self.root, needed=("doa4",)), {})
+        self.assertEqual(optional_discs.remembered_discs(self.root, needed=("doa4",), include_skipped=True),
+                         {"doa4": doa4.resolve()})
+        optional_discs.remember_discs(self.root, {"doa4": doa4})
+        self.assertEqual(optional_discs.remembered_discs(self.root, needed=("doa4",)), {"doa4": doa4.resolve()})
+
+    def test_christie_refresh_reads_a_skipped_doa4_disc_only_to_keep_her_throws(self):
+        doa4 = self.root / "doa4.iso"
+        make_doa4_iso(doa4)
+        optional_discs.remember_discs(self.root, {"doa4": doa4})
+        optional_discs.mark_skipped_discs(self.root, {})
+        edges = self.root / "private" / "christie" / "edges.bin"
+        run = Mock(return_value=0)
+        with patch("optional_discs._christie_available", return_value=True):
+            optional_discs._import_christie(self.root, Path("doa3.iso"), run)
+            self.assertNotIn("--doa4", run.call_args.args[0])
+            edges.parent.mkdir(parents=True)
+            edges.write_bytes(b"ok")
+            optional_discs._import_christie(self.root, Path("doa3.iso"), run)
+        self.assertEqual(run.call_args.args[0][-2:], ["--doa4", str(doa4.resolve())])
 
 
 class ImportAndCliTests(unittest.TestCase):

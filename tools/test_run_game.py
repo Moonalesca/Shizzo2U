@@ -379,6 +379,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     patch("run_game.subprocess.Popen") as execute, patch.dict(os.environ):
                 os.environ.pop("RECOMP_SHADER_CACHE", None)
                 os.environ.pop("RECOMP_USER_MUSIC", None)
+                os.environ.pop("RECOMP_MENU_CATEGORIES", None)
                 execute.return_value = runner(0, [f"open {Path.home() / 'doa2u'}\n"])
                 for height in (480, 720, 1080, 1440, 2160):
                     self.assertEqual(run(None, widescreen=True, msaa=8, smaa=True, sharpen="low", ao=False,

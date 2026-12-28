@@ -65,7 +65,8 @@ one or **Continue** to go on without it. On the command line, use `--doa3`, `--d
 Xbox or Xbox 360 image or extracted folder. Use `--doad` with a decrypted
 Dimensions `.cci`, `.3ds` or extracted RomFS. Pass `--no-optional-discs` to
 skip automatic discovery and prompts. Explicit paths still work. A disc left out
-of an ISO build is not imported at later game starts either.
+of an ISO build is not imported at later game starts or updates either, until you
+choose it again.
 
 The Linux package ships a prebuilt launcher, so this page needs nothing
 installed. The build it starts still needs the tools below; on SteamOS it runs
