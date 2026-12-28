@@ -711,6 +711,24 @@ int main(void)
         const double q_rms = sqrt(q_sq / (double)(n_q - 256u)) / 32768.0;
         expect("quiet clip normalized near -12 dBFS without clipping",
             q_rms > 0.14 && q_rms < 0.30 && q_peak <= 29205);
+
+        /* A spike holds back only itself: a quiet 500 Hz tone still reaches
+           -12 dBFS around one, and the spike stays under the ceiling. */
+        int16_t spiky[9600];
+        for (uint32_t i = 0u; i < 9600u; ++i)
+            spiky[i] = (int16_t)((i >= 4800u && i < 4896u ? 24000.0 : 3000.0) *
+                sin(2.0 * 3.14159265358979323846 * 500.0 * (double)i / 48000.0));
+        uint32_t n_s = 9600u;
+        recomp_hit_voice_process_clip(spiky, &n_s);
+        double s_sq = 0.0;
+        int s_peak = 0;
+        for (uint32_t i = 0u; i < n_s; ++i) {
+            if (i >= 480u && i < 3840u) s_sq += (double)spiky[i] * (double)spiky[i];
+            if (abs(spiky[i]) > s_peak) s_peak = abs(spiky[i]);
+        }
+        const double s_rms = sqrt(s_sq / 3360.0) / 32768.0;
+        expect("spike does not hold the rest of the clip down", s_rms > 0.20 && s_rms < 0.30);
+        expect("spike stays under the ceiling", s_peak <= 29205);
     }
 
     if (failures == 0) puts("hit voice tests passed");
