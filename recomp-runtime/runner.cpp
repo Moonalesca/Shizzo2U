@@ -832,6 +832,13 @@ static void bootGuest();
 
 int main(int argc, char **argv)
 {
+#ifdef _WIN32
+    // The launcher is PerMonitorV2; without this Windows scales a 4K window down to the virtual size.
+    using SetDpiContext = BOOL(WINAPI *)(DPI_AWARENESS_CONTEXT);
+    const auto setDpiContext = reinterpret_cast<SetDpiContext>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
+    if (!setDpiContext || !setDpiContext(reinterpret_cast<DPI_AWARENESS_CONTEXT>(-4))) SetProcessDPIAware();
+#endif
     recomp_install_host_diagnostics();
     recomp_d3d_frame_breakdown = recomp_kernel_thread_times;
     std::string xbePath, discRoot, expectStop, milestoneLog;
