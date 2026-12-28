@@ -1311,9 +1311,9 @@ static bool testReflectionStage2(bool alpha_kill = false, bool mesh_uv = false)
 // while the half-alpha environment keeps mesh UV, as the fight's chrome does.
 // uv_transform: no reflection; UV0 is (u, v, 1, 0) times TEXTURE0.
 // stage1_texgen: with texgen, stage 1 also generates through its own TEXTURE1 matrix.
-// color_only: stage 1 keeps CURRENT alpha, so quarter base alpha survives the opaque environment.
+// color_only: stage 1 keeps CURRENT alpha, so quarter base alpha survives the opaque environment; 2: half diffuse, squared.
 static bool testReflectionAddress(bool texgen, bool uv_transform = false, bool skip_diffuse = false,
-    bool stage1_texgen = false, float skin_weight = -1.0f, bool color_only = false)
+    bool stage1_texgen = false, float skin_weight = -1.0f, int color_only = 0)
 {
     char folder[MAX_PATH], path[MAX_PATH];
     if (!GetTempPathA(MAX_PATH, folder) || !GetTempFileNameA(folder, "env", 0, path)) return false;
@@ -1418,6 +1418,8 @@ static bool testReflectionAddress(bool texgen, bool uv_transform = false, bool s
         }
         if (color_only) {
             draw.reflection_color_only = true;
+            draw.reflection_diffuse_alpha = color_only == 2;
+            draw.reflection_diffuse[3] = 1.0f / color_only;
             draw.blend.blend_enable = true;
             draw.blend.src_factor = RECOMP_D3D_BLEND_SRC_ALPHA;
             draw.blend.dst_factor = RECOMP_D3D_BLEND_INV_SRC_ALPHA;
@@ -4920,7 +4922,8 @@ int main(int argc, char **argv)
         {"reflection_addr_texgen_uv", [] { return testReflectionAddress(true, true); }, false},
         {"reflection_addr_skip_diffuse", [] { return testReflectionAddress(false, false, true); }, false},
         {"reflection_addr_texgen_stage0", [] { return testReflectionAddress(true, false, false, true); }, false},
-        {"reflection_addr_clamp_neg", [] { return testReflectionAddress(false, false, false, false, -1.0f, true); }, false},
+        {"reflection_addr_clamp_neg", [] { return testReflectionAddress(false, false, false, false, -1.0f, 1) &&
+            testReflectionAddress(false, false, false, false, -1.0f, 2); }, false},
         {"reflection_addr_clamp_0", [] { return testReflectionAddress(false, false, false, false, 0.0f); }, false},
         {"reflection_addr_clamp_05", [] { return testReflectionAddress(false, false, false, false, 0.5f); }, false},
         {"reflection_addr_clamp_1", [] { return testReflectionAddress(false, false, false, false, 1.0f); }, false},
