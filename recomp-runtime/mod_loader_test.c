@@ -907,9 +907,9 @@ static void test_big_xpr_shared_header(const char *root)
    with the two tables that name it. */
 static void make_costume_disc(const char *disc)
 {
-    static const uint8_t CAT[] = {
-        0x14, 0x12, 0x5a, 0x5a, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
-        0x00, 0x00, 0x0b, 0x1c, 0x55, 0xd4, 0x7d, 0x06, 0xa9, 0xed, 0x7f, 0x40, 0x16, 0x0e, 0x5d, 0xd2, 0xd1, 0x6b,
+    /* Seed 0x5a5a1234; the script {0x30201, 10}, {0, 0} through costume_format.py's doa2u_xor. */
+    static const uint32_t CAT[] = {
+        0x20u ^ 0x5a5a1234u, 0x14u, 0u, 0u, 16u, 0xd4551c0bu, 0xeda9067du, 0x0e16407fu, 0x6bd1d25du,
     };
     enum { BASE = 0x10000, DATA = 0x693000, SECTION = 0x200, DATA_AT = 0x1000, ROW = 0x693800, DATA_BYTES = 0xd000 };
     static uint8_t xbe[DATA_AT + DATA_BYTES], afs[64 + sizeof CAT];
@@ -931,7 +931,7 @@ static void make_costume_disc(const char *disc)
     put32(afs + 4u, 2u);
     put32(afs + 16u, 64u);
     put32(afs + 20u, sizeof CAT);
-    memcpy(afs + 64u, CAT, sizeof CAT);
+    for (unsigned i = 0u; i < sizeof CAT / sizeof CAT[0]; ++i) put32(afs + 64u + 4u * i, CAT[i]);
     snprintf(path, sizeof path, "%s/doa2", disc); make_dir(path);
     snprintf(path, sizeof path, "%s/doa2/datahdd2.afs", disc);
     write_file(path, afs, sizeof afs);
