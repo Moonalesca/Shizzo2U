@@ -53,6 +53,9 @@ bool d3d_backend_paces_present(RecompD3dPresenter *presenter);
 /* Direct3D 11 only, for tests: rebuilds the device and every GPU cache as a
    lost device does. False when no new device could be made. */
 bool d3d_backend_recover_device(RecompD3dPresenter *presenter);
+/* Direct3D 11 only, for tests: destroy also releases the device, which the game
+   leaves to its exit. Some 60 kept in one process made an NVIDIA driver lose the next. */
+void d3d_backend_set_release_device(bool enabled);
 /* Direct3D 11 only, for tests: true when creation fell back to WARP. */
 bool d3d_backend_uses_warp(RecompD3dPresenter *presenter);
 #endif

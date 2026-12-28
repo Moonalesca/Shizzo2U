@@ -480,6 +480,7 @@ namespace {
 RecompD3dPresenter *active_presenter;
 
 static bool immediate_present;
+static bool release_device;
 
 /* d3d_ao.h: runs before the frame's 2D layers and at PRESENT. */
 bool runAo(RecompD3dPresenter *presenter);
@@ -5619,6 +5620,11 @@ bool d3d_backend_recover_device(RecompD3dPresenter *presenter)
     return recoverLostDevice(presenter, true);
 }
 
+void d3d_backend_set_release_device(bool enabled)
+{
+    release_device = enabled;
+}
+
 bool d3d_backend_uses_warp(RecompD3dPresenter *presenter)
 {
     return presenter != nullptr && std::strcmp(presenter->driver_name, "warp") == 0;
@@ -5693,7 +5699,7 @@ RecompD3dPresenterError d3d_backend_destroy(
     /* Destroy runs at process exit (the d3d8 atexit handler). Releasing the
        device there never returned on AMD's D3D11 driver (Radeon 8060S), and
        the process stayed alive after the game quit; the exit frees it. */
-    releasePresenter(destroyed, true);
+    releasePresenter(destroyed, !release_device);
     delete destroyed;
     return RECOMP_D3D_PRESENTER_OK;
 }

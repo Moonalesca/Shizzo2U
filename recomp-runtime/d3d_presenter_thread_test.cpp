@@ -4866,6 +4866,9 @@ int main(int argc, char **argv)
     } shader_cache;
 
     recomp_d3d_presenter_set_immediate_present(false);
+#ifdef RECOMP_TEST_D3D11
+    d3d_backend_set_release_device(true);
+#endif
     struct TestCase {
         const char *name;
         bool (*fn)();
@@ -4965,7 +4968,6 @@ int main(int argc, char **argv)
         {"native_interpolation_replay_cache", [] { return testReplayCache(); }, false},
 #endif
 #ifdef RECOMP_TEST_D3D11
-        // Last: an extra test earlier in the run makes visibility flaky on main too.
         {"device_recovery", [] { return testDeviceRecovery(); }, false},
 #endif
     };
