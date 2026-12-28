@@ -8,7 +8,6 @@
 #include "live_chat.h"
 #include "live_transport.h"
 #include "live_tv.h"
-#include "mod_loader.h"
 #include "netplay_wire.h"
 
 #include <stdio.h>
@@ -18,10 +17,12 @@
    part is asked for again and nothing needs an acknowledgement:
      ask   [1][part][asker's revision u32]
      part  [2][part][parts][revision u32][Christie's digest u64][units]
-   A unit is 18 bytes. The asker's revision tells the other player that its
-   copy of the asker's list is from an earlier run. */
+     held  [3][answer wanted][sender's revision u32][the revision it holds whole u32]
+   A unit is 18 bytes. The sender's revision tells the other player that its
+   copy of the sender's list is from an earlier run. */
 enum {
-    ASK = 1u, PART = 2u, ASK_BYTES = 6u, PART_HEAD = 15u, UNIT_BYTES = 18u,
+    ASK = 1u, PART = 2u, HELD = 3u, ASK_BYTES = 6u, HELD_BYTES = 10u, PART_HEAD = 15u, UNIT_BYTES = 18u,
+    PIN_BYTES = 6u + UNIT_BYTES, /* the first ID, the picked one and its joint blending, before the unit */
     PART_UNITS = (RECOMP_LIVE_CONTENT_BYTES - PART_HEAD) / UNIT_BYTES,
     CHARACTERS = 25u, MAX_UNITS = CHARACTERS * RECOMP_EXTRA_COSTUME_SLOTS,
     MAX_PARTS = (MAX_UNITS + PART_UNITS - 1u) / PART_UNITS,
@@ -31,6 +32,7 @@ enum {
     HEADER_SINGLE = 2u, HEADER_TAG = 3u, FRAME_SINGLE = 4u, FRAME_TAG = 5u, FIGHT_END = 10u,
 };
 _Static_assert(MAX_PARTS <= 32u, "a part has a bit");
+_Static_assert(9u + 4u * PIN_BYTES <= RECOMP_LIVE_COSTUMES_NOTE, "a note names four fighters' outfits");
 
 typedef struct Peer {
     uint32_t ina;
@@ -40,6 +42,7 @@ typedef struct Peer {
     uint8_t parts;     /* 0 until the first arrives */
     uint16_t count;
     uint64_t asked_ms;
+    bool holds_mine;   /* it said it has this player's whole list */
     bool told;
     RecompCostumeUnit units[MAX_UNITS];
 } Peer;
@@ -93,6 +96,15 @@ static void ask(Peer *peer, uint64_t now)
     (void)recomp_live_transport_content_send(peer->ina, message, sizeof message);
 }
 
+/* Tells a player this one has its whole list, and asks for the same back. */
+static void say_held(const Peer *peer, bool want_answer)
+{
+    uint8_t message[HELD_BYTES] = {HELD, want_answer};
+    put32(message + 2u, my_revision);
+    put32(message + 6u, peer->revision);
+    (void)recomp_live_transport_content_send(peer->ina, message, sizeof message);
+}
+
 static size_t write_part(unsigned part, uint8_t *out)
 {
     const RecompCostumeUnit *units;
@@ -132,10 +144,13 @@ static void take_part(Peer *peer, const uint8_t *data, size_t size)
     peer->got |= 1u << part;
     for (size_t i = 0u; i < units; ++i) peer->units[part * PART_UNITS + i] = get_unit(data + PART_HEAD + i * UNIT_BYTES);
     if (part + 1u == parts) peer->count = (uint16_t)(part * PART_UNITS + units);
-    if (whole(peer))
-        fprintf(stderr, "recomp live costumes: a player has %u extra outfits, Christie %016llx\n", peer->count,
-            (unsigned long long)peer->christie);
-    else ask(peer, netplay_now_ms());
+    if (!whole(peer)) {
+        ask(peer, netplay_now_ms());
+        return;
+    }
+    fprintf(stderr, "recomp live costumes: a player has %u extra outfits, Christie %016llx\n", peer->count,
+        (unsigned long long)peer->christie);
+    say_held(peer, true);
 }
 
 static void on_content(uint32_t ina, const uint8_t *data, size_t size)
@@ -147,15 +162,13 @@ static void on_content(uint32_t ina, const uint8_t *data, size_t size)
         uint8_t message[RECOMP_LIVE_CONTENT_BYTES];
         const size_t length = write_part(data[1], message);
         if (length != 0u) (void)recomp_live_transport_content_send(ina, message, length);
+    } else if (size == HELD_BYTES && data[0] == HELD && peer != NULL) {
+        if (peer->parts != 0u && peer->revision != get32(data + 2u)) restart(peer);
+        peer->holds_mine = get32(data + 6u) == my_revision;
+        if (data[1] != 0u && whole(peer)) say_held(peer, false);
     } else if (size >= PART_HEAD && data[0] == PART && peer != NULL) {
         take_part(peer, data, size);
     }
-}
-
-static uint32_t christie_bones(void)
-{
-    char path[1100];
-    return recomp_christie_first_cat(path, sizeof path) ? recomp_mod_cat_bones(path) : 0u;
 }
 
 static bool same_christie(const Peer *peer) { return my_christie != 0u && peer->christie == my_christie; }
@@ -169,9 +182,26 @@ static void restore(void)
     recomp_extra_costumes_unshare(recomp_christie_enabled());
 }
 
+/* Each has the other's whole list, and this player knows both do. */
+static bool agreed(const Peer *peer) { return peer != NULL && whole(peer) && peer->holds_mine; }
+
+/* The match ends as when the opponent's connection drops (finishLiveSession). */
+static void stop_match(uint32_t opponent)
+{
+    const RecompGameLiveLeave leave = recomp_game_live_leave_action(opponent);
+    if (leave.kind == RECOMP_GAME_LIVE_LEAVE_LOCAL)
+        recomp_live_transport_session_player_left(opponent, leave.opponent_xuid);
+    else if (leave.kind == RECOMP_GAME_LIVE_LEAVE_FORWARD)
+        recomp_live_transport_notify_host_player_left(leave.target_ina, leave.opponent_xuid);
+    (void)recomp_live_chat_notice("Couldn't compare costumes with the other player, so the match was stopped.",
+        recomp_host_monotonic_ms_u64());
+}
+
 /* Before Christie's own grid hook builds the grid. Both fighters come here
-   before their lockstep starts, and build the same list or, when the other's
-   never came, stock ones: a fight against someone out of reach will not run. */
+   before their lockstep starts, and build the same list. One builds it only
+   once the other holds both lists too, and then keeps answering it, so
+   neither falls back to stock outfits alone: without that word the match
+   stops instead. */
 static void on_grid(uint32_t mode)
 {
     if (!online || mode != ONLINE_SELECT) return;
@@ -179,14 +209,14 @@ static void on_grid(uint32_t mode)
     const bool paired = recomp_game_live_fight_pair(&local, &opponent);
     const uint64_t start = netplay_now_ms();
     Peer *peer = paired ? peer_of(opponent) : NULL;
-    while (paired && (peer == NULL || !whole(peer)) && netplay_now_ms() - start < SELECT_WAIT_MS) {
+    while (paired && !agreed(peer) && netplay_now_ms() - start < SELECT_WAIT_MS) {
         recomp_live_costumes_tick(netplay_now_ms());
         (void)recomp_live_transport_wait_readable(5u);
         recomp_live_transport_pump(netplay_now_ms());
         peer = peer_of(opponent);
     }
     RecompCostumeShare share = {.local = -1};
-    if (peer != NULL && whole(peer)) {
+    if (agreed(peer)) {
         const RecompCostumeUnit *mine;
         const unsigned count = recomp_extra_costumes_units(&mine);
         share.local = local < opponent ? 0 : 1;
@@ -195,9 +225,10 @@ static void on_grid(uint32_t mode)
         share.units[1 - share.local] = peer->units;
         share.count[1 - share.local] = peer->count;
         share.christie = same_christie(peer);
-        share.christie_bones = share.christie ? christie_bones() : 0u;
     } else {
-        fprintf(stderr, "recomp live costumes: no list from the opponent; stock outfits only\n");
+        fprintf(stderr, "recomp live costumes: no agreed list with the opponent; stock outfits only%s\n",
+            paired ? ", and the match stops" : "");
+        if (paired) stop_match(opponent);
     }
     recomp_christie_set_matched(share.christie);
     recomp_extra_costumes_share(&share);
@@ -219,7 +250,7 @@ static void follow_fighters(void)
     if (matched && memcmp(shown, now, sizeof shown) == 0) return;
     const bool christie = same_christie(first) && same_christie(second);
     const RecompCostumeShare share = {.units = {first->units, second->units}, .count = {first->count, second->count},
-        .local = -1, .christie = christie, .christie_bones = christie ? christie_bones() : 0u};
+        .local = -1, .christie = christie};
     recomp_christie_set_matched(christie);
     recomp_extra_costumes_share(&share);
     matched = true;
@@ -292,11 +323,14 @@ void recomp_live_costumes_tick(uint64_t now_ms)
             restart(peer);
         }
         if (peer == NULL) continue;
+        if (peer->asked_ms != 0u && now_ms - peer->asked_ms < ASK_AGAIN_MS) continue;
         if (!whole(peer)) {
-            if (peer->asked_ms == 0u || now_ms - peer->asked_ms >= ASK_AGAIN_MS) ask(peer, now_ms);
-        } else if (!peer->told) {
-            peer->told = tell(peer);
+            ask(peer, now_ms);
+            continue;
         }
+        peer->asked_ms = now_ms;
+        if (!peer->holds_mine) say_held(peer, true);
+        if (!peer->told) peer->told = tell(peer);
     }
     RecompGameLiveScreen screen;
     recomp_game_live_screen(&screen);
@@ -338,12 +372,14 @@ size_t recomp_live_costumes_tv_note(const uint8_t *picks, unsigned fighters, uin
     put64(out, recomp_christie_enabled() ? my_christie : 0u);
     size_t size = 9u;
     out[8] = 0u;
-    for (unsigned i = 0u; i < fighters && size + 1u + UNIT_BYTES <= RECOMP_LIVE_COSTUMES_NOTE; ++i) {
+    for (unsigned i = 0u; i < fighters && size + PIN_BYTES <= RECOMP_LIVE_COSTUMES_NOTE; ++i) {
         RecompCostumePin pin;
         if (!recomp_extra_costumes_pin(picks[2u * i], picks[2u * i + 1u], &pin)) continue;
-        out[size++] = pin.first;
-        put_unit(out + size, &pin.unit);
-        size += UNIT_BYTES;
+        out[size] = pin.first;
+        out[size + 1u] = pin.id;
+        put32(out + size + 2u, pin.blends);
+        put_unit(out + size + 6u, &pin.unit);
+        size += PIN_BYTES;
         ++out[8];
     }
     return size;
@@ -352,12 +388,12 @@ size_t recomp_live_costumes_tv_note(const uint8_t *picks, unsigned fighters, uin
 bool recomp_live_costumes_tv_show(const uint8_t *picks, unsigned fighters, const uint8_t *note, size_t size)
 {
     RecompCostumePin pins[4];
-    if (size < 9u || note[8] > 4u || size != 9u + note[8] * (1u + UNIT_BYTES)) return !has_christie(picks, fighters);
+    if (size < 9u || note[8] > 4u || size != 9u + note[8] * PIN_BYTES) return !has_christie(picks, fighters);
     const bool christie = my_christie != 0u && get64(note) == my_christie;
     if (has_christie(picks, fighters) && !christie) return false;
     for (unsigned i = 0u; i < note[8]; ++i) {
-        const uint8_t *at = note + 9u + i * (1u + UNIT_BYTES);
-        pins[i] = (RecompCostumePin){get_unit(at + 1u), at[0]};
+        const uint8_t *at = note + 9u + i * PIN_BYTES;
+        pins[i] = (RecompCostumePin){get_unit(at + 6u), at[0], at[1], get32(at + 2u)};
     }
     recomp_christie_set_matched(christie);
     recomp_extra_costumes_show_pins(pins, note[8], christie);

@@ -99,6 +99,21 @@ int main(void)
     recomp_live_chat_tick(20080u, false, true);
     check("shown after second F8", recomp_live_chat_should_draw(20080u));
 
+    /* A notice nobody can see yet is kept, once, but says it was not shown. */
+    recomp_live_chat_tick(20081u, false, false);
+    recomp_live_chat_tick(20082u, false, true);
+    check("hidden notice not shown", !recomp_live_chat_notice("Christie differs", 20083u));
+    recomp_live_chat_receive(kid_a, 43u, "Kasumi", "ready?", 20084u);
+    check("still hidden", !recomp_live_chat_notice("Christie differs", 40000u));
+    recomp_live_chat_tick(40001u, false, false);
+    recomp_live_chat_tick(40002u, false, true);
+    check("notice up once chat is back", recomp_live_chat_notice("Christie differs", 40003u) &&
+        recomp_live_chat_snapshot(&snap, 40003u) && snap.count == 1u && strcmp(snap.messages[0].text, "Christie differs") == 0);
+    recomp_live_chat_tick(40004u, false, false);
+    recomp_live_chat_set_placement(RECOMP_LIVE_CHAT_OFF);
+    check("notice with Text Chat off not shown", !recomp_live_chat_notice("Christie differs", 40005u));
+    recomp_live_chat_set_placement(RECOMP_LIVE_CHAT_LEFT);
+
     /* Switch to a TV channel, then tune away while typing. */
     recomp_live_chat_set_session(kid_b, true);
     check("session change clears history", !recomp_live_chat_should_draw(20100u));

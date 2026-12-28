@@ -31,23 +31,25 @@ unsigned recomp_extra_costumes_units(const RecompCostumeUnit **units);
 /* A Live match: both machines run both menus, and hash the costume IDs, so
    both build the same list from both players' outfits, in the same order. An
    outfit only its owner can pick shows as the stock one where it is missing;
-   one with its own bones needs both. christie: she is playable in the match. */
+   one whose bones are not that stock one's needs both. christie: she is
+   playable in the match. */
 typedef struct RecompCostumeShare {
     const RecompCostumeUnit *units[2];
     unsigned count[2];
     int local;                /* 0 or 1, or -1 for a spectator */
     bool christie;
-    uint32_t christie_bones;  /* her first outfit's */
 } RecompCostumeShare;
 void recomp_extra_costumes_share(const RecompCostumeShare *share);
 /* Back to this player's own list. */
 void recomp_extra_costumes_unshare(bool christie);
 
 /* A DOA TV viewer has no list to build from: the outfits a fight uses, each at
-   its IDs (from RECOMP_EXTRA_COSTUME_FIRST + first). */
+   its IDs (from RECOMP_EXTRA_COSTUME_FIRST + first). Who has them decides the
+   joint blending of the one picked (id), so the fight's goes along. */
 typedef struct RecompCostumePin {
     RecompCostumeUnit unit;
-    uint8_t first;
+    uint8_t first, id;
+    uint32_t blends;   /* recomp_mod_cat_blends, 0 where a stand-in drops it */
 } RecompCostumePin;
 bool recomp_extra_costumes_pin(unsigned character, unsigned id, RecompCostumePin *pin);
 void recomp_extra_costumes_show_pins(const RecompCostumePin *pins, unsigned count, bool christie);

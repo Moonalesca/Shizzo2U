@@ -933,6 +933,23 @@ static void test_costume_bones(const char *root)
     put32(cat + 0x20u, 9u); /* no tag 8 */
     write_file(path, cat, sizeof cat);
     CHECK(recomp_mod_cat_bones(path) == 0u && recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == 0u);
+    /* Christie's outfits all set bones, so a replacement that sets none changes hers too. */
+    snprintf(path, sizeof path, "%s/m1/costumes/20", mods); make_dir(path);
+    snprintf(path, sizeof path, "%s/m1/costumes/20/r00.cat", mods);
+    write_file(path, cat, sizeof cat);
+    CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() != 0u);
+    /* Only a costume has a hash to compare. */
+    snprintf(path, sizeof path, "%s/m1/doa2", mods); make_dir(path);
+    snprintf(path, sizeof path, "%s/m1/doa2/movie.sfd", mods);
+    write_file(path, cat, sizeof cat);
+    CHECK(recomp_mod_loader_install(mods, disc) && recomp_mod_replacement("doa2/movie.sfd") != NULL);
+    CHECK(recomp_mod_replacement_hash("doa2/movie.sfd") == 0u && recomp_mod_replacement_hash("costumes/05/00.cat") != 0u);
+    /* Joint blending (tag 10): bit 0 picks the pair, bits 8 and 16 start its joints. */
+    CHECK(recomp_mod_cat_blends(path) == 0u);
+    put32(cat + 0x14u, 0x10100u); put32(cat + 0x18u, 10u);
+    put32(cat + 0x1cu, 0x30201u); put32(cat + 0x20u, 10u);
+    write_file(path, cat, sizeof cat);
+    CHECK(recomp_mod_cat_blends(path) == 0x03020101u && recomp_mod_cat_blends("no such file") == 0u);
     recomp_mod_loader_shutdown();
 }
 

@@ -30,11 +30,11 @@ bool recomp_christie_cancel_confirmation(uint32_t record, RecompFunction origina
    Tag Battle's opponents. It tail-jumps to each mode's picker, past the manual
    lookup, and stage_select.c binds it, so that calls this. */
 void recomp_christie_select_opponent(void);
-/* A hash of her installed files, 0 without them: netplay pairs only games
-   with the same import. */
+/* A hash of her installed files, 0 without them: she is playable online only
+   when both players' match (live_costumes.h). */
 uint64_t recomp_christie_digest(void);
-/* The path of her first outfit's CAT; false without her. */
-bool recomp_christie_first_cat(char *path, size_t size);
+/* The path of one of her outfits' CATs; false when she has no such outfit. */
+bool recomp_christie_cat(unsigned costume, char *path, size_t size);
 /* On or off between matches, with the game's tables: a Live match has her only
    when both players do. Rewrites her costume tables, so the caller publishes
    extra_costumes' again. */

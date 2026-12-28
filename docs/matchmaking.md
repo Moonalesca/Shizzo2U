@@ -137,15 +137,19 @@ release), while a runtime, executable reader, lifter, program-manifest or mod
 change splits them ([development.md](development.md)).
 
 Added costumes and Christie are not in the digest (a stock replacement with its
-own bone lengths, `r<id>.cat`, is). The two players of a session send each other
-hashes of theirs, never the files, over the voice datagram (kind 4, first byte
-2), before character select builds its list (`live_costumes.c`). A player's
-cursor skips costumes only the other one has, and a costume the viewer lacks
-draws as a stock one of that fighter. Costumes with their own bone lengths need
-both players to have them, since bones move the hit boxes; so does Christie,
-with the same files. A stand-in also drops the joint blending some stock costumes
-ask for (CAT tag 10), which the desync check would see. A DOA TV viewer without the players' Christie leaves the
-match with a message.
+own bone lengths, `r<id>.cat`, is, and so is any replacement of Christie's
+outfits). The two players of a session send each other hashes of theirs, never
+the files, over the voice datagram (kind 4, first byte 2), before character
+select builds its list (`live_costumes.c`). Each builds it only once the other
+has confirmed it holds both lists; without that within five seconds the match
+stops, as when a player drops. A player's cursor skips costumes only the other
+one has, and a costume the viewer lacks draws as a stock one of that fighter. A
+costume whose bone lengths differ from that stock one's needs both players to
+have it, since bones move the hit boxes; so does Christie, with the same files.
+A stand-in also drops the joint blending some stock costumes ask for (CAT tag
+10), which the desync check would see; the note DOA TV viewers get names the
+fight's blending. A viewer without the players' Christie leaves the match with a
+message.
 
 | Kind | From | Body | Answer |
 | --- | --- | --- | --- |

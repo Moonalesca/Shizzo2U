@@ -592,8 +592,10 @@ game's 2 MiB costume slot.
 
 Online, two players need not have the same added costumes: one the other player
 lacks shows to them as a stock costume, and a message says what you are missing
-([matchmaking](matchmaking.md)). An `r<id>.cat` replacement with its own bone
-lengths still has to match.
+([matchmaking](matchmaking.md)). An added costume whose bone lengths differ from
+that stock costume's can be picked only when both players have the same files,
+and an `r<id>.cat` replacement with its own bone lengths has to match before you
+can pair at all.
 
 Setup imports the DOA3 Booster Pack costumes from your DOA2U disc, and more
 from your own DOA3 and DOA4 discs if you add them. To import them yourself

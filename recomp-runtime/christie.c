@@ -853,9 +853,9 @@ void recomp_christie_set_matched(bool on)
     christie_write_lists();
 }
 
-bool recomp_christie_first_cat(char *path, size_t size)
+bool recomp_christie_cat(unsigned costume, char *path, size_t size)
 {
-    return christie.costumes != 0u && snprintf(path, size, "%s/cos00.cat", christie.folder) < (int)size;
+    return costume < christie.costumes && snprintf(path, size, "%s/cos%02u.cat", christie.folder, costume) < (int)size;
 }
 
 /* The common motions and scripts are the disc's with hers added past the end,

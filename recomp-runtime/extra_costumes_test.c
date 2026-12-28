@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "extra_costumes.h"
 #include "big_xpr.h"
+#include "christie.h"
 #include "kernel_abi.h"
 #include "mod_loader.h"
 #include "runner_assets.h"
@@ -266,7 +267,17 @@ uint64_t recomp_mod_replacement_hash(const char *key)
     for (; path != NULL && *path != '\0'; ++path) hash = hash * 31u + (uint8_t)*path;
     return hash;
 }
-uint32_t recomp_mod_cat_bones(const char *path) { (void)path; return 0u; }
+/* Zack's replaced Cos. 3 (r02) has bones of its own, as Christie's outfits do, the last two others. */
+uint32_t recomp_mod_cat_bones(const char *path)
+{
+    if (strncmp(path, "christie", 8u) == 0) return path[8] < '3' ? 60u : 61u;
+    return path == test_paths[3] ? 5u : 0u;
+}
+uint32_t recomp_mod_cat_blends(const char *path) { return path != NULL ? 0x0202u : 0u; }
+bool recomp_christie_cat(unsigned costume, char *path, size_t size)
+{
+    return costume < 5u && snprintf(path, size, "christie%u", costume) < (int)size;
+}
 
 static void put32(uint8_t *p, uint32_t v)
 {
@@ -310,6 +321,15 @@ static bool taken(uint32_t state, unsigned side, unsigned group)
     stub_native_taken_calls = 0u;
     const bool skipped = call(0x121300u, group, 0u, 0u) == 1u;
     return skipped && stub_native_taken_calls == 0u; /* skipped for want of the outfit */
+}
+
+/* Whether an outfit only the other player has is in the list. */
+static bool offered(unsigned character, uint8_t group, uint32_t bones)
+{
+    const RecompCostumeUnit unit = {.hash = 21u, .character = (uint8_t)character, .group = group, .variants = 1u, .bones = bones};
+    recomp_extra_costumes_share(&(RecompCostumeShare){.units = {NULL, &unit}, .count = {0u, 1u}, .christie = character == 20u});
+    RecompCostumePin pin;
+    return recomp_extra_costumes_pin(character, RECOMP_EXTRA_COSTUME_FIRST, &pin) && pin.unit.hash == 21u;
 }
 
 /* Two players with different outfits: the same list on both machines, each
@@ -386,13 +406,37 @@ static void test_share(void)
     RecompCostumePin pin;
     CHECK(recomp_extra_costumes_pin(CHARACTER, pick, &pin) && pin.unit.hash == shared->hash);
     CHECK(!recomp_extra_costumes_pin(CHARACTER, 3u, &pin));
-    CHECK(recomp_extra_costumes_pin(CHARACTER, pick, &pin));
+    CHECK(recomp_extra_costumes_pin(CHARACTER, pick, &pin) && pin.id == pick && pin.blends == 0x0202u);
     const uint32_t shared_pair = WORD(WORD(PAIRS_AT) + pick * 4u);
     pin.first = 40u;
-    const RecompCostumePin pins[2] = {pin, {.unit = {.character = CHARACTER, .group = 2u, .variants = 1u}, .first = 47u}};
-    recomp_extra_costumes_show_pins(pins, 2u, false);
+    pin.id = 120u;
+    RecompCostumePin pins[3] = {pin, {.unit = {.character = CHARACTER, .group = 2u, .variants = 1u}, .first = 47u, .id = 127u}, pin};
+    pins[2].id = 122u; /* the other fighter in the same outfit's third color */
+    pins[2].blends = 0x0303u;
+    recomp_extra_costumes_show_pins(pins, 3u, false);
+    /* The fight's joint blending, though this viewer's own files ask for another. */
+    (void)call(0x5c240u, 1u, CHARACTER, 120u);
+    CHECK(WORD(0x00850714u) == 0x0202u);
+    (void)call(0x5c240u, 1u, CHARACTER, 122u);
+    CHECK(WORD(0x00850714u) == 0x0303u);
+    ram[KEEP + 2u] = CHARACTER; ram[KEEP + 3u] = 120u;
+    pins[0].blends = 0u; /* one fighter lacked it, so both dropped it */
+    recomp_extra_costumes_show_pins(pins, 3u, false);
+    CHECK(ram[KEEP + 3u] == 0xfeu); /* the model loaded with the old blending */
+    (void)call(0x5c240u, 1u, CHARACTER, 120u);
+    CHECK(WORD(0x00850714u) == 0u);
+    pins[1].id = 126u; /* not one of its IDs */
+    recomp_extra_costumes_show_pins(pins + 1, 1u, false);
+    CHECK(call(0x11e490u, CHARACTER, 127u, 0x90u) != 2u);
+    pins[1].id = 127u;
+    recomp_extra_costumes_show_pins(pins, 3u, false);
     CHECK(WORD(WORD(PAIRS_AT) + (80u + 40u) * 4u) == shared_pair);
     CHECK(call(0x11e490u, CHARACTER, 127u, 0x90u) == 2u && call(0x11e490u, CHARACTER, 120u, 0x90u) == 20u);
+    /* An outfit the other player lacks needs its stand-in's bones: a replaced stock outfit's
+       are the replacement's (r02 on Cos. 3), and the first outfit stands in for a new line. */
+    CHECK(offered(0u, 2u, 5u) && !offered(0u, 2u, 0u));
+    CHECK(offered(0u, 3u, 0u) && !offered(0u, 3u, 5u));
+    CHECK(offered(0u, RECOMP_COSTUME_STANDALONE, 0u) && !offered(0u, RECOMP_COSTUME_STANDALONE, 5u));
     /* Nothing shared: the game's own lists. */
     recomp_extra_costumes_share(&(RecompCostumeShare){.local = -1});
     CHECK(WORD(IDS_AT) == IDS && WORD(WIDTHS_AT) == WIDTHS && ram[COUNT_AT] == 21u);
@@ -879,6 +923,10 @@ int main(void)
     christie_mods = true;
     recomp_extra_costumes_install();
     recomp_extra_costumes_set_online(false);
+    /* Each of Christie's stand-ins has her bones, and not all hers are the same. */
+    CHECK(offered(20u, 1u, 60u) && !offered(20u, 1u, 61u) && offered(20u, 3u, 61u) && !offered(20u, 3u, 60u));
+    CHECK(offered(20u, RECOMP_COSTUME_STANDALONE, 60u) && !offered(20u, RECOMP_COSTUME_STANDALONE, 0u));
+    recomp_extra_costumes_unshare(true);
     /* Chained unlocked_groups_with_base: 5 Christie base + 2 extra = 7 offline, 5 online. */
     recomp_runtime.registers.esp = 0x2000u;
     WORD(0x2004u) = 20u;

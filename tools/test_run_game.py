@@ -903,6 +903,30 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 sync_pending_doa3_costumes(disc)
                 self.assertEqual(call.call_count, 1)
 
+    def test_sync_pending_doa3_costumes_leaves_a_failed_queued_disc_alone(self):
+        import optional_discs
+        from test_optional_discs import make_doa3_iso
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "tools").mkdir(parents=True)
+            (root / "tools" / "import_doa3_costumes.py").write_text("# stub\n", encoding="utf-8")
+            disc = root / "private" / "play-disc"
+            (disc / "DOA2").mkdir(parents=True)
+            (disc / "DOA2" / "datahdd2.afs").write_bytes(b"AFS\0")
+            doa3 = root / "doa3.iso"
+            make_doa3_iso(doa3)
+            optional_discs.queue_extras(root, doa3)
+            with patch("run_game.ROOT", root), patch("run_game.subprocess.call", return_value=1) as call:
+                optional_discs.import_queued_extras(root, call)
+                self.assertEqual(call.call_count, 1)
+                for _start in range(2):
+                    sync_pending_doa3_costumes(disc)
+                self.assertEqual(call.call_count, 1)
+                # Choosing a disc again, here from the Jukebox, brings the import back.
+                optional_discs.retry_doa3_costumes(root)
+                sync_pending_doa3_costumes(disc)
+                self.assertEqual(call.call_count, 2)
+
     def test_launcher_without_a_build_asks_for_the_iso(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

@@ -153,13 +153,16 @@ void recomp_live_chat_receive(const uint8_t kid[8], uint64_t xuid, const char *g
 bool recomp_live_chat_notice(const char *text, uint64_t now_ms)
 {
     lock();
-    const bool active = chat.active;
-    RecompLiveChatMessage *last = chat.count == 0u ? NULL
-        : &chat.messages[(chat.head + chat.count - 1u) % RECOMP_LIVE_CHAT_HISTORY];
-    if (last != NULL && last->xuid == 0u && strcmp(last->text, text) == 0) last->time_ms = now_ms;
-    else if (active) push_message_locked(0u, "GAME", text, now_ms);
+    const bool shown = chat.active && !chat.hidden && placement != RECOMP_LIVE_CHAT_OFF;
+    RecompLiveChatMessage *same = NULL; /* others may have chatted since a retried notice */
+    for (uint32_t i = 0u; i < chat.count && same == NULL; ++i) {
+        RecompLiveChatMessage *msg = &chat.messages[(chat.head + i) % RECOMP_LIVE_CHAT_HISTORY];
+        if (msg->xuid == 0u && strcmp(msg->text, text) == 0) same = msg;
+    }
+    if (same != NULL) same->time_ms = now_ms;
+    else if (chat.active) push_message_locked(0u, "GAME", text, now_ms);
     unlock();
-    return active;
+    return shown;
 }
 
 bool recomp_live_chat_submit(const char *text, uint64_t now_ms)

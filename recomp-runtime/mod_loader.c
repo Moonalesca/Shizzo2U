@@ -907,41 +907,73 @@ static uint64_t digest_file(uint64_t hash, const char *key, const char *entry, c
     return fnv(hash, &whole, sizeof whole);
 }
 
+/* A CAT's script section, 0 without one, and its i-th (value, tag) entry. */
+static uint32_t cat_section(FILE *f)
+{
+    uint8_t head[8];
+    return fread(head, 1u, sizeof head, f) == sizeof head ? le32(head + 4u) : 0u;
+}
+
+static bool cat_entry(FILE *f, uint32_t section, uint32_t i, uint32_t *value, uint32_t *tag)
+{
+    enum { MAX_TAGS = 64 };
+    uint8_t entry[8];
+    if (section == 0u || section > INT32_MAX - 8u * MAX_TAGS || i >= MAX_TAGS ||
+        fseek(f, (long)(section + 8u * i), SEEK_SET) != 0 || fread(entry, 1u, sizeof entry, f) != sizeof entry) return false;
+    *value = le32(entry);
+    *tag = le32(entry + 4u);
+    return *tag != 0u || *value != 0u;
+}
+
 uint32_t recomp_mod_cat_bones(const char *path)
 {
-    enum { TAG_BONES = 8, BONES_BYTES = 0x180, MAX_TAGS = 64 };
+    enum { TAG_BONES = 8, BONES_BYTES = 0x180 };
     FILE *f = path != NULL ? fopen(path, "rb") : NULL;
     if (f == NULL) return 0u;
-    uint8_t head[8], block[BONES_BYTES];
-    uint32_t hash = 0u;
-    if (fread(head, 1u, sizeof head, f) == sizeof head) {
-        const uint32_t section = le32(head + 4u);
-        for (uint32_t i = 0u; i < MAX_TAGS && section <= INT32_MAX - 8u * MAX_TAGS; ++i) {
-            if (fseek(f, (long)(section + 8u * i), SEEK_SET) != 0 || fread(head, 1u, sizeof head, f) != sizeof head) break;
-            const uint32_t value = le32(head), tag = le32(head + 4u);
-            if (tag == 0u && value == 0u) break;
-            if (tag != TAG_BONES || value > INT32_MAX - section) continue;
-            if (fseek(f, (long)(section + value), SEEK_SET) != 0 ||
-                fread(block, 1u, sizeof block, f) != sizeof block) break;
-            hash = 2166136261u;
-            for (unsigned b = 0u; b < sizeof block; ++b) hash = (hash ^ block[b]) * 16777619u;
-            hash |= 1u; /* 0 is a CAT with no bones of its own */
-            break;
-        }
+    uint8_t block[BONES_BYTES];
+    uint32_t hash = 0u, value, tag;
+    const uint32_t section = cat_section(f);
+    for (uint32_t i = 0u; cat_entry(f, section, i, &value, &tag); ++i) {
+        if (tag != TAG_BONES || value > INT32_MAX - section) continue;
+        if (fseek(f, (long)(section + value), SEEK_SET) != 0 ||
+            fread(block, 1u, sizeof block, f) != sizeof block) break;
+        hash = 2166136261u;
+        for (unsigned b = 0u; b < sizeof block; ++b) hash = (hash ^ block[b]) * 16777619u;
+        hash |= 1u; /* 0 is a CAT with no bones of its own */
+        break;
     }
     fclose(f);
     return hash;
 }
 
+uint32_t recomp_mod_cat_blends(const char *path)
+{
+    enum { TAG_BLEND = 10 };
+    FILE *f = path != NULL ? fopen(path, "rb") : NULL;
+    if (f == NULL) return 0u;
+    uint32_t blends = 0u, value, tag;
+    const uint32_t section = cat_section(f);
+    for (uint32_t i = 0u; cat_entry(f, section, i, &value, &tag); ++i) {
+        if (tag != TAG_BLEND) continue;
+        /* As fighter_cat_script_parse (0x5bb0a): bit 0 picks the pair, bits 8 and 16 start its two joints. */
+        const unsigned pair = 16u * (value & 1u);
+        blends = (blends & ~(0xffffu << pair)) | ((value >> 8 & 0xfu) | (value >> 16 & 0xfu) << 8) << pair;
+    }
+    fclose(f);
+    return blends;
+}
+
 /* costumes/ files only change how a fighter looks, and live_costumes.c settles
    who has which, so they do not split players. The exception replaces a stock
-   outfit (r<id>.cat) and sets its own bone lengths, which the fight reads. */
+   outfit (r<id>.cat) and changes its bone lengths, which the fight reads: the
+   disc's outfits set none, but each of Christie's does. */
 static bool pairs_players(const char *key, const char *path)
 {
     if (strncmp(key, "costumes/", 9u) != 0) return true;
     const char *name = strrchr(key, '/') + 1;
     const char *dot = strrchr(name, '.');
-    return name[0] == 'r' && dot != NULL && strcmp(dot, ".cat") == 0 && recomp_mod_cat_bones(path) != 0u;
+    return name[0] == 'r' && dot != NULL && strcmp(dot, ".cat") == 0 &&
+        (recomp_mod_cat_bones(path) != 0u || strncmp(key, "costumes/20/", 12u) == 0);
 }
 
 bool recomp_mod_loader_install(const char *mods_root, const char *disc_root)
@@ -996,6 +1028,7 @@ bool recomp_mod_loader_install(const char *mods_root, const char *disc_root)
         snprintf(replacements[r].key, sizeof replacements[r].key, "%s", changes[c].key);
         snprintf(replacements[r].path, sizeof replacements[r].path, "%s", changes[c].path);
         replacements[r].mod_index = changes[c].mod_index;
+        replacements[r].hash = 0u;
     }
     /* By key, so the digest is what the mods change, not the order they load in. */
     if (replacement_count > 1u) qsort(replacements, replacement_count, sizeof *replacements, by_key);

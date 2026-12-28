@@ -828,7 +828,7 @@ class ImportAndCliTests(unittest.TestCase):
                 return 0
             return 1  # a failed import is not tried at every start
 
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), patch("optional_discs._doa3_supports_christie", return_value=True):
             optional_discs.import_queued_extras(self.root, run)
         # The saved DOA4 disc gives Christie her throws, and its costumes again now that she is here.
         self.assertEqual([call[0] for call in calls],
@@ -839,6 +839,84 @@ class ImportAndCliTests(unittest.TestCase):
         self.assertFalse(queued.exists())
         optional_discs.import_queued_extras(self.root, run)
         self.assertEqual(len(calls), 3)
+
+        # Nor does the saved disc's own import retry them, until the player chooses the disc again.
+        self.assertTrue(optional_discs.doa3_costumes_failed(self.root, doa3.resolve()))
+        self.assertFalse(optional_discs.doa3_costumes_failed(self.root, doa4.resolve()))
+        optional_discs.queue_extras(self.root, doa3)
+        self.assertFalse(optional_discs.doa3_costumes_failed(self.root, doa3.resolve()))
+
+    def test_queued_extras_survive_what_stops_them(self):
+        doa3, doa4 = self.base / "doa3.iso", self.base / "doa4.iso"
+        make_doa3_iso(doa3)
+        make_doa4_iso(doa4)
+        queued = self.root / optional_discs.QUEUED_EXTRAS
+        optional_discs.queue_extras(self.root, doa3)
+        before = queued.read_bytes()
+
+        # The game closes while a second disc is being queued: the first stays queued.
+        with patch("optional_discs.os.replace", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            optional_discs.queue_extras(self.root, doa4)
+        self.assertEqual(queued.read_bytes(), before)
+        optional_discs.queue_extras(self.root, doa4)
+        self.assertEqual(json.loads(queued.read_text(encoding="utf-8")),
+                         {"doa3": str(doa3.resolve()), "doa4": str(doa4.resolve())})
+
+        run = Mock(return_value=0)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            # Another window of the game still uses the files.
+            with patch("optional_discs.game_running", return_value=True):
+                optional_discs.import_queued_extras(self.root, run)
+            self.assertIn("once every DOA2U window is closed", out.getvalue())
+            self.assertTrue(queued.exists())
+            # A queue that cannot be removed would import at every start, and must not stop this one.
+            with patch("optional_discs.Path.unlink", side_effect=PermissionError("read-only")):
+                optional_discs.import_queued_extras(self.root, run)
+        self.assertIn("read-only", out.getvalue())
+        self.assertTrue(queued.exists())
+        run.assert_not_called()
+
+    def test_queued_us_doa3_disc_keeps_the_saved_christie_disc_for_her(self):
+        european, us, doa4 = (self.base / name for name in ("eu.iso", "us.iso", "doa4.iso"))
+        make_doa3_iso(european)
+        make_doa3_iso(us)
+        make_doa4_iso(doa4)
+        (self.root / "tools").mkdir(parents=True, exist_ok=True)
+        for name in ("import_christie.py", "import_doa3_costumes.py"):
+            (self.root / "tools" / name).write_text("# stub\n", encoding="utf-8")
+        optional_discs.remember_discs(self.root, {"doa3": european})
+        optional_discs.queue_extras(self.root, us)
+        optional_discs.queue_extras(self.root, doa4)
+        christie_files = self.root / "private/christie"  # an import without the DOA4 disc's slope throws
+        christie_files.mkdir(parents=True)
+        for name in ("christie.bin", "voice.afs", "cos00.xpr"):
+            (christie_files / name).write_bytes(b"x")
+        calls = []
+
+        def run(cmd):
+            calls.append([Path(cmd[1]).name, *cmd[2:]])
+            return 0
+
+        with contextlib.redirect_stdout(io.StringIO()), \
+                patch("optional_discs._doa3_supports_christie", side_effect=lambda path: Path(path).name == "eu.iso"):
+            optional_discs.import_queued_extras(self.root, run)
+        christie = [call for call in calls if call[0] == "import_christie.py"]
+        self.assertEqual(len(christie), 2)  # her files, then her DOA4 slope throws
+        for call in christie:
+            self.assertEqual(call[1], str(european.resolve()))
+            self.assertEqual(call[call.index("--doa4") + 1], str(doa4.resolve()))
+        costumes = next(call for call in calls if call[0] == "import_doa3_costumes.py")
+        self.assertIn(str(us.resolve()), costumes)
+        self.assertEqual(optional_discs.remembered_discs(self.root, needed=("doa3",)), {"doa3": european.resolve()})
+
+        # Without such a disc there is nothing to import her from.
+        (self.root / "private/launcher.json").unlink()
+        optional_discs.queue_extras(self.root, us)
+        calls.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            optional_discs.import_queued_extras(self.root, run)
+        self.assertEqual([call[0] for call in calls], ["import_doa3_costumes.py"])
 
     def test_import_costumes_handles_doaxbv_doa3_doa4_and_errors(self):
         doax_iso = self.base / "doaxbv.iso"

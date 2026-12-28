@@ -7,7 +7,6 @@
 #include "live_chat.h"
 #include "live_transport.h"
 #include "live_tv.h"
-#include "mod_loader.h"
 #include "netplay_wire.h"
 
 #include <stdio.h>
@@ -27,8 +26,9 @@ static RecompSelectGridHook grid_hook;
 static RecompLiveContentHandler content;
 static RecompLiveGuestFilter filter;
 static uint64_t now = 1000u;
-static bool here, answering, drop_next, matched_christie, pinned_christie, unshared;
-static unsigned asks, pins;
+static bool here, answering, confirming, drop_next, matched_christie, pinned_christie, unshared;
+static unsigned asks, helds, pins, left_local, left_forward;
+static RecompGameLiveLeave leave_action;
 static RecompCostumePin pin;
 static RecompCostumeShare shared;
 static uint32_t their_revision = 9u;
@@ -42,7 +42,7 @@ void recomp_extra_costumes_unshare(bool christie) { (void)christie; unshared = t
 bool recomp_extra_costumes_pin(unsigned character, unsigned id, RecompCostumePin *out)
 {
     if (character != 5u || id != 83u) return false;
-    *out = (RecompCostumePin){mine[0], 3u};
+    *out = (RecompCostumePin){mine[0], 3u, 83u, 0x01000203u};
     return true;
 }
 void recomp_extra_costumes_show_pins(const RecompCostumePin *shown, unsigned count, bool christie)
@@ -53,8 +53,6 @@ void recomp_extra_costumes_show_pins(const RecompCostumePin *shown, unsigned cou
 }
 uint64_t recomp_christie_digest(void) { return my_christie; }
 bool recomp_christie_enabled(void) { return matched_christie; }
-bool recomp_christie_first_cat(char *path, size_t size) { snprintf(path, size, "cat"); return true; }
-uint32_t recomp_mod_cat_bones(const char *path) { (void)path; return 77u; }
 void recomp_christie_set_matched(bool on) { matched_christie = on && my_christie != 0u; }
 void recomp_christie_set_grid_hook(RecompSelectGridHook hook) { grid_hook = hook; }
 uint64_t netplay_now_ms(void) { return now; }
@@ -78,6 +76,21 @@ bool recomp_game_live_fight_pair(uint32_t *local, uint32_t *opponent)
     *local = ME;
     *opponent = THEM;
     return !spectator;
+}
+RecompGameLiveLeave recomp_game_live_leave_action(uint32_t opponent_ina)
+{
+    CHECK(opponent_ina == THEM);
+    return leave_action;
+}
+void recomp_live_transport_session_player_left(uint32_t virtual_ina, uint64_t xuid)
+{
+    CHECK(virtual_ina == THEM && xuid == leave_action.opponent_xuid);
+    ++left_local;
+}
+void recomp_live_transport_notify_host_player_left(uint32_t target_ina, uint64_t xuid)
+{
+    CHECK(target_ina == leave_action.target_ina && xuid == leave_action.opponent_xuid);
+    ++left_forward;
 }
 bool recomp_game_live_fighters(uint32_t pair[2])
 {
@@ -108,6 +121,17 @@ bool recomp_live_transport_content_send(uint32_t virtual_ina, const uint8_t *dat
     if (data[0] == 2u) {
         memcpy(answer, data, size);
         answer_size = size;
+        return true;
+    }
+    if (data[0] == 3u) {
+        /* Told this runner has the list; once theirs does too, it says so when asked. */
+        CHECK(size == 10u && memcmp(data + 6u, &their_revision, 4u) == 0);
+        ++helds;
+        if (data[1] == 0u || !confirming || !answering) return true;
+        uint8_t held[10] = {3u, 0u};
+        memcpy(held + 2u, &their_revision, 4u);
+        memcpy(held + 6u, data + 2u, 4u);
+        content(THEM, held, sizeof held);
         return true;
     }
     ++asks;
@@ -141,8 +165,8 @@ static void start(void)
 {
     recomp_live_costumes_install();
     recomp_live_costumes_set_online(true);
-    here = answering = true;
-    asks = 0u;
+    here = answering = confirming = true;
+    asks = helds = 0u;
     notice[0] = '\0';
     ++their_revision;
 }
@@ -174,11 +198,13 @@ int main(void)
     recomp_live_costumes_tick(now);
     CHECK(notice[0] == '\0');
     chat_open = true;
+    now += 300u;
     recomp_live_costumes_tick(now);
     CHECK(strstr(notice, "DOA4 costumes you don't") != NULL && strstr(notice, "PC Settings") != NULL);
     notice[0] = '\0';
+    now += 300u;
     recomp_live_costumes_tick(now);
-    CHECK(notice[0] == '\0' && asks == 4u);
+    CHECK(notice[0] == '\0' && asks == 4u && helds == 1u);
 
     /* Character Select: the lower address's list first, on both machines. */
     grid_hook(0u);
@@ -217,6 +243,43 @@ int main(void)
     const uint64_t before = now;
     grid_hook(0x12u); /* no list: waits, then stock outfits only */
     CHECK(now - before >= 5000u && shared.count[0] == 0u && shared.count[1] == 0u && shared.local == -1 && !matched_christie);
+    CHECK(left_local == 0u && left_forward == 0u); /* an opponent the game's table lacks */
+
+    /* This runner has the other's list, but never hears that the other has this one's: the
+       other may be about to give up, so no list is built from both, and the match stops. */
+    my_christie = their_christie = 5u;
+    start();
+    confirming = false;
+    leave_action = (RecompGameLiveLeave){RECOMP_GAME_LIVE_LEAVE_LOCAL, 7u, 0u};
+    recomp_live_costumes_tick(now);
+    grid_hook(0x12u);
+    CHECK(helds > 10u && shared.count[0] == 0u && shared.count[1] == 0u && !matched_christie);
+    CHECK(left_local == 1u && left_forward == 0u && strstr(notice, "match was stopped") != NULL);
+    leave_action = (RecompGameLiveLeave){RECOMP_GAME_LIVE_LEAVE_FORWARD, 7u, 0x0300000au};
+    grid_hook(0x12u);
+    CHECK(left_local == 1u && left_forward == 1u);
+    /* The word comes late, or names a list from an earlier run of this one. */
+    uint8_t held[10] = {3u, 1u};
+    memcpy(held + 2u, &their_revision, 4u);
+    content(THEM, held, sizeof held);
+    grid_hook(0x12u);
+    CHECK(left_forward == 2u);
+    confirming = true;
+    grid_hook(0x12u);
+    CHECK(left_forward == 2u && shared.count[0] == 1u && shared.christie && matched_christie);
+    /* This runner is past Character Select and still answers one waiting there. */
+    const unsigned said = helds;
+    content(THEM, held, sizeof held);
+    CHECK(helds == said + 1u);
+    /* From another run of theirs, the word drops the old list. */
+    ++their_revision;
+    asks = 0u;
+    memcpy(held + 2u, &their_revision, 4u);
+    content(THEM, held, sizeof held);
+    CHECK(helds == said + 1u);
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    CHECK(asks == 1u);
 
     /* Christie needs the same files on both sides. */
     my_christie = 5u;
@@ -230,14 +293,14 @@ int main(void)
     start();
     recomp_live_costumes_tick(now);
     grid_hook(0x12u);
-    CHECK(shared.christie && matched_christie && shared.christie_bones == 77u);
+    CHECK(shared.christie && matched_christie);
 
     /* DOA TV: the note names the outfit at its ID, and a Christie fight needs her. */
     uint8_t note[RECOMP_LIVE_COSTUMES_NOTE];
     const uint8_t picks[4] = {5u, 83u, 6u, 2u}, her[4] = {20u, 0u, 6u, 2u};
     size_t size = recomp_live_costumes_tv_note(picks, 2u, note);
     CHECK(recomp_live_costumes_tv_show(picks, 2u, note, size) && pins == 1u && pin.first == 3u);
-    CHECK(memcmp(&pin.unit, &mine[0], sizeof mine[0]) == 0 && pinned_christie);
+    CHECK(memcmp(&pin.unit, &mine[0], sizeof mine[0]) == 0 && pin.id == 83u && pin.blends == 0x01000203u && pinned_christie);
     CHECK(recomp_live_costumes_tv_show(her, 2u, note, size));
     CHECK(!recomp_live_costumes_tv_show(her, 2u, note, size - 1u));
     note[0] ^= 1u;

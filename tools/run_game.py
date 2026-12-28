@@ -339,7 +339,7 @@ def sync_pending_doa3_costumes(disc):
     if resolve_disc_file(disc, "DOA2/datahdd2.afs") is None:
         return
     saved = optional_discs.remembered_discs(ROOT, needed=("doa3",)).get("doa3")
-    if saved is None:
+    if saved is None or optional_discs.doa3_costumes_failed(ROOT, saved):
         return
     print(f"Importing DOA3 costumes from {saved.name}...", flush=True)
     try:

@@ -59,6 +59,9 @@ uint64_t recomp_mod_replacement_hash(const char *key);
 /* A costume .cat's own bone lengths (script tag 8), which the fight reads for
    poses and reach (fighter_cat_script_parse 0x5b9f0); 0 when it sets none. */
 uint32_t recomp_mod_cat_bones(const char *path);
+/* The joint blending a costume .cat asks for (script tag 10), as the game keeps
+   it for a fighter slot (0x850710): a nibble in each byte, 0 for none. */
+uint32_t recomp_mod_cat_blends(const char *path);
 /* The overlay for this file, when its size is the original's; else NULL. */
 const RecompModOverlay *recomp_mod_overlay(const char *key, uint64_t real_size);
 uint64_t recomp_mod_overlay_size(const RecompModOverlay *overlay);
