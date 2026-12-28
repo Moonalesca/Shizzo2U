@@ -1021,11 +1021,25 @@ def _doa4_mods_label(costumes, slopes):
     return "DOA4 costumes" if costumes else "DOA4 slope throws"
 
 
+def _save_doa4_disc(root, disc_path, *, replace):
+    """Save the DOA4 disc Play finishes costumes and slope throws from.
+
+    Without replace, a usable disc saved earlier stays: its import may have left Play that work."""
+    if optional_discs.remembered_discs(root, needed=("doa4",)):
+        if not replace:
+            return
+        try:
+            optional_discs.validate_disc("doa4", disc_path)
+        except ValueError:  # Play could not use it either
+            return
+    optional_discs.remember_discs(root, {"doa4": disc_path})
+
+
 def _sync_doa4(source_path):
-    """Remember a DOA4 disc added via Jukebox and import its voices, costumes and Christie slope throws."""
+    """Import a DOA4 disc added via Jukebox: its voices, costumes and Christie slope throws."""
     root = Path(ROOT)
     disc_path = Path(source_path).resolve()
-    optional_discs.remember_discs(root, {"doa4": disc_path})
+    _save_doa4_disc(root, disc_path, replace=False)
 
     if not optional_discs._has_doa4_voices(root):
         print("Importing DOA4 hit voices...", flush=True)
@@ -1054,6 +1068,7 @@ def _sync_doa4(source_path):
                        and not optional_discs._has_doa4_costumes(root))
     slopes_needed = not optional_discs._has_christie_slope_throws(root)
     if not costumes_needed and not slopes_needed:
+        _save_doa4_disc(root, disc_path, replace=True)
         return
     label = _doa4_mods_label(costumes_needed, slopes_needed)
     try:
@@ -1063,7 +1078,8 @@ def _sync_doa4(source_path):
               "soundtrack was still imported.", flush=True)
         return
     if game_process.game_running(root):
-        if optional_discs.remembered_discs(root, needed=("doa4",)).get("doa4") == disc_path:
+        _save_doa4_disc(root, disc_path, replace=True)
+        if optional_discs.remembered_discs(root, needed=("doa4",)):
             print(f"DOA4 soundtrack imported; restart the game to load {label}.", flush=True)
         else:
             print(f"Warning: {label} cannot use the saved disc on restart. "
@@ -1071,18 +1087,22 @@ def _sync_doa4(source_path):
         return
     disc_dir = optional_discs._christie_disc_dir(root)
     if resolve_disc_file(disc_dir, "DOA2/datahdd2.afs") is None:
+        _save_doa4_disc(root, disc_path, replace=True)
         print(f"DOA4 soundtrack imported; build the game to finish importing {label}.", flush=True)
         return
+    failed = False
     if costumes_needed:
         print("Importing DOA4 costumes...", flush=True)
         try:
             code = optional_discs._import_doa4_costumes(root, disc_path, subprocess.call)
         except OSError as error:
+            failed = True
             print(f"Warning: DOA4 costumes import failed ({error}); soundtrack was still imported.", flush=True)
         else:
             if code == 0:
                 print("DOA4 costumes imported.", flush=True)
             else:
+                failed = True
                 print(f"Warning: DOA4 costumes import exited with {code}; "
                       "soundtrack was still imported.", flush=True)
     if slopes_needed:
@@ -1090,10 +1110,12 @@ def _sync_doa4(source_path):
         try:
             code = optional_discs._import_christie_slope_throws(root, disc_path, subprocess.call)
         except OSError as error:
+            failed = True
             print(f"Warning: DOA4 slope throws import failed ({error}); "
                   "soundtrack was still imported.", flush=True)
         else:
             if code != 0:
+                failed = True
                 print(f"Warning: DOA4 slope throws import exited with {code}; "
                       "soundtrack was still imported.", flush=True)
             elif optional_discs._has_christie_slope_throws(root):
@@ -1101,6 +1123,8 @@ def _sync_doa4(source_path):
             else:
                 print("Warning: DOA4 slope throws need a DOA3 Japan (3.1) or Europe (3.2) disc; "
                       "soundtrack was still imported.", flush=True)
+    if not failed:
+        _save_doa4_disc(root, disc_path, replace=True)
 
 
 _NO_SNAPSHOT = object()
@@ -1269,10 +1293,10 @@ def main():
             sync_doa4 = (not args.soundtrack_only and _is_install_jukebox_out(args.out)
                          and _is_disc_or_folder_source(args.source))
             if sync_doa4:
-                # Record the DOA4 source before publishing tracks.txt so closing or
-                # soft-resetting right after album publish still lets Play resume extras.
+                # Without a saved DOA4 disc, record this one before publishing tracks.txt so closing
+                # or soft-resetting right after album publish still lets Play resume extras.
                 try:
-                    optional_discs.remember_discs(Path(ROOT), {"doa4": Path(args.source).resolve()})
+                    _save_doa4_disc(Path(ROOT), Path(args.source).resolve(), replace=False)
                 except OSError:
                     pass
             import_doa4(source, args.out, ffmpeg, find_encoder(args.adx_encoder))
