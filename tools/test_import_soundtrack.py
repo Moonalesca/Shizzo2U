@@ -1277,9 +1277,67 @@ class JukeboxSyncTests(unittest.TestCase):
                         mock.patch.object(soundtrack.optional_discs, "_has_christie_slope_throws",
                                           return_value=True), \
                         mock.patch.object(soundtrack.subprocess, "call", side_effect=call), \
-                        contextlib.redirect_stdout(io.StringIO()):
-                    soundtrack._sync_doa4(str(doa4))
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    soundtrack._sync_doa4(str(doa4), soundtrack._settings_stamp(root))
                 self.assertIs(json.loads(settings.read_text(encoding="utf-8"))["hitVoices"], expected)
+                # The launchers turn Hit Voices on after an import, unless this line says otherwise.
+                self.assertIn("DOA4 hit voices imported.", out.getvalue())
+                self.assertEqual(soundtrack.HIT_VOICES_KEPT in out.getvalue(), saved_during is not None)
+
+    def test_doa4_import_keeps_a_hit_voices_save_made_during_the_album(self):
+        import contextlib
+        import io
+        import os
+        import shutil
+
+        root = self.root
+        doa4 = self.make_doa4_disc()
+        settings = root / "private" / "launcher.json"
+        remember = soundtrack.optional_discs.remember_discs
+
+        for saved_during, first_save_fails, expected in ((None, False, True), (False, False, False),
+                                                         (None, True, True), (False, True, False)):
+            with self.subTest(saved_during=saved_during, first_save_fails=first_save_fails):
+                shutil.rmtree(root / "private" / "doa4-voice-all", ignore_errors=True)
+                # No disc is saved yet, so the import saves this one: not a choice of the player's.
+                settings.write_text(json.dumps({"hitVoices": False}), encoding="utf-8")
+                os.utime(settings, (1000, 1000))
+                attempts = []
+
+                def save(*args):
+                    attempts.append(args)
+                    if first_save_fails and len(attempts) == 1:
+                        raise PermissionError("locked")
+                    return remember(*args)
+
+                def album(*_args):
+                    if saved_during is not None:
+                        data = json.loads(settings.read_text(encoding="utf-8"))
+                        settings.write_text(json.dumps({**data, "hitVoices": saved_during}), encoding="utf-8")
+                        os.utime(settings, (2000, 2000))
+                    return 1
+
+                with mock.patch.object(soundtrack, "ROOT", str(root)), \
+                        mock.patch.object(soundtrack, "find_encoder", return_value=None), \
+                        mock.patch.object(soundtrack, "resolve_ffmpeg", return_value="ffmpeg"), \
+                        mock.patch.object(soundtrack, "import_doa4", side_effect=album), \
+                        mock.patch.object(soundtrack.optional_discs, "remember_discs", save), \
+                        mock.patch.object(soundtrack.optional_discs, "_doa4_costumes_available",
+                                          return_value=False), \
+                        mock.patch.object(soundtrack.optional_discs, "_has_christie_slope_throws",
+                                          return_value=True), \
+                        mock.patch.object(soundtrack.subprocess, "call", side_effect=self.fake_voice_import()), \
+                        mock.patch.object(soundtrack.sys, "argv",
+                                         ["import_soundtrack.py", str(doa4), "--out", str(root / "jukebox")]), \
+                        contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(soundtrack.main(), 0)
+                self.assertIs(json.loads(settings.read_text(encoding="utf-8"))["hitVoices"], expected)
+                self.assertEqual(soundtrack.HIT_VOICES_KEPT in out.getvalue(), not expected)
+
+    def test_every_launcher_looks_for_the_kept_hit_voices_line(self):
+        for name in ("launcher.cs", "launcher_sdl.cpp", "launcher_macos.swift"):
+            text = (Path(soundtrack.__file__).parent / name).read_text(encoding="utf-8")
+            self.assertIn(f'"{soundtrack.HIT_VOICES_KEPT}"', text, name)
 
     def test_doa4_jukebox_import_syncs_voices_costumes_and_slope_throws(self):
         import contextlib
@@ -1610,7 +1668,7 @@ class JukeboxSyncTests(unittest.TestCase):
                                 {"game_process": SimpleNamespace(game_running=lambda _root: False)}), \
                 mock.patch.object(soundtrack.optional_discs, "_import_christie_slope_throws", newer_import), \
                 contextlib.redirect_stdout(io.StringIO()) as buf:
-            soundtrack._sync_doa4(str(doa4))
+            soundtrack._sync_doa4(str(doa4), None)
         self.assertNotIn("Warning", buf.getvalue())
 
     def test_doaxbv_jukebox_import_remembers_disc_and_writes_swimsuit_path(self):

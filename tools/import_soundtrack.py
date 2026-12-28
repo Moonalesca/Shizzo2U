@@ -1015,6 +1015,10 @@ def _doaxbv_disc_path(path):
     return candidate if optional_discs._is_doaxbv_folder(candidate) else None
 
 
+# The launchers look for this line, then show the saved choice instead of turning Hit Voices on.
+HIT_VOICES_KEPT = "Kept the Hit Voices setting saved during the import."
+
+
 def _doa4_mods_label(costumes, slopes):
     if costumes and slopes:
         return "DOA4 costumes and slope throws"
@@ -1035,26 +1039,34 @@ def _save_doa4_disc(root, disc_path, *, replace):
     optional_discs.remember_discs(root, {"doa4": disc_path})
 
 
-def _sync_doa4(source_path):
-    """Import a DOA4 disc added via Jukebox: its voices, costumes and Christie slope throws."""
+def _settings_stamp(root):
+    """Changes on every save of private/launcher.json, even one that keeps Hit Voices Off."""
+    try:
+        info = (Path(root) / "private" / "launcher.json").stat()
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size
+
+
+def _sync_doa4(source_path, settings_before):
+    """Import a DOA4 disc added via Jukebox: its voices, costumes and Christie slope throws.
+
+    settings_before is the _settings_stamp from before the album import: a later save is the player's."""
     root = Path(ROOT)
     disc_path = Path(source_path).resolve()
+    player_saved = _settings_stamp(root) != settings_before
     _save_doa4_disc(root, disc_path, replace=False)
+    settings_before = _settings_stamp(root)  # the line above may have saved too
 
     if not optional_discs._has_doa4_voices(root):
         print("Importing DOA4 hit voices...", flush=True)
-        settings = root / "private" / "launcher.json"
-
-        def settings_stamp():
-            # Changes on every save, even one that keeps Hit Voices Off.
-            info = settings.stat() if settings.is_file() else None
-            return info and (info.st_mtime_ns, info.st_size)
-
         try:
-            before = settings_stamp()
             code = optional_discs._import_doa4_voices(root, disc_path, subprocess.call, enable_voices=False)
-            if code == 0 and settings_stamp() == before:
-                optional_discs.enable_hit_voices(root)
+            if code == 0:
+                if player_saved or _settings_stamp(root) != settings_before:
+                    print(HIT_VOICES_KEPT, flush=True)
+                else:
+                    optional_discs.enable_hit_voices(root)
         except OSError as error:
             print(f"Warning: DOA4 hit voices import failed ({error}); soundtrack was still imported.", flush=True)
         else:
@@ -1272,6 +1284,7 @@ def main():
     sync_doa3 = False
     sync_doa4 = False
     sync_doaxbv = False
+    settings_before = None
     before_doaxbv_path = _NO_SNAPSHOT
     doaxbv_suits_ok = None
     try:
@@ -1301,6 +1314,7 @@ def main():
                     _save_doa4_disc(Path(ROOT), Path(args.source).resolve(), replace=False)
                 except OSError:
                     pass
+                settings_before = _settings_stamp(ROOT)
             import_doa4(source, args.out, ffmpeg, find_encoder(args.adx_encoder))
         elif game == "doa2u":
             import_doa2u(source, args.out, find_encoder(args.adx_encoder))
@@ -1322,7 +1336,7 @@ def main():
             print(f"Warning: DOA3 costumes import failed ({error}); soundtrack was still imported.", flush=True)
     if sync_doa4:
         try:
-            _sync_doa4(args.source)
+            _sync_doa4(args.source, settings_before)
         except OSError as error:
             print(f"Warning: DOA4 extras import failed ({error}); soundtrack was still imported.", flush=True)
     if sync_doaxbv:

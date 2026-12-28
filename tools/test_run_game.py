@@ -125,6 +125,46 @@ $row = $type.GetField('keyboardPort', [Reflection.BindingFlags]'NonPublic, Insta
                 self.assertEqual(result.stdout.strip(), expected)
 
     @unittest.skipUnless(os.name == "nt", "The launchers are Windows executables")
+    def test_launcher_shows_a_hit_voices_choice_the_import_kept(self):
+        script = r'''
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms, System.Web.Extensions
+$asm = [Reflection.Assembly]::LoadFile($env:RECOMP_LAUNCHER_TEST_EXE)
+$asm.GetType('Game').GetField('Root', [Reflection.BindingFlags]'Public, Static').SetValue($null, $env:RECOMP_LAUNCHER_TEST_ROOT)
+$type = $asm.GetType('LauncherForm')
+$flags = [Reflection.BindingFlags]'NonPublic, Instance'
+$form = $type.GetConstructor([type[]]@([string])).Invoke(@($null))
+$row = $type.GetField('voiceSetting', $flags).GetValue($form)
+foreach ($case in @(2, $false, $true), @(0, $false, $true), @(0, $true, $true), @(0, $false, $false)) {
+    [IO.File]::WriteAllText("$env:RECOMP_LAUNCHER_TEST_ROOT/private/launcher.json", '{"hitVoices":false}')
+    $row.Index = $case[0]
+    $type.GetField('hitVoicesEditedDuringTask', $flags).SetValue($form, $case[1])
+    $lines = $type.GetField('buildLines', $flags).GetValue($form)
+    $lines.Clear()
+    if ($case[2]) { $lines.Add('Kept the Hit Voices setting saved during the import.') }
+    $lines.Add('DOA4 hit voices imported.')
+    $type.GetField('task', $flags).SetValue($form, 'import')
+    $process = [Diagnostics.Process]::Start((New-Object Diagnostics.ProcessStartInfo 'cmd.exe', '/c exit 0' -Property @{UseShellExecute = $false; CreateNoWindow = $true}))
+    $type.GetField('build', $flags).SetValue($form, $process)
+    $null = $type.GetMethod('FinishBuild', $flags).Invoke($form, $null)
+    $saved = [IO.File]::ReadAllText("$env:RECOMP_LAUNCHER_TEST_ROOT/private/launcher.json") -match '"hitVoices":\s*true'
+    "$($row.Index)/$saved/$($type.GetField('notice', $flags).GetValue($form) -like '*with hit voices*')"
+}
+'''
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            build_launchers(root)
+            (root / "private").mkdir()
+            env = dict(os.environ, RECOMP_LAUNCHER_TEST_EXE=str(root / "Launcher.exe"),
+                       RECOMP_LAUNCHER_TEST_ROOT=str(root))
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA",
+                                     "-ExecutionPolicy", "Bypass", "-Command", script],
+                                    env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            # The last import kept nothing, so it turns Hit Voices on.
+            self.assertEqual(result.stdout.split(), ["0/False/True"] * 3 + ["2/True/True"])
+
+    @unittest.skipUnless(os.name == "nt", "The launchers are Windows executables")
     def test_launcher_arrows_move_rows_change_values_and_reach_the_tabs(self):
         script = r'''
 $ErrorActionPreference = 'Stop'
