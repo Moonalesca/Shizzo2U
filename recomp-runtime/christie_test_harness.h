@@ -21,6 +21,7 @@ enum {
     CHARACTER_ICON = 0x006e1fa8u,
     ICON_CHARACTER = 0x006e1f98u,
     TAG_MATCH = 0x0087d49du,
+    BATTLE_MODE = 0x0087cfa0u,
     PICKS = 0x00855bf4u,
     PLAYER_SIDE = 0x00879bf1u,
     RANKS = 0x008a5730u,
@@ -97,6 +98,7 @@ extern unsigned pick_slot, changes, disc_reads, awards, random_count;
 extern uint8_t shown_character, stats_index, preview_first, ai_index, bank_index;
 extern uint32_t seen_name, seen_partner, seen_launch, seen_combos, seen_action;
 extern unsigned shuffle_calls, turns, own_move_tests, timers_calls;
+extern uint16_t end_entry_move;
 extern unsigned ranked, captured, boards, dbcc0_calls, single_play_calls, match_play_calls;
 extern unsigned ta_calls, ta_tag_calls, tag_battle_calls, tag_plays;
 extern uint8_t patch_index;

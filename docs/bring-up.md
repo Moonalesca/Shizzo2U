@@ -654,6 +654,8 @@ final diffuse. A bound stage-2 texture would need a third sampler and still
 stops with `d3d8:reflection-stage2-texture`.
 Mode 21, used by alternate costumes, blends stage-1 color like mode 4 but takes
 alpha entry 18, SELECTARG1(CURRENT), so the blend keeps the stage-0 alpha.
+Fan-made costumes can also give stage 0 SELECTARG1(DIFFUSE) alpha, which
+ignores the base texture's alpha; no disc costume has been seen to use it.
 Mode 21 before a second stage-2 blend is accepted but unverified in play.
 The binder also reaches modes 3, 4, 4, 5: a base, two successive
 BLENDTEXTUREALPHA stages, then diffuse. The second blend binds a third native
@@ -1156,6 +1158,30 @@ that file with only their own keys. Every select-memory hook stands down while
 above) is true, and the runner turns the feature off for rollback and SyncTest
 sessions, so Live selection and fight state keep the game's own values.
 
+Stage Select's 2D renderer (`0x12c880`) is replaced unless **Stage Select** is
+**Original** (`classicStageSelect` in `private/launcher.json`) or
+`RECOMP_STAGE_SELECT=classic`, which outranks it: `stage_select.c` publishes a snapshot and
+`overlay_stage_select_draw.cpp` draws it on the window with Dear ImGui. The
+default Wide Hero layout keeps the game's Up and Down for variants, and steps
+Left and Right in `0x12a480` itself so a held direction moves 12 stages a second
+(the game's 15-frame repeat gives 4); `shattered` replaces both. Online, both
+sides run each other's pad, so every layout keeps the game's input and
+`shattered` draws as Wide Hero. The variant pill shows only with
+Original, as the other layouts list the variants themselves. The card
+samples the presented picture, and only once `0xdf5c68` is `0xff` (no load
+waiting, `stage_preview_ready`, `0x12e710`) and `0xdf5c67` (the stage last
+loaded) is the row's id; until then it is an open frame. Random shows its die,
+and offline `stage_random_tour` requests a stage of the list for the scene behind
+it 300 frames after the last one loaded, as a cursor move would. That is only a
+backdrop: confirming Random runs `stage_select_pick_random` (`0x135700`), which
+draws its own stage and waits for `stage_preview_ready`.
+Direct3D 11 copies the window's buffer for this, as swap chain buffers cannot be
+sampled. The replaced renderer also set `0xdf5ce4` when the online countdown ran
+out, so the hook does. Someone online who is not choosing still gets the game's
+own renderer. Played offline with both renderers: Versus at 4:3, 16:9 and 21:9,
+Sparring's tag list, and Miyama's four variants, which are 18 dark red, 64
+autumn, 63 spring and 65 winter. The online path has only its unit test.
+
 Modes that pick stages without Stage Select read fixed lists, so Miyama and
 the full 22-stage pool are wired into those too. Time Attack (game mode 4)
 fills one stage per opponent from the 20 stages at `0x692ba4`
@@ -1393,30 +1419,33 @@ runner memory and swaps it into stat slot 0 (`0x447950`/`0x44798c`/`0x4479c8`/
 `0x447914`) while Pause Command List and Exercise functions (`0x28b3a0`,
 `0x28b4c0`, `0x28b590`, `0x28b760`, `0x28b8f0`, `0x28d3c0`, `0x28d580`,
 `0x28d960`) run for her. Her hit slots also name 12 common reaction records that DOA2U
-dropped with their motions. The importer adds the records after her own in
+dropped with their motions: two guard breaks, ground knockdowns and airborne
+slams. `REACTION_OVERRIDES` in `import_christie.py` gives each hit-slot column
+the DOA2U reaction Team Ninja used for the shared fighters, so a guarded 4P+K,
+3P+KK or 7P is a normal mid block. Kept as DOA3's, a 4P+K victim could freeze
+upright in midair. The importer can still add dropped records after her own in
 section 8 (`motion_record_for_fighter`, `0x109910`, has no upper bound) and
-their nine motions to a copy of DOA2U's common motions (`comon.mot`, file id
-2, `christie_bank.common_motions`) and their 11 motion scripts to a copy of
-DOA2U's common move scripts (`anime_cm.bin`, file id 1,
-`christie_bank.common_scripts`) at their DOA3 numbers, which no DOA2U
-record uses (`anime_cm.bin` grows from `0x917e` to `0x94ce` bytes, inside
-`0xd8500`'s `0xa000` buffer, and `christie.c` serves it as file id 1).
+their motions and scripts to the copies of DOA2U's common motions (`comon.mot`,
+file id 2, `christie_bank.common_motions`) and move scripts (`anime_cm.bin`,
+file id 1, `christie_bank.common_scripts`) that `christie.c` serves, but none
+is needed now.
 DOA3 common reaction `0x1d5` (`mot 0x2212`) differs from DOA2U `0x1b5` only in
 its byte-2 end-table entry (`0xc9` vs `0x9a`); `reaction_map` matches it to
 `0x1b5` rather than copying `0xc9`, which in DOA2U indexes `(0, 0x16e)` and
 would run the victim's own move `0x16e` after airborne hits.
-`motion_script_start` (`0xe00d0`) starts a 10-frame height blend (`0x8a6d88`)
-for DOA3's airborne slams `0x2257`, `0x227a` and `0x227b` (such as 236KK's
-second kick), and `fighter_motion_pose_sample` (`0xe3df0`) lowers the victim
-from `0x8a6cfc[side]`; DOA2U dropped DOA3's per-frame write (`0x990f0` ->
-`0x5cbc40`) of `pelvis_y - floor_y(x, z)`, so `christie.c` restores it after
-`fighter_timers_update` (`0xe6090`) while she is in the match.
+An 0.8.0 or 0.8.1 import that is not refreshed still plays the airborne slams
+`0x2257`, `0x227a` and `0x227b`: `motion_script_start` (`0xe00d0`) starts a
+10-frame height blend (`0x8a6d88`) for them, and `fighter_motion_pose_sample`
+(`0xe3df0`) lowers the victim from `0x8a6cfc[side]`. DOA2U dropped DOA3's
+per-frame write (`0x990f0` -> `0x5cbc40`) of `pelvis_y - floor_y(x, z)`, so
+`christie.c` restores it after `fighter_timers_update` (`0xe6090`).
 `motion_common_relocate` (`0xd33a0`) skips a record it has
-moved, so the added ones can follow the disc's. The copy is `0x13a608`
-bytes, but `fighter_bank_memory_alloc` (`0xd8500`) gives
-`g_common_motion_data` (`0x87cfc4`) `0x130000`: `christie.c` grows that
-buffer to `0x140000` at the guest heap's end, or moves it, and serves the
-copy as file id 2. DOA3's command op `0x16` tests the move before the current
+moved, so the added ones can follow the disc's. The copy is `0x12ec88`
+bytes with none added, inside the `0x130000` that
+`fighter_bank_memory_alloc` (`0xd8500`) gives `g_common_motion_data`
+(`0x87cfc4`); added motions can pass that, so `christie.c` grows the buffer to
+`0x140000` at the guest heap's end, or moves it, and serves the copy as file
+id 2. DOA3's command op `0x16` tests the move before the current
 one, in six of her commands (her running 2K slide among them). DOA2U keeps
 that move per side (`g_command_previous_move`, `0x7caa2c`, written at
 `0x12682`) but no op reads it, so the importer writes op `0x13`
@@ -1468,11 +1497,11 @@ when nothing else follows: an entry `{u16 kind, u16 move}` of a table
 (`fighter_command_to_motion`, `0x10eff0`; DOA2U `0x6b23a0`, DOA3 Japan
 `0x2cbfd0`) whose entries past `0xb9` serve each game's own fighters. Left as
 DOA3's, her 236KK's second kick ended in her move `0x167` instead of `0xe5`
-(DOA2U's entry `0x2d`, which the importer writes), and her full 4P+K charge
-(`0x116`, entry `0xd0`) in her throw motion `0x16a` instead of its strike
-`0x117`. DOA2U has no entry for that strike, so `christie.c` ends the charge
-in it. DOA2U Hitomi's charge (`0x144`) ends in entry 0, standing, where DOA3's
-ended in her strike. DOA2U's slope throws are edge throws: near a drop (a stage
+(DOA2U's entry `0x2d`, which the importer writes), and her 4P+K charge
+(`0x116`, entry `0xd0`) in her throw motion `0x16a`. The importer writes entry
+0, standing, as DOA2U does for Hitomi's charge (`0x144`); the charge's own
+script still goes on to its strike `0x117`. For an 0.8.x import, whose entry is
+still `0xd0`, `christie.c` turns that `0x16a` into the strike. DOA2U's slope throws are edge throws: near a drop (a stage
 wall of type `0x21`, such as the Great Wall's and the Shrine's stairs) a basic
 throw, move `0x7f`, becomes the move a row of `g_ledge_throw_table`
 (`0x4417f0`: 28-byte rows `{u16 character, u16 trigger, u16 throw, u16 fall,
@@ -1657,7 +1686,9 @@ in place; a move DOA2U lacks is never issued, picked or matched. Two AI
 tables are per stat index (`g_cpu_ai_reply_move_by_stat` `0x3c1a84`,
 `g_cpu_ai_comeback_move_by_stat` `0x3c1aa4`): `christie.c` writes her DOA3
 moves into their unused entry 15 and gives her index 15 while `0x13df0` and
-`0x149a0` read them. The CPU can pick her in Versus, also with one controller, where Character
+`0x149a0` read them. Tail jumps from `0x140d0` and `0x18c50` reach those two past
+the manual lookup, so the callers are hooked (`0x18c50` only while the opponent
+is downed; its other branches read tables whose entry 15 is not hers). The CPU can pick her in Versus, also with one controller, where Character
 Select is Sparring's (`recomp_vs_cpu_active`), and she joins the CPU opponent
 pools in Story's random bouts (`story_roster.c`, `0x692b84`'s last spare byte,
 clearing stage-9/0 scene ids `0x15` and `0x5d` on bouts that draw her),
@@ -1671,8 +1702,11 @@ costume outside `0x8a388c` via `cpu_costume.c` so Zack's slot stays clean).
 Zack's unlock count for her, single-play usage counters (`0xc48c0`, `0xc8040`)
 save her plays separately, and unlock awards (`0xdc100`..`0xdc640`) check only whether the
 player picked her so beating her as a CPU opponent still awards the player's
-unlocks. These opponent-pool hooks are covered by unit tests and have not yet
-been played live in every ladder mode. The Sparring dummy (`0x28a110`, `0x28a8d0`, `0x97c90`, `0x292050`) receives her
+unlocks. The three Time Attack and Tag Battle pickers are only reached by tail
+jumps from `battle_select_next_opponent` (`0xcced0`), past the manual lookup, so
+`stage_select.c`'s hook there calls `recomp_christie_select_opponent`. Tag Battle's
+fixed pairs (`0x8a3acd == 0`) leave her out when the player picked her, as they
+do every fighter the player picked. The Sparring dummy (`0x28a110`, `0x28a8d0`, `0x97c90`, `0x292050`) receives her
 converted DOA3 dummy actions, 14 combos and menu labels from `dummy.bin`,
 enabling her as a Sparring dummy and in Random (older imports without
 `dummy.bin` keep the player-only restriction).
@@ -1852,7 +1886,7 @@ there, so the rows show no arrows.
 The settings read and write the launchers'
 `private/launcher.json` (`pc_settings_store.cpp`; `run_game.py` names it in
 `RECOMP_LAUNCHER_SETTINGS`), keeping every key they do not own; Unlocks,
-Dedication, the life bar, the fight HUD, frame data, hold feedback, hit voices, the KO replay, the three
+Dedication, Stage Select, the life bar, the fight HUD, frame data, hold feedback, hit voices, the KO replay, the three
 volume rows and the display mode apply at once, as do CPU Costumes and the Free
 Camera offline (both are off while logged on to DOA ONLINE), and the others at
 the next launch. The Audio category's **Music Volume**, **S.E. Volume** and
@@ -2449,7 +2483,8 @@ Rollback replays frames, so a replayed frame must reproduce the first pass
 exactly. `RECOMP_FRAME_CLOCK=1` replaces the host clock with a frame-locked
 guest clock: every read inside a frame returns the frame's end, plus a 1 us
 tick per read (`RECOMP_FRAME_CLOCK_TICK_NS`) so loops that poll the counter
-reach their deadline. Each Swap advances 1/60 s. A real Present is held to a
+reach their deadline. Live ignores both variables: each changes guest time, so
+two players with different values would play different fights. Each Swap advances 1/60 s. A real Present is held to a
 1/60 s host grid, so a display that accepts presents faster than 60 Hz does
 not run the guest fast. A skipped wait (a vblank wait, or the scheduler
 idling until the next timer) jumps the counter to its deadline; a wait that
@@ -2475,10 +2510,12 @@ and vblank marks with each thread's last refresh, XAPI fibers, guest
 threads, file positions and the handle table, kernel allocations, the guest
 heap cursors, input, the D3D8 device, frame and render-state models with
 completed visibility counts, the resource adapter's table of owned
-resources, and the
-DirectSound device, buffers and effects. Guest RAM rewinds through
+resources, the DirectSound device, buffers and effects, the frame data,
+combo and hold trackers, the hit voices, and the add-on costumes' maps and
+cloth. Guest RAM rewinds through
 `guest_snapshot.c`. The compare skips host-scheduled ranges: audio worker
-counters, QPC bookkeeping, XAPI fiber and guest thread stacks, and the whole
+counters, QPC bookkeeping, the lens flare's visibility counts
+(`0xe5d728`-`0xe5d768`), XAPI fiber and guest thread stacks, and the whole
 reserved final MiB (`0x03f00000`-`0x04000000`): the startup thread's stack,
 kernel data and the PCR page.
 

@@ -7,6 +7,7 @@
 #include "d3d_coverage.h"
 #include "d3d_draw_model.h"
 #include "d3d_draw_shader.h"
+#include "d3d_interp.h"
 #include "d3d_motion.h"
 #include "d3d_shader_cache.h"
 #include "d3d_vblank.h"
@@ -460,7 +461,7 @@ struct RecompD3dPresenter {
        in QPC ticks, to line up with a PresentMon --qpc_time capture. */
     FILE *present_log = nullptr;
     UINT sync_interval = 1u;
-    std::chrono::steady_clock::time_point next_refresh_check{};
+    RecompD3dRefreshCache refresh{};
     bool vrr = false;           // RECOMP_D3D_VRR=1: the game's 60 Hz timer paces a VRR display
     long long vrr_slot_ns = 0;  // steady_clock time of the last VRR present slot
     uint32_t target_fps = 60u;  // RECOMP_D3D_FPS: 60, 120, 180 or 240
@@ -818,11 +819,16 @@ LRESULT CALLBACK presenterWindowProc(
     LPARAM lparam)
 {
     try {
+        if (message == WM_NCCREATE) {
+            const auto *creation = reinterpret_cast<const CREATESTRUCTW *>(lparam);
+            SetWindowLongPtrW(window, GWLP_USERDATA,
+                reinterpret_cast<LONG_PTR>(creation->lpCreateParams));
+        }
+        auto *presenter = reinterpret_cast<RecompD3dPresenter *>(GetWindowLongPtrW(window, GWLP_USERDATA));
         // F11 and Alt+Enter (a WM_SYSKEYDOWN) switch fullscreen and never reach the game.
         const bool toggle = (message == WM_KEYDOWN && wparam == VK_F11) ||
             (message == WM_SYSKEYDOWN && wparam == VK_RETURN);
         if (toggle || (message == WM_KEYUP && wparam == VK_F11) || (message == WM_SYSCHAR && wparam == VK_RETURN)) {
-            auto *presenter = reinterpret_cast<RecompD3dPresenter *>(GetWindowLongPtrW(window, GWLP_USERDATA));
             // Not a key repeat. Messages arrive between packets, inside a frame: applyDisplayMode toggles after the present.
             if (toggle && (lparam & (1 << 30)) == 0 && presenter != nullptr) presenter->toggle_requested = true;
             return 0;
@@ -835,22 +841,12 @@ LRESULT CALLBACK presenterWindowProc(
         /* A lost focus leaves exclusive fullscreen for the borderless window it was
            over: DXGI minimizes a fullscreen chain's window when it loses focus, and
            the display would stay in the game's mode behind an icon. */
-        if (message == WM_KILLFOCUS) {
-            auto *presenter = reinterpret_cast<RecompD3dPresenter *>(
-                GetWindowLongPtrW(window, GWLP_USERDATA));
-            if (presenter != nullptr && presenter->exclusive) {
-                leaveExclusive(presenter);
-                presenter->display_mode = 1u;
-            }
+        if (message == WM_KILLFOCUS && presenter != nullptr && presenter->exclusive) {
+            leaveExclusive(presenter);
+            presenter->display_mode = 1u;
         }
-        if (message == WM_NCCREATE) {
-            const auto *creation = reinterpret_cast<const CREATESTRUCTW *>(lparam);
-            SetWindowLongPtrW(window, GWLP_USERDATA,
-                reinterpret_cast<LONG_PTR>(creation->lpCreateParams));
-        }
+        if (message == WM_DISPLAYCHANGE && presenter != nullptr) presenter->refresh.next_check_ns = 0;
         if (message == WM_CLOSE) {
-            auto *presenter = reinterpret_cast<RecompD3dPresenter *>(
-                GetWindowLongPtrW(window, GWLP_USERDATA));
             if (presenter != nullptr) {
                 presenter->close_requested = true;
             }
@@ -922,7 +918,7 @@ void releaseMotion(RecompD3dPresenter *presenter)
     presenter->motion_width = presenter->motion_height = presenter->motion_samples = 0u;
 }
 
-void releaseGraphics(RecompD3dPresenter *presenter, bool keep_device = false)
+void releaseGraphics(RecompD3dPresenter *presenter, bool keep_device = false, bool reuse_window = true)
 {
     releaseCom(presenter->visibility_active);
     for (auto &pending : presenter->visibility_pending) releaseCom(pending.query);
@@ -1039,8 +1035,9 @@ void releaseGraphics(RecompD3dPresenter *presenter, bool keep_device = false)
        game's mode with the desktop unpainted. */
     leaveExclusive(presenter);
     releaseCom(presenter->swap_chain);
-    // Flush deferred destruction after every back-buffer view and swap chain are released.
-    if (presenter->context != nullptr) {
+    /* A window takes a new flip swap chain only once the old one is really gone.
+       Final teardown skips this: after many presenters it hung an NVIDIA GPU. */
+    if (reuse_window && presenter->context != nullptr) {
         presenter->context->ClearState();
         presenter->context->Flush();
     }
@@ -1051,7 +1048,7 @@ void releaseGraphics(RecompD3dPresenter *presenter, bool keep_device = false)
 
 void releasePresenter(RecompD3dPresenter *presenter, bool keep_device = false)
 {
-    releaseGraphics(presenter, keep_device);
+    releaseGraphics(presenter, keep_device, false);
     if (presenter->present_log != nullptr) {
         std::fclose(presenter->present_log);
         presenter->present_log = nullptr;
@@ -4642,21 +4639,19 @@ UINT fixedRefreshInterval(UINT hz, UINT target_fps)
 
 UINT syncInterval(RecompD3dPresenter *presenter)
 {
-    const auto now = std::chrono::steady_clock::now();
-    if (now >= presenter->next_refresh_check) {
-        presenter->next_refresh_check = now + std::chrono::seconds(1);
-        MONITORINFOEXW monitor{};
-        monitor.cbSize = sizeof monitor;
+    const HMONITOR mon = MonitorFromWindow(presenter->window, MONITOR_DEFAULTTONEAREST);
+    if (recomp_d3d_refresh_cache_start(&presenter->refresh, recomp_d3d_steady_ns(),
+            reinterpret_cast<uintptr_t>(mon))) {
+        MONITORINFOEXW info{};
+        info.cbSize = sizeof info;
         DEVMODEW mode{};
         mode.dmSize = sizeof mode;
-        UINT interval = 1u;
-        if (GetMonitorInfoW(MonitorFromWindow(presenter->window, MONITOR_DEFAULTTONEAREST), &monitor) &&
-            EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode)) {
-            interval = fixedRefreshInterval(mode.dmDisplayFrequency, presenter->target_fps);
-        }
-        presenter->sync_interval = interval;
+        const bool ok = GetMonitorInfoW(mon, &info) &&
+            EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode);
+        presenter->refresh.refresh_hz = ok ? static_cast<float>(mode.dmDisplayFrequency) : 0.0f;
     }
-    return presenter->sync_interval;
+    return presenter->sync_interval = fixedRefreshInterval(
+        static_cast<UINT>(presenter->refresh.refresh_hz), presenter->target_fps);
 }
 
 void recordFrameStatistics(RecompD3dPresenter *presenter,
@@ -5029,13 +5024,7 @@ RecompD3dPresenterError submitPresent(
         releaseCom(output);
     }
     capturePresentedFrame(presenter, frame, presenter->present_count + 1u);
-    /* Keep the presented guest frame for GetBackBuffer(-1) once a draw has used it.
-       Mips are generated lazily when sampled with mips. */
-    if (!present.pacing.intermediate && presenter->previous_frame != nullptr) {
-        unbindSrv(presenter, presenter->previous_frame_sample);
-        copyGuestBuffer(presenter, presenter->previous_frame);
-        presenter->previous_frame_mips_valid = false;
-    }
+    if (!present.pacing.intermediate) keepGuestFrame(presenter);
 
     // The runtime's overlay text goes on the window, not the game's back
     // buffer, which the game reads back as its front buffer.
@@ -5057,19 +5046,20 @@ RecompD3dPresenterError submitPresent(
     };
     const double present_start_ms = presenter->performance_counter ? clock_ms() : 0.0;
     const uint32_t desired_fps = present.pacing.pace_fps != 0u ? present.pacing.pace_fps : 60u;
-    if (desired_fps != presenter->target_fps) {
-        presenter->target_fps = desired_fps;
-        presenter->next_refresh_check = {};
-    }
+    presenter->target_fps = desired_fps;
     const bool immediate = immediatePresent(presenter);
-    const UINT sync_interval = immediate || presenter->vrr ? 0u : syncInterval(presenter);
+    // Keep the paced flip queue above the display ceiling, without opting
+    // into a mid-scan flip. A blocking refresh wait would stall interpolation.
+    const UINT interval = immediate ? 0u : syncInterval(presenter);
+    const UINT sync_interval = presenter->vrr ? 0u : interval;
+    const bool allow_tearing = presenter->vrr &&
+        recomp_d3d_vrr_in_range(recomp_interp_current().target_fps, presenter->refresh.refresh_hz);
     const UINT present_flags = immediate ? DXGI_PRESENT_DO_NOT_WAIT
-        : presenter->vrr ? DXGI_PRESENT_ALLOW_TEARING : 0u;
+        : allow_tearing ? DXGI_PRESENT_ALLOW_TEARING : 0u;
     if (presenter->vrr) {
         /* VRR shows a frame the moment it is presented, so render-time jitter
            became 12-23 ms frames. Present on the target_fps grid. */
-        const long long now = std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count();
+        const long long now = recomp_d3d_steady_ns();
         presenter->vrr_slot_ns = present.pacing.pace_deadline_ns > 0
             ? (std::max)(static_cast<long long>(present.pacing.pace_deadline_ns), now)
             : recomp_d3d_vrr_slot(presenter->vrr_slot_ns, now, presenter->target_fps);
@@ -5424,8 +5414,8 @@ RecompD3dPresenterError d3d_backend_create(
         std::fprintf(stderr, "recomp d3d presenter: motion vectors on jitter=%d debug=%d\n",
             created->motion.jitter ? 1 : 0, created->motion.debug ? 1 : 0);
     }
-    /* VRR shows each frame when it is presented, so any VRR display paces 60 Hz
-       evenly. DXGI cannot tell whether VRR is active; without it this tears. */
+    // Allow variable refresh below the monitor ceiling. DXGI reports
+    // tearing support even when the display has adaptive sync disabled.
     if (recompD3dEnvFlag("RECOMP_D3D_VRR", false)) {
         IDXGIFactory5 *factory = nullptr;
         BOOL tearing = FALSE;
@@ -5723,6 +5713,12 @@ bool d3d_backend_paces_present(RecompD3dPresenter *presenter)
 void d3d_backend_flush(RecompD3dPresenter *presenter)
 {
     if (presenter != nullptr && presenter->context != nullptr) presenter->context->Flush();
+}
+
+void d3d_backend_discard_present(RecompD3dPresenter *p)
+{
+    discardFrame(p);
+    d3d_backend_flush(p);
 }
 
 void d3d_backend_set_quality(float scale, uint32_t msaa, bool smaa, float sharpen, bool ao)
