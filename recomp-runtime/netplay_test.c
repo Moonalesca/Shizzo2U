@@ -751,6 +751,8 @@ int main(void)
     /* Not in the lists above: tools/matchmaker.py checks those too, and only ever gets ASCII. */
     check("a Cyrillic look-alike is banned", recomp_netplay_name_banned("\xd0\x9dITL\xd0\x95R"));
     check("a Greek look-alike is banned", recomp_netplay_name_banned("N\xce\x91ZI"));
+    check("an overlong NUL hides nothing", recomp_netplay_name_banned("\xc0\x80" "HITLER") &&
+        recomp_netplay_name_banned("\xf0\x80\x80\x80" "HITLER"));
     check("a stylised name is allowed", !recomp_netplay_name_banned(plain_names[0].name));
     static const uint8_t wide_banned[] = {'N', 0, 0x91, 3, 'Z', 0, 'I', 0, 0, 0, 'x', 0};
     check("a wide look-alike is banned", recomp_netplay_wide_name_banned(wide_banned, 6u));

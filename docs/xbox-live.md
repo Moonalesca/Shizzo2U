@@ -55,14 +55,14 @@ or a synctest (`RECOMP_SYNCTEST`) keeps Live off.
   (`recomp_netplay_plain_name`) and other characters dropped, or `PLAYER` when
   nothing is left. It is read again at each logon, so a rename needs no
   restart, but the server only replaces a gamertag it made from `PLAYER`.
-- **Name check.** The game asks `XOnlineStringVerify` about the nickname at
-  logon and when it is changed online, and about the session names it is
-  given. The service's word list is gone, so `netplay_names.c` answers. A
+- **Name check.** The game asks `XOnlineStringVerify` about the nickname and
+  the profile's comment at logon, and about a nickname or session name typed
+  online. The service's word list is gone, so `netplay_names.c` answers. A
   refused nickname fails the logon, or goes back to the name entry, with the
-  game's own error.
+  game's own error; a refused comment is left out.
   `recvfrom` checks the names other players send too
-  (`recomp_live_game_datagram_clean_names`) and shows the gamertag in place of
-  a nickname that fails. Look-alike letters count as the ones they look like.
+  (`recomp_live_game_datagram_clean_names`), shows the gamertag in place of a
+  nickname that fails and clears a comment that does. Look-alike letters count as the ones they look like.
 - **Voice chat.** PC SETTINGS' **Voice Chat** row (Audio) picks **Muted**
   (the default), **On** or **Off**, and `voiceChat` in `launcher.json` keeps
   it. Muted turns native Xbox Live voice chat on with the microphone muted:

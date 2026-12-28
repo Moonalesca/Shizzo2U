@@ -717,14 +717,30 @@ static void check_game_names(void)
             memcmp(d + second + 0x3cu, want, 32u) == 0 && d[second + 0x5cu] == 0xa5u);
     }
 
+    /* An overlong UTF-8 NUL must not end the check early. */
+    memset(d, 0, sizeof d);
+    memset(want, 0, sizeof want);
+    put_wide(want, "PLAYER");
+    memcpy(d + 3u, "\xc0\x80" "HITLER", 8u);
+    put_wide(d + 0x13u, "HITLER");
+    recomp_live_game_datagram_clean_names(d, 0x3cu);
+    check("a hidden banned gamertag is found", memcmp(d + 3u, "PLAYER", 7u) == 0 && memcmp(d + 0x13u, want, 32u) == 0);
+
+    /* The ranking record is binary, whatever its bytes spell. */
     memset(d, 0, sizeof d);
     d[2] = 21u;
-    memcpy(d + 0x0bu, "AYANE", 5u);
-    put_wide(d + 0x32u, "N4ZI");
-    memset(want, 0, sizeof want);
-    put_wide(want, "AYANE");
+    memcpy(d + 0x0bu, "N4ZI", 4u);
+    put_wide(d + 0x32u, "HELLO");
+    memcpy(before, d, sizeof d);
     recomp_live_game_datagram_clean_names(d, 0x60u);
-    check("a recent player's banned nickname shows as the gamertag", memcmp(d + 0x32u, want, 32u) == 0);
+    check("a ranking record and a comment pass", memcmp(d, before, sizeof d) == 0);
+    memset(d + 0x32u, 0, 32u);
+    put_wide(d + 0x32u, "N4ZI");
+    d[0x52] = 0xa5u;
+    recomp_live_game_datagram_clean_names(d, 0x60u);
+    memset(want, 0, sizeof want);
+    check("a banned comment is cleared", memcmp(d + 0x32u, want, 32u) == 0 && d[0x52] == 0xa5u &&
+        memcmp(d + 0x0bu, "N4ZI", 4u) == 0);
 }
 
 /* The next packet at this socket is this game datagram. */

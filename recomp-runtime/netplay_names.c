@@ -134,6 +134,7 @@ static char plain_letter(uint32_t c)
 /* The UTF-8 character at *at, moving past it; U+FFFD for a byte that starts none. */
 static uint32_t next_character(const unsigned char **at)
 {
+    static const uint32_t least[] = {0u, 0x80u, 0x800u, 0x10000u}; /* a longer form of less would hide a NUL */
     const unsigned char *s = *at;
     const unsigned more = s[0] >= 0xf0u && s[0] < 0xf8u ? 3u : s[0] >= 0xe0u && s[0] < 0xf0u ? 2u :
         s[0] >= 0xc0u && s[0] < 0xe0u ? 1u : 0u;
@@ -146,7 +147,7 @@ static uint32_t next_character(const unsigned char **at)
         c = c << 6 | (s[i] & 0x3fu);
     }
     *at = s + 1u + more;
-    return more == 0u && c >= 0x80u ? 0xfffdu : c;
+    return c < least[more] || (more == 0u && c >= 0x80u) ? 0xfffdu : c;
 }
 
 void recomp_netplay_plain_name(const char *name, char *out, size_t size)

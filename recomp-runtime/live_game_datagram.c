@@ -53,19 +53,25 @@ static bool game_players_ok(const uint8_t *datagram, size_t size, size_t count_a
     return true;
 }
 
+/* A gamertag as the game draws it: one character a byte. */
+static void game_widen_tag(uint8_t wide[32], const uint8_t *tag)
+{
+    memset(wide, 0, 32u);
+    for (size_t i = 0u; i < 15u && tag[i] != 0u; ++i) wide[2u * i] = tag[i];
+}
+
 /* A player's gamertag (16 bytes) and the nickname the lobby and fights show
    (16 units). A nickname that is not allowed online shows as the gamertag. */
 static void game_clean_player(uint8_t *tag, uint8_t *nickname)
 {
-    char shown[17] = {0};
-    memcpy(shown, tag, 16u);
-    if (recomp_netplay_name_banned(shown)) {
+    uint8_t shown[32];
+    game_widen_tag(shown, tag);
+    if (recomp_netplay_wide_name_banned(shown, 16u)) {
         memset(tag, 0, 16u);
         memcpy(tag, "PLAYER", 6u);
+        game_widen_tag(shown, tag);
     }
-    if (!recomp_netplay_wide_name_banned(nickname, 16u)) return;
-    memset(nickname, 0, 32u);
-    for (size_t i = 0u; i < 15u && tag[i] != 0u; ++i) nickname[2u * i] = tag[i];
+    if (recomp_netplay_wide_name_banned(nickname, 16u)) memcpy(nickname, shown, sizeof shown);
 }
 
 void recomp_live_game_datagram_clean_names(uint8_t *datagram, size_t size)
@@ -76,8 +82,8 @@ void recomp_live_game_datagram_clean_names(uint8_t *datagram, size_t size)
     case 1u:
         game_clean_player(datagram + 3u, datagram + 0x13u);
         return;
-    case 21u:
-        game_clean_player(datagram + 0x0bu, datagram + 0x32u);
+    case 21u: /* online_build_profile_record_packet (0x2a15c0): the ranking record, then the profile's comment */
+        if (recomp_netplay_wide_name_banned(datagram + 0x32u, 16u)) memset(datagram + 0x32u, 0, 32u);
         return;
     case 2u: players_at = 0x39u; break;
     case 10u: players_at = 8u; break;
