@@ -127,6 +127,34 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(json.loads(self.files()["costumes/._doa1_manifest.json"])["stems"],
                          {**stems, "tin02": "costumes/01/s10_0"})
 
+    def test_a_players_lone_cat_keeps_its_slot(self):
+        folder = self.mod / "costumes" / "05"
+        folder.mkdir(parents=True)
+
+        def stems():
+            return json.loads(self.files()["costumes/._doa1_manifest.json"])["stems"]
+
+        # New rows pass over a CAT without an XPR, on the row itself or on a Left/Right column.
+        for name in ("00.cat", "01_1.cat"):
+            (folder / name).write_bytes(b"theirs")
+        self.run_import()
+        first = stems()
+        self.assertEqual((first["kas00"], first["kas01"]), ("costumes/05/02", "costumes/05/02_1"))
+
+        # So does a row an earlier import placed, when a player's CAT now sits on a column it needs.
+        (self.mod / (first["kas01"] + ".xpr")).unlink()
+        manifest = self.mod / importer.MANIFEST_REL
+        manifest.write_text(json.dumps({"stems": {k: v for k, v in first.items() if k != "kas01"}}))
+        (folder / "02_1.cat").write_bytes(b"theirs")
+        self.run_import()
+        again = stems()
+        self.assertNotIn(again["kas00"], ("costumes/05/00", "costumes/05/01", "costumes/05/02"))
+        self.assertEqual(again["kas01"], again["kas00"] + "_1")
+        self.assertEqual(again["kas03"], first["kas03"])
+        for name in ("00.cat", "01_1.cat", "02_1.cat"):
+            self.assertEqual((folder / name).read_bytes(), b"theirs")
+        self.assertFalse((folder / "02.xpr").exists())
+
     def test_a_failed_conversion_changes_nothing(self):
         self.run_import()
         before = self.files()

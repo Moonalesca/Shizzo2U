@@ -120,6 +120,10 @@ def plan_layout(rows, stock, mods_dir, previous):
     next_slots = next_slots_in(mods_dir, ignore_rel_by_mod=ours)
     counts = extra_pair_counts_in(mods_dir, ignore_rel_by_mod=ours)
     taken = active_costume_keys_in(mods_dir, ignore_rel_by_mod=ours)
+    # occupied_slots_in reads only XPRs, but publishing over a lone CAT would replace the player's file.
+    for char_id, name in taken:
+        if re.fullmatch(r"\d\d(_\d)?", name):
+            occupied.setdefault(char_id, set()).add(int(name[:2]))
     plan = {}
 
     def place(stem, char_id, name):
