@@ -896,6 +896,8 @@ final class LauncherView: NSView {
                     args.append(path)
                 }
             }
+        } else {
+            args.append("--discs-not-asked")
         }
         updateBuild = false
         showGame()
