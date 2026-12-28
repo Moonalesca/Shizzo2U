@@ -1,5 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import contextlib
 import hashlib
+import io
 import os
 import struct
 import tempfile
@@ -12,6 +14,7 @@ import christie_model as model
 import christie_tables as tables
 import import_christie as importer
 from disc_source import Folder
+from game_process import RUNNING_EXIT
 from test_import_soundtrack import xbe_image
 
 
@@ -781,6 +784,61 @@ class ImporterTests(unittest.TestCase):
                 importer.main([root, "--disc", root])
                 discs.remember_discs.assert_called_once_with(root, {"doa3": os.path.realpath(root)})
 
+    def test_a_slope_throw_rebuild_gives_way_to_a_newer_import(self):
+        import optional_discs
+
+        rebuilt = {"christie.bin": b"rebuilt", "edges.bin": b"rebuilt"}
+        for case, newer, expected in (
+                ("nothing newer", None, rebuilt),
+                ("newer files", {"christie.bin": b"newer"}, {"christie.bin": b"newer"}),
+                ("the same files again", {"christie.bin": b"first"}, {"christie.bin": b"first"})):
+            with self.subTest(case), tempfile.TemporaryDirectory() as root, mock.patch.object(importer, "ROOT", root):
+                out = os.path.join(root, "private", "christie")
+                os.makedirs(os.path.join(root, "tools"))
+                for name in (os.path.join("tools", "import_christie.py"), "DOA2.xbe"):
+                    open(os.path.join(root, name), "wb").close()
+                core = {"voice.afs": b"voice", "cos00.xpr": b"costume"}
+                importer.write_outputs(out, {"christie.bin": b"first", **core})
+                os.utime(os.path.join(out, "christie.bin"), (1, 1))
+
+                def convert(*_discs):  # the player's own import finishes while this one converts
+                    if newer:
+                        importer.write_outputs(out, newer)
+                    return rebuilt, {}
+
+                locked = []
+                lock = optional_discs.christie_install_lock
+                identity = optional_discs._christie_identity
+
+                @contextlib.contextmanager
+                def watched_lock(folder):
+                    with lock(folder):
+                        locked.append(True)
+                        yield
+                        locked.pop()
+
+                def watched_identity(folder):
+                    self.assertTrue(locked)  # an import halfway through its files has the lock
+                    return identity(folder)
+
+                output = io.StringIO()
+                with mock.patch.object(importer, "convert", convert), \
+                        mock.patch.object(optional_discs, "christie_install_lock", watched_lock), \
+                        mock.patch.object(optional_discs, "_christie_identity", watched_identity), \
+                        mock.patch.object(optional_discs, "_doa3_supports_christie", return_value=True), \
+                        contextlib.redirect_stdout(output):
+                    code = optional_discs._import_christie_slope_throws(
+                        root, root, lambda command: importer.main(command[2:]), {"doa3": root}, disc_dir=root)
+                self.assertEqual(code, 0)
+                installed = {}
+                for name in os.listdir(out):
+                    with open(os.path.join(out, name), "rb") as file:
+                        installed[name] = file.read()
+                self.assertEqual(installed, {**core, **expected})
+                if newer:
+                    self.assertEqual(output.getvalue().count("\n"), 1)
+                    self.assertIn("changed while", output.getvalue())
+
     def test_archive_entries_are_found_by_name_and_by_content(self):
         with tempfile.TemporaryDirectory() as disc:
             with open(os.path.join(disc, "loadfile.afs"), "wb") as file:
@@ -866,6 +924,63 @@ class ImporterTests(unittest.TestCase):
             with open(os.path.join(out, "edges.bin"), "rb") as file:
                 self.assertEqual(file.read(), b"old-edge")
 
+    def test_write_outputs_keeps_marker_when_rollback_fails(self):
+        with tempfile.TemporaryDirectory() as out:
+            with open(os.path.join(out, "a.bin"), "wb") as file:
+                file.write(b"old-a")
+            with open(os.path.join(out, "b.bin"), "wb") as file:
+                file.write(b"old-b")
+            real_replace = os.replace
+
+            def fail_publish_and_rollback(src, dst):
+                if os.path.basename(dst) == "b.bin" and os.path.basename(src).endswith(".tmp"):
+                    raise PermissionError("locked during swap")
+                if os.path.basename(dst) == "a.bin" and os.path.basename(src).endswith(".bak"):
+                    raise PermissionError("rollback failed")
+                return real_replace(src, dst)
+
+            with mock.patch("os.replace", side_effect=fail_publish_and_rollback):
+                with self.assertRaises(PermissionError):
+                    importer.write_outputs(out, {"a.bin": b"new-a", "b.bin": b"new-b"})
+            self.assertTrue(os.path.isfile(os.path.join(out, importer.INSTALL_MARKER)))
+
+    def test_write_outputs_preserves_preexisting_marker_on_staging_failure(self):
+        with tempfile.TemporaryDirectory() as out:
+            marker = os.path.join(out, importer.INSTALL_MARKER)
+            with open(marker, "wb"):
+                pass
+            with mock.patch("tempfile.mkstemp", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    importer.write_outputs(out, {"a.bin": b"new-a"})
+            self.assertTrue(os.path.isfile(marker))
+
+    def test_main_refuses_install_output_when_game_is_running(self):
+        with tempfile.TemporaryDirectory() as root:
+            out = os.path.join(root, "private", "christie")
+            with mock.patch.object(importer, "ROOT", root), \
+                    mock.patch("game_process.refuse_if_running", return_value=True) as refuse:
+                self.assertEqual(importer.main(["doa3.iso", "--out", out]), RUNNING_EXIT)
+            refuse.assert_called_once_with(root)
+
+    def test_main_rechecks_running_game_under_lock_before_writing_outputs(self):
+        with tempfile.TemporaryDirectory() as root:
+            disc = os.path.join(root, "private", "play-disc")
+            os.makedirs(disc, exist_ok=True)
+            with open(os.path.join(disc, "DOA2.xbe"), "wb") as file:
+                file.write(b"XBEH")
+            out = os.path.join(root, "private", "christie")
+            fake_src = mock.MagicMock()
+            # Game is idle at start, then starts during conversion before write_outputs runs.
+            with mock.patch.object(importer, "ROOT", root), \
+                    mock.patch("game_process.refuse_if_running", side_effect=[False, True]) as refuse, \
+                    mock.patch.object(importer, "open_source", return_value=fake_src), \
+                    mock.patch.object(importer, "convert", return_value=({"a.bin": b"data"}, {})), \
+                    mock.patch.object(importer, "write_outputs") as write_out:
+                self.assertEqual(importer.main(["doa3.iso", "--disc", disc, "--out", out]), RUNNING_EXIT)
+            self.assertEqual(refuse.call_count, 2)
+            write_out.assert_not_called()
+            self.assertTrue(os.path.isfile(os.path.join(root, "private", ".christie.lock")))
+
     def test_another_executable_is_refused(self):
         loaded = importer.image(xbe_image({0: b"table"}, base=0x10000))
         self.assertEqual(loaded[0x10400:0x10405], b"table")
@@ -874,6 +989,13 @@ class ImporterTests(unittest.TestCase):
                 importer.doa3_tables(wrong)
         with self.assertRaises(ValueError):
             importer.image(b"not an executable")
+
+    def test_a_section_past_an_xbox_memory_is_refused_before_allocating(self):
+        xbe = bytearray(xbe_image({0: b"table"}, base=0x10000))
+        struct.pack_into("<I", xbe, 0x238 + 8, 0xfff00000)  # the second section's virtual size
+        with mock.patch.object(importer, "bytearray", create=True, side_effect=AssertionError("allocated")), \
+                self.assertRaises(ValueError):
+            importer.image(bytes(xbe))
 
     def test_it_stops_without_the_built_disc(self):
         with tempfile.TemporaryDirectory() as empty, self.assertRaises(SystemExit) as stop:
@@ -912,6 +1034,24 @@ class ImporterTests(unittest.TestCase):
         self.assertEqual(bank.u16(out, hdr[2]), 0x40)
         self.assertEqual(bank.u16(out, hdr[2] + 6), 0x40)
         self.assertEqual(bank.u16(out, hdr[2] + 2), 0x64)
+
+    def test_resolve_reaction_override_handles_per_column_and_scalar_maps(self):
+        overrides = {0x88: {2: 0x1}, 0x22f: 0x40}
+        self.assertIsNone(bank.resolve_reaction_override(None, 0x88, 2))
+        self.assertEqual(bank.resolve_reaction_override(overrides, 0x88, 2), 0x1)
+        self.assertIsNone(bank.resolve_reaction_override(overrides, 0x88, 0))
+        self.assertEqual(bank.resolve_reaction_override(overrides, 0x22f, 5), 0x40)
+        self.assertEqual(bank.resolve_reaction_override(overrides, 0x22f, 7), 0x40)
+        self.assertIsNone(bank.resolve_reaction_override(overrides, 0x230, 0))
+
+    def test_christie_reaction_overrides_cover_guard_breaks_and_ground_reactions(self):
+        ov = importer.REACTION_OVERRIDES
+        self.assertEqual(ov[0x88][2], 0x1)
+        self.assertEqual(ov[0x8a][2], 0x1)
+        self.assertEqual(ov[0x22f], {5: 0x40, 7: 0x40})
+        self.assertEqual(ov[0x16a], {0: 0x14c, 1: 0x14e, 3: 0x14c, 4: 0x14e})
+        self.assertEqual(ov[0x231][3], 0x82)
+        self.assertEqual(ov[0x234], {10: 0x18c, 11: 0x18d})
 
     def test_extra_voice_cues_exclude_common_sfx_and_drop_0x58(self):
         self.assertTrue(all(cue >= 0x1000 for cue in importer.EXTRA_VOICE_CUES))

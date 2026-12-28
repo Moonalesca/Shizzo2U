@@ -151,6 +151,8 @@ typedef struct RecompD3dVertexProgram {
 typedef struct RecompD3dInterpSource {
     uint32_t vertex_address;
     uint32_t index_address;
+    /* Tells apart draws compact_vertices left with alike indices; 0 when it left the draw alone. */
+    uint32_t vertex_set;
 } RecompD3dInterpSource;
 
 typedef struct RecompD3dPresenterDrawCommand {
@@ -329,6 +331,8 @@ typedef struct RecompD3dPresenterDrawCommand {
     bool reflection_premultiplied;
     /* Stage-1 alpha is SELECTARG1(CURRENT): the blend keeps stage-0 alpha. */
     bool reflection_color_only;
+    /* Stage-0 alpha is SELECTARG1(DIFFUSE): the base texture's alpha is unused. */
+    bool reflection_diffuse_alpha;
     /* Discard a zero-alpha stage-1 texel before its reflection blend. */
     bool reflection_alpha_kill;
     /* Stage 2 MODULATE(TEXTURE, CURRENT) without a stage-2 texture: the 5849

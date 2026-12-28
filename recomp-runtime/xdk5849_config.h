@@ -300,6 +300,7 @@ typedef struct RecompXdk5849Config {
         uint32_t xonline_task_continue;
         uint32_t xonline_task_close;
         uint32_t xonline_string_verify;
+        uint32_t xonline_string_verify_results;
 
         uint32_t xonline_mutelist_get;
         uint32_t xonline_mutelist_startup;

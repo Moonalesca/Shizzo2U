@@ -48,6 +48,21 @@ or a synctest (`RECOMP_SYNCTEST`) keeps Live off.
   request. A logon sends the player's IP address and port, XUID, build
   digest and profile name (the gamertag). Any player who joins a host, or
   CONNECTs to it, gets the host's IP address and port, as on the Xbox.
+- **Names.** A player has two. The game sends the profile's nickname, symbols
+  and all, straight to the players in a lobby, which shows it there and in
+  fights. The gamertag is the server's name for the account, in ASCII: the
+  nickname with each letter that looks like a Latin one replaced by it
+  (`recomp_netplay_plain_name`) and other characters dropped, or `PLAYER` when
+  nothing is left. It is read again at each logon, so a rename needs no
+  restart, but the server only replaces a gamertag it made from `PLAYER`.
+- **Name check.** The game asks `XOnlineStringVerify` about the nickname and
+  the profile's comment at logon, and about a nickname or session name typed
+  online. The service's word list is gone, so `netplay_names.c` answers. A
+  refused nickname fails the logon, or goes back to the name entry, with the
+  game's own error; a refused comment is left out.
+  `recvfrom` checks the names other players send too
+  (`recomp_live_game_datagram_clean_names`), shows the gamertag in place of a
+  nickname that fails and clears a comment that does. Look-alike letters count as the ones they look like.
 - **Voice chat.** PC SETTINGS' **Voice Chat** row (Audio) picks **Muted**
   (the default), **On** or **Off**, and `voiceChat` in `launcher.json` keeps
   it. Muted turns native Xbox Live voice chat on with the microphone muted:
@@ -286,10 +301,11 @@ save the game writes mid-fight still waits for the other player's input; if
 that input proves a frame before the save mispredicted, the write is refused,
 the session ends as `rollback:save-mispredicted` and, like a failed rewind, hands the fight back
 to the game's own Live code without stopping the runner (the other player gets
-a non-leaving session-ended notice, whose 5th byte names the end so its log
+a non-leaving session-ended notice, whose last byte names the end so its log
 shows why, e.g. `rollback:unrestorable`). Only a Loopback test run stops the
-runner on it. See [rollback netcode](rollback-netcode.md) for how the
-game's own lockstep works.
+runner on it. If the other player's session ends first, the save goes ahead
+unless input that already arrived proves the frame wrong. See
+[rollback netcode](rollback-netcode.md) for how the game's own lockstep works.
 
 ## Dead or Alive 1 Ultimate
 

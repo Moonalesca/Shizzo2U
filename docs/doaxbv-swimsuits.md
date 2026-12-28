@@ -4,8 +4,11 @@ Every woman DOA2U shares with _Dead or Alive Xtreme Beach Volleyball_
 (Kasumi, Tina, Helena, Lei Fang, Ayane and Hitomi) can wear any of her DOAXBV
 swimsuits, selected before a match or switched during a fight. Christie (fighter `0x14`) is mapped
 too when she is present in a fight. Each fighter keeps DOA2U's own animated
-head, eyeballs, face morphs and hair physics, **and her live animated DOA2U
-hands**; from the neck down she wears her DOAXBV body in the chosen suit.
+head, eyeballs, face morphs and hair physics, and from the neck down she wears
+her DOAXBV body in the chosen suit. Tina, Lei Fang and Christie keep DOA2U's
+live animated hands; Kasumi, Helena, Ayane and Hitomi use DOAXBV's morph-driven
+bare hands (driven by DOA2U's live hand closure) so their first stock costume's
+gloves, hand armor and wrist bands do not show.
 Lisa has no DOA2U fighter.
 
 The swimsuits are built on the fly from **your own DOAXBV disc**. No DOAXBV
@@ -23,14 +26,16 @@ Volleyball_ (Xbox) disc.
    - a disc image (`.iso`) dumped from your disc; or
    - its extracted folder, the one holding `datahdd.afs` and `datadvd.afs`.
 2. **Show the game where it is:**
-   - **Windows:** open **Gameplay** > **DOAXBV Disc** in the launcher and
-     choose it. Dropping an `.iso` on the Windows launcher window still
-     imports its soundtrack, not the swimsuits;
-   - **macOS:** **Gameplay** > **DOAXBV Disc** in the launcher;
-   - **Linux and Steam Deck:** put the `.iso` (with _xtreme_, _doax_ or
-     _beach_ in its name) in `private/`, or write its path on the first line of
-     `private/doaxbv-path.txt`;
-   - **any platform:** set `RECOMP_DOAXBV_DISC` to the `.iso` or folder.
+   - **Windows, macOS, Linux, and Steam Deck:** open **Gameplay** > **Import
+     Costumes** in the launcher and choose your DOAXBV `.iso` (or `datahdd.afs`
+     in its extracted folder, or the folder itself on macOS);
+   - **or in any launcher:** import the disc from **Jukebox** > **Import
+     Disc**, or drop it on the launcher window, which also saves it for the
+     swimsuits;
+   - **or automatically on any platform:** put the `.iso` (with _xtreme_, _doax_
+     or _beach_ in its name) in `private/`, write its path on the first line of
+     `private/doaxbv-path.txt`, or set `RECOMP_DOAXBV_DISC` to the `.iso` or
+     folder.
 
    A found disc is remembered in `private/doaxbv-path.txt`.
 3. **Leave Swimsuits on** in the launcher (**Gameplay** page; it is on by
@@ -56,19 +61,26 @@ The launcher saves two choices in `private/launcher.json`:
 ## On Character Select
 
 Press **Down** from the last unlocked costume or **Up** from the first
-to open the swimsuit list. The first visit starts on
-the fighter's first favorite, or the first suit if there are no favorites.
-Later visits start on the last suit confirmed for that fighter and side
-during this session.
+to open the costume browser: pages of 12 small pictures, one group at a time.
+The groups are **Favorites**, **DOA2U**, **DOA1U**, **DOA3**, **DOA4**,
+**Other**, then the swimsuits by the DOAXBV character who owns them
+(**Kasumi's suits** and so on). Groups with nothing in them are skipped. The
+first visit starts on the fighter's first favorite, or the first suit if there
+are no favorites. Later visits start on the last suit confirmed for that
+fighter and side during this session.
+
+The pictures are drawn from your own disc and mod files while you browse, the
+page on screen first, and are kept only in memory. A plain figure stands in
+until a picture is ready.
 
 | Action | Controller | Default keyboard |
 |---|---|---|
 | Previous or next suit on the DOAXBV row | Left / Right | Left / Right |
 | Reopen the list from the DOAXBV row | X | A |
 | Random suit on the DOAXBV row | Y | S |
-| Move one row or one page in the browser | Up / Down or Left / Right | Arrow keys |
-| Switch category filter (`ALL`, `DOA2U`, `DOA3`, `DOA4`, `DOAXBV`, `DOAXBV <Girl>`) | LT / RT | E / R |
-| Switch between favorites and all suits in the browser | X | A |
+| Move between pictures; hold to scroll | D-pad or left stick | Arrow keys |
+| Previous or next group | LT / RT | E / R |
+| Open or close Favorites in the browser | X | A |
 | Mark or unmark a favorite in the browser | Y | S |
 | Hide or show the browser list while browsing | LB | Q |
 | Accept the highlighted outfit or suit, then confirm the costume | A | Z |
@@ -79,22 +91,24 @@ Confirm again to lock in your choice, or press **Up** or **Down** on that
 row to return to the regular costumes. Picking a **DOA2U**, **DOA3** or
 **DOA4** outfit in the browser jumps straight to that `COS.` row with
 swimsuits cleared so you can confirm it normally. Modded outfits only appear
-under **DOA3** or **DOA4** when their importer manifest identifies them;
-unlabelled mods stay under **ALL**. If you see **Check DOAXBV disc**,
+under **DOA1U**, **DOA3** or **DOA4** when their importer manifest identifies
+them; unlabelled mods are under **Other**. While you hold a direction the
+fighter keeps her costume, and changes into the one you stop on. If you see **Check DOAXBV disc**,
 check the disc path in the launcher and restart the game.
 
-Press **F2** in the browser to search by name. **Enter** finishes typing
+Press **F2** in the browser to search every group by name. **Enter** finishes typing
 and **Esc** clears the search. While **DOAXBV** is active, the preview pulls
 back to a full-body view so you can see the whole swimsuit. When only one
 player has a costume list open, the browser docks in the opposite portrait box
 so your fighter stays unobstructed; when both players browse at once, each
-browser narrows to a side drawer over the `COS.` tabs, and **LB** (**Q** on
+browser narrows to pages of six over the `COS.` tabs, and **LB** (**Q** on
 keyboard) hides or restores the list while you keep scrolling.
 
-The row uses the first available stock costume for hair and hands, including
-any gloves. DOA2U and Remember Picks receive that stock costume. Confirming
-a normal costume clears the swimsuit. Online selection keeps the game's own
-list.
+The row uses the first available stock costume for hair. Tina, Lei Fang and
+Christie keep that costume's bare DOA2U hands; the other girls use the suit's
+own bare hands rather than its gloves, hand armor or wrist bands. DOA2U and
+Remember Picks receive that stock costume. Confirming a normal costume clears
+the swimsuit. Online selection keeps the game's own list.
 
 ## In a fight
 
@@ -173,10 +187,14 @@ toes bend each frame as DOAXBV bends them (`suit_joints.c`, with
 player team, so each Tag Battle partner keeps her own.
 
 The fighter's own head, hair and eyes stay DOA2U's, so the overlay joins them
-to the DOAXBV body at the neck. The hands are DOA2U's live animated hands,
-re-seated onto the DOAXBV wrist in bone-local space (`costume_pose.c` /
-`costume_inject.c`); set `RECOMP_COSTUME_NATIVE_HANDS=0` to use DOAXBV's
-morph-driven hands (`suit_hands.c`) instead.
+to the DOAXBV body at the neck. Tina, Lei Fang and Christie use DOA2U's live
+animated hands, re-seated onto the DOAXBV wrist in bone-local space
+(`costume_pose.c` / `costume_inject.c`). Kasumi, Helena, Ayane and Hitomi use
+DOAXBV's morph-driven bare hands (`suit_hands.c`), driven by DOA2U's live hand
+closure, because their first stock costume's hand meshes include gloves, hand
+armor or wrist bands. Set `RECOMP_COSTUME_NATIVE_HANDS=0` to use DOAXBV's hands
+for every fighter, or `=1` to force DOA2U's hands (including those stock
+pieces) for every fighter.
 
 See [Sister-project reuse](reuse.md#doaxbv-swimsuits) for where this code comes
 from.
@@ -198,7 +216,8 @@ from.
 | `RECOMP_COSTUME_PACK` | The unpacked recipe pack. `tools/run_game.py` unpacks `recipes/doaxbv-suits.pack.gz` into `private/`. |
 | `RECOMP_COSTUME_FAVORITES` | The favorites file. Default: `suit-favorites.txt` beside the recipe pack. |
 | `RECOMP_COSTUME_START_FAVORITE=1` | Each fighter starts in her first favorite (the launcher's **Start In Favorite**). |
-| `RECOMP_COSTUME_NATIVE_HANDS=0` | Uses DOAXBV's hands instead of DOA2U's live animated hands. |
+| `RECOMP_COSTUME_NATIVE_HANDS=0` | Uses DOAXBV's hands for every fighter. |
+| `RECOMP_COSTUME_NATIVE_HANDS=1` | Forces DOA2U's hands (including first-costume gloves, armor and wrist bands) for every fighter. |
 | `RECOMP_COSTUME_SKIN_MATCH=0` | Keeps DOAXBV's own skin colour. |
 | `RECOMP_CHEST_PLACE=0` | Leaves the chest where DOAXBV's spine puts it. |
 | `RECOMP_NECK_FOLLOW=0` | Skins the neck as DOAXBV does, without carrying it to the head. |

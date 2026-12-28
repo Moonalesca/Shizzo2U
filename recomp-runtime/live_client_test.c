@@ -613,6 +613,8 @@ static void ed_nonce_body(uint8_t body[125], bool registered, const uint8_t seed
 /* The matchmaker's side of a logon: a NONCE for the CHALLENGE the client sent
    last (a signed ED_NONCE for an ED_CHALLENGE), which makes it send its LOGON,
    then that LOGON's LOGGED. A HEARTBEAT is answered with its LOGGED alone. */
+static const char *answer_tag = ""; /* the gamertag LOGGED gives, "" for the one asked for */
+
 static void answer_logon(bool registered, uint32_t hresult, uint32_t virtual_ina)
 {
     uint8_t nonce[21], ed_nonce[125], logged[28];
@@ -633,6 +635,8 @@ static void answer_logon(bool registered, uint32_t hresult, uint32_t virtual_ina
     put32be(logged, id);
     put32be(logged + 4u, hresult);
     put32be(logged + 8u, virtual_ina);
+    logged[12] = (uint8_t)strlen(answer_tag);
+    memcpy(logged + 13u, answer_tag, logged[12]);
     feed_body(LIVE_LOGGED, logged, sizeof logged);
 }
 
@@ -1954,6 +1958,59 @@ static void on_test_chat(const uint8_t kid[8], uint64_t xuid, const char *gamert
     ++chat_got_count;
 }
 
+static const char *profile_name;
+
+static bool read_profile_name(char gamertag[RECOMP_LIVE_GAMERTAG_BYTES])
+{
+    if (profile_name == NULL) return false;
+    snprintf(gamertag, RECOMP_LIVE_GAMERTAG_BYTES, "%s", profile_name);
+    return true;
+}
+
+static bool gamertag_is(const char *want)
+{
+    RecompLiveUser user;
+    return backend->local_user(backend->self, &user) && strcmp(user.gamertag, want) == 0;
+}
+
+/* A profile renamed while logged off gives the next logon its name. */
+static void checkRename(const RecompLiveIdentity *identity)
+{
+    static RecompLiveIdentity copy;
+    copy = *identity;
+    backend = recomp_live_client_attach(&copy, "PLAYER", transcript_digest, NULL);
+    check("attach for rename test", backend != NULL);
+    recomp_live_client_tick(1000u);
+    recomp_live_client_set_name_reader(read_profile_name);
+    profile_name = NULL;
+    backend->refresh_name(backend->self);
+    check("an unreadable profile keeps the name", gamertag_is("PLAYER"));
+    profile_name = "NORAIN";
+    backend->refresh_name(backend->self);
+    check("the account list shows the new name", gamertag_is("NORAIN"));
+    profile_name = "AYANE";
+    captured_count = 0u;
+    RecompLiveRequest logon = backend->logon(backend->self);
+    check("a logon reads the name itself", gamertag_is("AYANE"));
+    answer_tag = "AYANE1";
+    answer_logon(false, 0u, 0x0a010011u);
+    answer_tag = "";
+    check("the rename test logs on", done(logon) && gamertag_is("AYANE1"));
+    backend->release(backend->self, logon);
+    profile_name = "KASUMI";
+    backend->refresh_name(backend->self);
+    check("a rename while logged on waits", gamertag_is("AYANE1"));
+    backend->logoff(backend->self);
+    profile_name = "AYANE";
+    backend->refresh_name(backend->self);
+    check("the same name keeps the server's digit", gamertag_is("AYANE1"));
+    profile_name = "KASUMI";
+    backend->refresh_name(backend->self);
+    check("a rename applies after the logoff", gamertag_is("KASUMI"));
+    recomp_live_client_set_name_reader(NULL);
+    recomp_live_client_detach();
+}
+
 static void checkChat(const RecompLiveIdentity *identity)
 {
     static RecompLiveIdentity copy;
@@ -2347,6 +2404,7 @@ int main(int argc, char **argv)
     checkOverlappingFriends(&mine);
     checkLoggedTagLength(&mine);
     checkRowsAfterReuse(&mine);
+    checkRename(&mine);
     checkChat(&mine);
     checkDowngradeGuard(&mine);
     checkEdLogon(&mine);

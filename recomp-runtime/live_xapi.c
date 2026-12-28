@@ -6,6 +6,7 @@
 #include "live_transport.h"
 #include "live_tv.h"
 #include "kernel_abi.h"
+#include "netplay.h"
 #include "platform_random.h"
 #include "rollback.h"
 #include "xdk5849_config.h"
@@ -673,6 +674,7 @@ static void live_get_users(void)
     const uint32_t array = kernel_arg(1), count = kernel_arg(2);
     RecompLiveUser user;
     uint32_t users = 0u;
+    if (backend != NULL && backend->refresh_name != NULL) backend->refresh_name(backend->self);
     if (backend != NULL && backend->local_user != NULL && backend->local_user(backend->self, &user)) {
         if (array != 0u) live_write_user(array, &user);
         live_bind_profile_xuid(user.xuid);
@@ -803,23 +805,55 @@ static void live_task_close(void)
     kernel_return(1u, 0u);
 }
 
+/* XOnlineStringVerify(strings, count, language, 0, &task): the names the game
+   checks at logon and as they are typed online. The service's word list is
+   gone, so netplay_names.c's stands in for it, the same in every language. */
 static void live_string_verify(void)
 {
-    /* Logon checks the account string; the service has nothing to reject.
-       XOnlineStringVerify returns S_OK and stores the task in argument 5: the
+    /* XOnlineStringVerify returns S_OK and stores the task in argument 5: the
        caller's loop (online_verify_strings_all_languages 0x2a1860) stops on
        any non-zero return, so a handle here would skip the other languages.
-       The task must finish with 0x1500f0 (XONLINETASK_S_SUCCESS), not 1:
-       online_verify_strings_poll 0x2a1940 treats 1 as "results ready" and calls
-       FUN_0039718f 0x39718f, which dereferences the retail task object. */
+       The task finishes with 0x1500f0 (XONLINETASK_S_SUCCESS) when every
+       string passes, else 1, as the retail 0x3970b8 does: then
+       online_verify_strings_poll 0x2a1940 reads each string's result. */
+    enum { MOST_STRINGS = 10, MOST_UNITS = 257 }; /* one unit past what the check takes */
+    const uint32_t strings = kernel_arg(1);
+    const uint32_t asked = kernel_arg(2) & 0xffffu, count = asked < MOST_STRINGS ? asked : MOST_STRINGS;
     LiveTask *task = live_xapi_task_new(LIVE_KIND_OTHER);
     if (task == NULL) {
         kernel_return(5u, LIVE_E_FAIL);
         return;
     }
     live_task_complete_now(task);
+    for (uint32_t i = 0u; i < count; ++i) {
+        const uint32_t text = live_xapi_u32(strings + 4u * i);
+        uint8_t units[2u * MOST_UNITS];
+        uint16_t unit = text != 0u ? 1u : 0u;
+        uint32_t length = 0u;
+        for (; length < MOST_UNITS && unit != 0u; ++length) {
+            unit = live_xapi_u16(text + 2u * length);
+            units[2u * length] = (uint8_t)unit;
+            units[2u * length + 1u] = (uint8_t)(unit >> 8);
+        }
+        if (recomp_netplay_wide_name_banned(units, length)) task->rejected |= 1u << i;
+    }
+    if (task->rejected != 0u) task->final = LIVE_TASK_STRINGS_REJECTED;
     live_xapi_set_u32(kernel_arg(5), task->handle);
     kernel_return(5u, 0u);
+}
+
+/* XOnlineStringVerifyGetResults(task, count, results): an HRESULT for each string. */
+static void live_string_verify_results(void)
+{
+    const LiveTask *task = live_xapi_task_find(kernel_arg(1));
+    const uint32_t count = kernel_arg(2) & 0xffffu, results = kernel_arg(3);
+    if (task == NULL) {
+        kernel_return(3u, LIVE_E_INVALIDARG);
+        return;
+    }
+    for (uint32_t i = 0u; i < count; ++i)
+        live_xapi_set_u32(results + 4u * i, i < 32u && (task->rejected >> i & 1u) != 0u ? LIVE_E_OFFENSIVE_TEXT : 0u);
+    kernel_return(3u, 0u);
 }
 
 /* XOnlineNotificationSetState(user, state, kid_lo, kid_hi, cbState, pvState).
@@ -2103,6 +2137,7 @@ RecompFunction recomp_live_lookup(uint32_t guest_address)
     if (guest_address == cfg->live.xonline_task_continue) return live_task_continue;
     if (guest_address == cfg->live.xonline_task_close) return live_task_close;
     if (guest_address == cfg->live.xonline_string_verify) return live_string_verify;
+    if (guest_address == cfg->live.xonline_string_verify_results) return live_string_verify_results;
 
     if (guest_address == cfg->live.xonline_mutelist_get) return live_mutelist_get;
     if (guest_address == cfg->live.xonline_mutelist_startup) return live_mutelist_startup;

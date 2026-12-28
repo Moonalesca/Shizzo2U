@@ -123,8 +123,11 @@ int buildDrawShaderSource(
 
     char position[768];
     if (layout.pretransformed) {
+        /* The SDK's passthrough program (0x353240) never divides X, Y or Z by RHW, so RHW 0
+           still draws: Tengu's season change (0x1df650) reveals the next ground that way. */
         std::snprintf(position, sizeof position,
-            "    output.position = mul(float4(input.position.xyz, 1.0f), wvp[0]) / input.position.w;\n");
+            "    output.position = mul(float4(input.position.xyz, 1.0f), wvp[0]) /\n"
+            "        (input.position.w == 0.0f ? 1.0f : input.position.w);\n");
     } else if (layout.blend_weight_count != 0u) {
         std::snprintf(position, sizeof position,
             "    if (blend_flags.x > 0.5f) {\n"
@@ -187,14 +190,15 @@ int buildDrawShaderSource(
         "        if (directional_flags.x > 0.5f) diffuse.rgb = input.color.rgb;\n"
         "        float4 base = guest_texture.Sample(guest_sampler, input.texcoord);\n"
         "%s"
-        "        base.a *= diffuse.a;\n"
+        "        base.a = reflection_flags.w > 7.5f ? diffuse.a : base.a * diffuse.a;\n"
         "        float4 env = alpha_mask.Sample(mask_sampler, %s);\n"
         "%s"
         /* w: bit 0 premultiplied blend, bit 1 stage-2 pass-through (no diffuse),
-           bit 2 color-only blend (stage-1 alpha keeps CURRENT). */
+           bit 2 color-only blend (stage-1 alpha keeps CURRENT),
+           bit 3 stage-0 alpha from diffuse alone. */
         "        shaded = (fmod(reflection_flags.w, 2.0f) > 0.5f\n"
         "            ? saturate(env + base * (1.0f - env.a)) : lerp(base, env, env.a));\n"
-        "        if (reflection_flags.w > 3.5f) shaded.a = base.a;\n"
+        "        if (fmod(reflection_flags.w, 8.0f) > 3.5f) shaded.a = base.a;\n"
         "        if (reflection_stage2_flags.x > 0.5f) {\n"
         "            float4 third = bump_map.Sample(bump_sampler, %s);\n"
         "            shaded = lerp(shaded, third, third.a);\n"
@@ -986,7 +990,8 @@ bool recomp_d3d_draw_constants(
         std::memcpy(core + 84, draw.reflection_diffuse, 16u);
         core[88] = draw.reflection_mesh_uv ? 2.0f : 1.0f;
         core[91] = (draw.reflection_premultiplied ? 1.0f : 0.0f) +
-            (draw.reflection_skip_diffuse ? 2.0f : 0.0f) + (draw.reflection_color_only ? 4.0f : 0.0f);
+            (draw.reflection_skip_diffuse ? 2.0f : 0.0f) + (draw.reflection_color_only ? 4.0f : 0.0f) +
+            (draw.reflection_diffuse_alpha ? 8.0f : 0.0f);
         if (draw.texgen_reflection && !draw.reflection_mesh_uv)
             std::memcpy(out.extra + 48, draw.reflection_stage1_transform, 64u);
     }
