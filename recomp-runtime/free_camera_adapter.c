@@ -938,8 +938,8 @@ static void camera_build(void)
             if (state.aim_fighter >= 0) {
                 float hips[16];
                 recomp_guest_load(hips, FIGHTER_BONES + (uint32_t)state.aim_fighter * FIGHTER_BONES_STRIDE, sizeof hips);
-                if (isfinite(hips[12]) && hips[15] == 1.0f && (hips[12] != 0.0f || hips[13] != 0.0f || hips[14] != 0.0f)) {
-                    recomp_free_camera_look_at(&state.camera, hips + 12);
+                if (isfinite(hips[12]) && hips[15] == 1.0f && (hips[12] != 0.0f || hips[13] != 0.0f || hips[14] != 0.0f) &&
+                    recomp_free_camera_look_at(&state.camera, hips + 12)) {
                     state.chosen = (unsigned)state.aim_fighter;
                     state.chosen_bank = recomp_costume_inject_menu_bank(state.chosen);
                     state.chosen_pinned = true;

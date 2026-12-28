@@ -671,6 +671,21 @@ static void suit_tests(void)
     recomp_overlay_take(&shown);
     check(browse_calls == 1u && browse_team == 3u && strcmp(shown.camera.suit, "Team 3 suit") == 0,
         "pinned P4 tag aim stays on bank 3 after pose clears");
+    /* A failed aim (the next fighter's hips at the camera's own position)
+       keeps the previous selection and its pinned bank. */
+    for (unsigned f = 0u; f < 4u; ++f) {
+        mock_fighter_bones[f][12] = 0.0f;
+        mock_fighter_bones[f][13] = 1.5f;
+        mock_fighter_bones[f][14] = 4.0f;
+    }
+    menu_bank_map[3] = 1u;
+    sample_pad(0x0004u, 0u, 0u);
+    sample_pad(0u, 0u, 0u);
+    build();
+    sample_pad(0x0008u, 0xffu, 0u);
+    sample_pad(0u, 0u, 0u);
+    check(browse_calls == 2u && browse_team == 3u, "a failed aim keeps the previous fighter's bank");
+    menu_bank_map[3] = 3u;
     sample_pad(0u, 0u, 0x0080u);
     build();
     check(!recomp_free_camera_photo_active(), "R3 leaves after Tag P4 pin test");
