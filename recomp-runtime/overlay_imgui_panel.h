@@ -30,6 +30,9 @@ struct RecompOverlayImgui {
     void (*upload_picture)(void *user, uint32_t x, uint32_t y, const uint8_t *rgba) = nullptr;
     void *upload_user = nullptr;
     uint32_t picture_cells[2 * RECOMP_SUIT_TILES] = {};
+    uint64_t stage_atlas = 0u;     /* backend ImTextureID of the Stage Select thumbnails */
+    uint64_t scene = 0u;           /* backend ImTextureID of this frame's picture, for Stage Select */
+    bool scene_is_window = false;  /* scene spans the window with its black bars, not just the picture */
 };
 
 enum : uint32_t {

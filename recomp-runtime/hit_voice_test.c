@@ -421,6 +421,85 @@ int main(void)
             }
             ram[0x01u] = 99u;
 
+            /* 7. A grunt a phantom KO cry cut short resumes where it would be by now. */
+            recomp_hit_voice_install(root);
+            recomp_hit_voice_set_rollback_frame(100u, false);
+            land(1u, 200u, 60u);
+            const uint8_t *grunt = last_pcm;
+            recomp_hit_voice_advance_clock(60.0);
+            recomp_hit_voice_set_rollback_frame(102u, false);
+            recomp_hit_voice_state_save(snap);
+            land(1u, 60u, 60u);
+            recomp_hit_voice_advance_clock(40.0);
+            const unsigned before_resume = submits[1], before_resume_resets = resets[1];
+            const unsigned before_resume_routes = routing_calls[1];
+            recomp_hit_voice_state_restore(snap);
+            recomp_hit_voice_set_rollback_frame(102u, true);
+            recomp_hit_voice_set_rollback_frame(103u, false);
+            expect("phantom KO cry cut for the grunt it displaced", resets[1] == before_resume_resets + 1u);
+            expect("displaced grunt resumes, routed again", submits[1] > before_resume &&
+                routing_calls[1] > before_resume_routes);
+            /* 100 ms at 48 kHz mono 16-bit, and a 24000-frame clip. */
+            expect("displaced grunt resumes at its elapsed offset",
+                (uintptr_t)last_pcm - (uintptr_t)grunt >= 4800u * 2u &&
+                (uintptr_t)last_pcm - (uintptr_t)grunt < 24000u * 2u);
+
+            /* 8. Once it has finished (even inside its 250 ms tail), no rewind brings it back. */
+            unsigned char *quiet = calloc(1u, recomp_hit_voice_state_size());
+            if (quiet == NULL) abort();
+            recomp_hit_voice_advance_clock(450.0); /* 550 ms elapsed on a 500 ms clip (in its tail) */
+            recomp_hit_voice_pump(); /* sends the remaining PCM while voice->clip stays live */
+            const unsigned before_tail_rewind = submits[1];
+            recomp_hit_voice_state_restore(quiet);
+            recomp_hit_voice_set_rollback_frame(104u, true);
+            recomp_hit_voice_set_rollback_frame(105u, false);
+            recomp_hit_voice_state_restore(snap);
+            recomp_hit_voice_set_rollback_frame(102u, true);
+            recomp_hit_voice_set_rollback_frame(106u, false);
+            expect("finished grunt in tail not replayed by a later rewind", submits[1] == before_tail_rewind);
+            free(quiet);
+
+            /* 9. A frame's predicted grunt, itself cut by a predicted KO cry two frames
+               later, turns into the real KO: that cry is another clip, and plays. */
+            recomp_hit_voice_install(root);
+            recomp_hit_voice_set_rollback_frame(110u, false);
+            recomp_hit_voice_state_save(snap);
+            land(1u, 200u, 60u);
+            recomp_hit_voice_advance_clock(33.0);
+            recomp_hit_voice_set_rollback_frame(112u, false);
+            land(1u, 60u, 60u);
+            /* Past both KO clips (2000 ms / 1875 ms): an origin-only match would treat the real KO as expired. */
+            recomp_hit_voice_advance_clock(2100.0);
+            const unsigned before_real_ko = submits[1];
+            recomp_hit_voice_state_restore(snap);
+            recomp_hit_voice_set_rollback_frame(110u, true);
+            land(1u, 60u, 60u);
+            recomp_hit_voice_set_rollback_frame(113u, false);
+            expect("real KO on the abandoned grunt's frame cries", submits[1] > before_real_ko);
+
+            /* 10. A grunt displaced by a speculative KO introduced during a hidden rerun still
+               resumes at its elapsed offset when a second rewind removes that KO. */
+            recomp_hit_voice_install(root);
+            recomp_hit_voice_set_rollback_frame(120u, false);
+            land(1u, 200u, 60u);
+            const uint8_t *grunt2 = last_pcm;
+            recomp_hit_voice_advance_clock(60.0);
+            recomp_hit_voice_set_rollback_frame(122u, false);
+            recomp_hit_voice_state_save(snap);
+            recomp_hit_voice_state_restore(snap);
+            recomp_hit_voice_set_rollback_frame(122u, true);
+            land(1u, 60u, 60u); /* speculative KO during hidden rerun */
+            recomp_hit_voice_set_rollback_frame(123u, false);
+            recomp_hit_voice_advance_clock(40.0);
+            const unsigned before_resume2 = submits[1];
+            recomp_hit_voice_state_restore(snap);
+            recomp_hit_voice_set_rollback_frame(122u, true);
+            recomp_hit_voice_set_rollback_frame(124u, false);
+            expect("two-rewind displaced grunt resumes at elapsed offset",
+                submits[1] > before_resume2 &&
+                (uintptr_t)last_pcm - (uintptr_t)grunt2 >= 4800u * 2u &&
+                (uintptr_t)last_pcm - (uintptr_t)grunt2 < 24000u * 2u);
+
             recomp_hit_voice_set_rollback_frame(UINT32_MAX, false);
             free(snap);
         }
@@ -489,6 +568,8 @@ int main(void)
     const unsigned before_preload = submits[1];
     hit(1u, 200u, 40u, 40u);
     expect("bank preloaded when enabled", submits[1] > before_preload);
+    /* Put back: the bank reloads if the folder's whole-second time moved. */
+    write_wav("hit_voice_test_clips/gen/selections/gen_HIT_LV3_01.wav", 24000u);
 
     /* Live mix hint: volume tracks in-game 3D level, mute silences, routing
        applies stereo pan + stage reverb wet send, 5.1 center, and dry fallback. */
@@ -583,6 +664,7 @@ int main(void)
     spectate(1u, 20u);
     expect("spectator first frame after a new stream silent", submits[1] == before_spectate);
     recomp_hit_voice_set_choice(0u);
+    remove("hit_voice_test_clips/gen/selections/gen_HIT_LV3_01.wav");
 
     /* Load-time clip conditioning: leading silence trim, 10.5 kHz low-pass,
        and active-RMS normalization with -1 dBFS peak ceiling. */
