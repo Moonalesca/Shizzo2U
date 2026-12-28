@@ -286,15 +286,16 @@ bool preview(unsigned slot, int offset, bool random, bool entering = false)
 
 /* Rebuild Favorites membership from the shared state and follow it with the
    preview, so the highlighted row and the worn suit stay in step. Returns
-   whether the selected suit changed. */
+   whether the highlighted suit changed. */
 bool refreshFavorites(unsigned slot)
 {
     auto &p = pickers[slot];
     if (!p.browsing || p.filter != Filter::Favorites || !p.search.empty()) return false;
-    const int before = p.activeItem;
+    const auto highlighted = [&p] { return p.matches.empty() ? -1 : static_cast<int>(p.matches[p.position]); };
+    const int before = highlighted();
     filter(p);
     if (!p.matches.empty()) preview(slot, 0, false);
-    return p.activeItem != before;
+    return highlighted() != before;
 }
 
 uint32_t pictureKey(const Picker &p, const Item &item)

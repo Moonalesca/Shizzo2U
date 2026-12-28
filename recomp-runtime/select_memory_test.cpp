@@ -694,6 +694,12 @@ bool test_virtual_row()
     check(favAdded.suits[0].tile_count == 2 && chosen[0] == 2 &&
         std::strstr(favAdded.suits[0].tiles[1].label, "Charlie") != nullptr,
         "added favorite appears in the open Favorites view");
+    holdList(8); // scroll onto Charlie while Bravo stays worn
+    starred[0] = true;
+    check(holdList(8, 0x100).suits[0].browsing && chosen[0] == 2 && !confirmations,
+        "accept needs a fresh press when refresh moves a scrolled highlight back");
+    starred[0] = false;
+    stepList(0);
     stepList(8); // highlight Charlie again
     check(chosen[0] == 3, "favorites view moves to Charlie again");
     starred[3] = false; // remove the highlighted favorite just before Star
