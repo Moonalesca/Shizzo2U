@@ -86,6 +86,21 @@ int main(void)
     check("notice refreshed, not repeated", recomp_live_chat_snapshot(&snap, 19000u) && snap.count == 1u &&
         strcmp(snap.messages[0].text, "Costumes differ") == 0 && recomp_live_chat_should_draw(28000u));
 
+    /* The renderer draws the last few messages: a notice said again moves behind newer chat,
+       and stays one message in a full, wrapped history too. */
+    recomp_live_chat_set_session(kid_b, false);
+    for (unsigned i = 0u; i < RECOMP_LIVE_CHAT_HISTORY + 5u; ++i) {
+        char line[16];
+        snprintf(line, sizeof line, "line %u", i);
+        if (i == 10u) (void)recomp_live_chat_notice("Costumes differ", 19000u);
+        recomp_live_chat_receive(kid_b, 43u, "Kasumi", line, 19000u);
+    }
+    check("notice moves to the end", recomp_live_chat_notice("Costumes differ", 19100u) &&
+        recomp_live_chat_snapshot(&snap, 19100u) && snap.count == RECOMP_LIVE_CHAT_HISTORY &&
+        strcmp(snap.messages[snap.count - 1u].text, "Costumes differ") == 0 &&
+        strcmp(snap.messages[snap.count - 2u].text, "line 28") == 0 && strcmp(snap.messages[0].text, "line 6") == 0);
+    recomp_live_chat_set_session(kid_a, false);
+
     /* F8 hides and unhides chat, including cancelling an open input box. */
     recomp_live_chat_receive(kid_a, 43u, "Kasumi", "rematch?", 20000u);
     check("visible before hide", recomp_live_chat_should_draw(20050u));
