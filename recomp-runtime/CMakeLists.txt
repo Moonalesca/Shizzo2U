@@ -491,7 +491,7 @@ add_test(NAME recomp-runtime-models COMMAND recomp_model_test)
 add_executable(recomp_manual_test program_manual.c program_manual_test.c)
 add_test(NAME recomp-runtime-unbound-lookups COMMAND recomp_manual_test)
 add_executable(recomp_doa1u_manual_test doa1u_manual.c doa1u_sdk_config.c xdk5849_config.c
-    live_xapi.c live_xapi_stats.c live_backend.c doa1u_manual_test.c)
+    live_xapi.c live_xapi_stats.c live_backend.c netplay_names.c doa1u_manual_test.c)
 if(WIN32)
     target_link_libraries(recomp_doa1u_manual_test PRIVATE bcrypt)
 endif()
