@@ -2067,6 +2067,7 @@ struct Launcher {
             }
         }
         std::vector<const char *> command{script.c_str(), game_source.c_str(), "--no-optional-discs"};
+        if (optional_discs.empty()) command.push_back("--discs-not-asked"); // the plan failed
         for (const std::string &flag : flags) command.push_back(flag.c_str());
         optional_discs.clear();
         update_build = false;

@@ -833,6 +833,23 @@ class OptionalDiscBuildTests(unittest.TestCase):
                          {"height": 720, "doa3_source": "doa3.iso",
                           **{f"{disc_id}_skipped": True for disc_id in ("doa3", "doa4", "doaxbv", "doad")}})
 
+    def test_a_build_that_did_not_ask_marks_no_disc_skipped(self):
+        iso = self.root / "disc2.iso"
+        iso.write_bytes(b"synthetic")
+
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        for flags in (["--no-optional-discs", "--discs-not-asked"], ["--build-only"], ["--update"]):
+            with self.subTest(flags=flags), patch("build_game.ROOT", self.root), patch("build_game.build"), \
+                    patch("build_game.sys.argv", ["build_game.py", str(iso), *flags]), \
+                    patch("build_game.subprocess.call", return_value=0), \
+                    patch("build_game.sys.stdin", Terminal()), contextlib.redirect_stdout(Terminal()), \
+                    patch("build_game.mark_skipped_discs") as mark:
+                self.assertEqual(main(), 0)
+                mark.assert_not_called()
+
     def test_update_does_not_rediscover_a_skipped_partially_imported_disc(self):
         from test_optional_discs import make_doa3_iso
         make_doa3_iso(self.root / "doa3.iso")
