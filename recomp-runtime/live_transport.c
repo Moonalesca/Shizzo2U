@@ -2056,6 +2056,30 @@ void recomp_live_transport_frame_begin(void)
     live.replay_frame = UINT32_MAX;
 }
 
+void recomp_live_transport_restore_after(uint32_t frame)
+{
+    if (live.log_head == 0u) return;
+    const uint32_t count = live.log_head < LIVE_RECV_LOG ? live.log_head : LIVE_RECV_LOG;
+    const uint32_t first = live.log_head < LIVE_RECV_LOG ? 0u : live.log_head % LIVE_RECV_LOG;
+    /* Walk newest to oldest so prepending preserves order and a full guest queue
+       drops the oldest restored entries instead of evicting newer unread packets. */
+    for (uint32_t i = count; i > 0u; --i) {
+        const uint32_t slot = (first + i - 1u) % LIVE_RECV_LOG;
+        LiveLogEntry *entry = &live.log[slot];
+        if (entry->size == 0u || entry->frame <= frame) continue;
+        if (live.guest_count < LIVE_GUEST_QUEUE) {
+            live.guest_head = (uint16_t)((live.guest_head + LIVE_GUEST_QUEUE - 1u) % LIVE_GUEST_QUEUE);
+            ++live.guest_count;
+            LiveGuestPacket *dest = &live.guest[live.guest_head];
+            dest->virtual_ina = entry->virtual_ina;
+            dest->port = entry->port;
+            dest->size = entry->size;
+            memcpy(dest->data, live.log_data[slot], entry->size);
+        }
+        entry->size = 0u;
+    }
+}
+
 void recomp_live_transport_session_begin(void)
 {
     /* The last match's pads, acks and goodbye may still be in the socket; read

@@ -1247,6 +1247,77 @@ int main(void)
     rollback_active = false;
     check("a session end keeps what the game has not read", guest_read(data, sizeof data, &from_ina, &from_port) == 5 &&
         memcmp(data, "ended", 5u) == 0);
+    /* A rewind cut short before the old frontier restores unreplayed frames' datagrams in order. */
+    rollback_active = true;
+    rollback_hidden = false;
+    recomp_live_transport_session_begin();
+    rollback_frame = 1u;
+    recomp_live_transport_frame_begin();
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"f1", 2u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("cut log frame 1 reads f1", guest_read(data, sizeof data, &from_ina, &from_port) == 2 &&
+        memcmp(data, "f1", 2u) == 0);
+    rollback_frame = 2u;
+    recomp_live_transport_frame_begin();
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"f2a", 3u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("cut log frame 2 reads f2a", guest_read(data, sizeof data, &from_ina, &from_port) == 3 &&
+        memcmp(data, "f2a", 3u) == 0);
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"f2b", 3u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("cut log frame 2 reads f2b", guest_read(data, sizeof data, &from_ina, &from_port) == 3 &&
+        memcmp(data, "f2b", 3u) == 0);
+    rollback_frame = 3u;
+    recomp_live_transport_frame_begin();
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"f3", 2u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("cut log frame 3 reads f3", guest_read(data, sizeof data, &from_ina, &from_port) == 2 &&
+        memcmp(data, "f3", 2u) == 0);
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"live", 4u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    recomp_live_transport_pump(netplay_now_ms());
+    rollback_hidden = true;
+    rollback_frame = 1u;
+    recomp_live_transport_frame_begin();
+    check("cut rewind replays frame 1", guest_read(data, sizeof data, &from_ina, &from_port) == 2 &&
+        memcmp(data, "f1", 2u) == 0);
+    recomp_live_transport_restore_after(1u);
+    recomp_live_transport_restore_after(1u); /* idempotent */
+    recomp_live_transport_session_end();
+    rollback_active = false;
+    rollback_hidden = false;
+    check("cut restore delivers f2a first", guest_read(data, sizeof data, &from_ina, &from_port) == 3 &&
+        memcmp(data, "f2a", 3u) == 0);
+    check("cut restore delivers f2b second", guest_read(data, sizeof data, &from_ina, &from_port) == 3 &&
+        memcmp(data, "f2b", 3u) == 0);
+    check("cut restore delivers f3 third", guest_read(data, sizeof data, &from_ina, &from_port) == 2 &&
+        memcmp(data, "f3", 2u) == 0);
+    check("cut restore keeps unread live packet after restored ones",
+        guest_read(data, sizeof data, &from_ina, &from_port) == 4 && memcmp(data, "live", 4u) == 0);
+    check("cut restore has no duplicates", guest_read(data, sizeof data, &from_ina, &from_port) < 0);
+    /* When the guest queue is already full, restore keeps the newest unread packets (drop-oldest). */
+    rollback_active = true;
+    rollback_hidden = false;
+    recomp_live_transport_session_begin();
+    rollback_frame = 2u;
+    recomp_live_transport_frame_begin();
+    size = (int)guest_wire(packet, ina_b, port_1000, (const uint8_t *)"old", 3u);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("full-queue restore logs old packet", guest_read(data, sizeof data, &from_ina, &from_port) == 3 &&
+        memcmp(data, "old", 3u) == 0);
+    for (unsigned i = 0u; i < 64u; ++i) {
+        const uint8_t seq = (uint8_t)i;
+        recomp_live_transport_inject_guest(ina_b, &seq, 1u);
+    }
+    recomp_live_transport_restore_after(1u);
+    recomp_live_transport_session_end();
+    rollback_active = false;
+    bool all_kept = true;
+    for (unsigned i = 0u; i < 64u; ++i) {
+        if (guest_read(data, sizeof data, &from_ina, &from_port) != 1 || data[0] != (uint8_t)i) all_kept = false;
+    }
+    check("full-queue restore preserves all 64 newer unread packets", all_kept &&
+        guest_read(data, sizeof data, &from_ina, &from_port) < 0);
 
     /* --- the relay: introduced relayed, a relayed packet, and the fallback --- */
     memset(&intro, 0, sizeof intro);

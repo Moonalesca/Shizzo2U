@@ -91,7 +91,7 @@ typedef struct RecompNetplay {
     bool socket_ipv6; /* AF_INET6 with IPV6_V6ONLY off, so it reaches IPv4 peers too */
     RecompNetAddr peer;
     uint32_t session_id;   /* 32-bit match identifier carried by every session packet */
-    uint8_t local_budget;  /* this side's hidden-frame budget (1..4); 0 sends default 2 */
+    uint8_t local_budget;  /* this side's hidden-frame budget (1..4); 0 sends default 2; keep fixed per session frame */
     uint8_t peer_budget;   /* the other side's reported budget (1..4); 0 until received */
     bool peer_seen;
     uint32_t peer_ack;     /* local pads the peer holds */

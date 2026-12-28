@@ -160,10 +160,9 @@ bool recomp_netplay_decode(RecompNetplay *net, RecompRollbackSession *s,
     if (advantage > max_adv) advantage = max_adv;
     else if (advantage < -max_adv) advantage = -max_adv;
     if (!net->peer_seen) net->contact_ms = netplay_now_ms();
-    if (!net->peer_seen || frame > net->peer_frame)
+    /* Packets can arrive out of order; only a newer frame advances peer state. */
+    if (!net->peer_seen || frame > net->peer_frame) {
         net->peer_samples[net->peer_count++ % RECOMP_NETPLAY_SYNC_FRAMES] = advantage;
-    /* Packets can arrive out of order; only newer state moves forward. */
-    if (!net->peer_seen || frame >= net->peer_frame) {
         net->peer_frame = frame;
         net->peer_budget = budget;
     }
