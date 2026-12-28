@@ -28,7 +28,7 @@ class Xdvdfs:
         for base in PARTITIONS:
             self.file.seek(base + 32 * SECTOR)
             head = self.file.read(28)
-            if head[:20] == MAGIC:
+            if head[:20] == MAGIC and len(head) == 28:  # a cut-off image has no root to read
                 self.base = base
                 self.root = struct.unpack_from("<II", head, 20)
                 break

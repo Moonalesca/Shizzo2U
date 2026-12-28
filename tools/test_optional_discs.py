@@ -6,6 +6,8 @@ import io
 import json
 from pathlib import Path
 import struct
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -876,6 +878,49 @@ class ImportAndCliTests(unittest.TestCase):
         self.assertIn("read-only", out.getvalue())
         self.assertTrue(queued.exists())
         run.assert_not_called()
+
+    def test_two_importers_queue_without_losing_a_disc(self):
+        doa3, doa4 = self.base / "doa3.iso", self.base / "doa4.iso"
+        make_doa3_iso(doa3)
+        make_doa4_iso(doa4)
+        queued = self.root / optional_discs.QUEUED_EXTRAS
+        # Another process queues DOA4 between this one's read and its replace: it has to wait.
+        script = ("import sys; sys.path.insert(0, sys.argv[1]); import optional_discs; "
+                  "print('ready', flush=True); optional_discs.queue_extras(sys.argv[2], sys.argv[3])")
+        other = []
+        replace = optional_discs.os.replace
+
+        def replace_late(source, target):
+            other.append(subprocess.Popen(
+                [sys.executable, "-c", script, str(Path(optional_discs.__file__).parent), str(self.root), str(doa4)],
+                stdout=subprocess.PIPE, text=True))
+            self.assertEqual(other[0].stdout.readline().strip(), "ready")
+            with self.assertRaises(subprocess.TimeoutExpired):
+                other[0].wait(timeout=1)
+            replace(source, target)
+
+        with patch("optional_discs.os.replace", side_effect=replace_late):
+            optional_discs.queue_extras(self.root, doa3)
+        other[0].communicate(timeout=60)
+        self.assertEqual(other[0].returncode, 0)
+        self.assertEqual(json.loads(queued.read_text(encoding="utf-8")),
+                         {"doa3": str(doa3.resolve()), "doa4": str(doa4.resolve())})
+        self.assertEqual(list(queued.parent.glob("*.tmp")), [])
+
+    def test_a_cut_off_queued_image_does_not_stop_the_start(self):
+        doa4 = self.base / "doa4.iso"
+        make_doa4_iso(doa4)
+        whole = doa4.read_bytes()
+        # The image ends inside its volume header, then before its root directory.
+        for size in (32 * disc_source.SECTOR + 20, 32 * disc_source.SECTOR + 28):
+            doa4.write_bytes(whole)
+            optional_discs.queue_extras(self.root, doa4)
+            doa4.write_bytes(whole[:size])
+            run, out = Mock(return_value=0), io.StringIO()
+            with contextlib.redirect_stdout(out):
+                optional_discs.import_queued_extras(self.root, run)
+            self.assertIn("Warning: the queued DOA4 disc is gone or damaged", out.getvalue())
+            run.assert_not_called()
 
     def test_queued_us_doa3_disc_keeps_the_saved_christie_disc_for_her(self):
         european, us, doa4 = (self.base / name for name in ("eu.iso", "us.iso", "doa4.iso"))

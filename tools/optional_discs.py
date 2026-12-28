@@ -6,7 +6,9 @@ Used by tools/build_game.py and the Windows, macOS and Linux/Steam Deck launcher
 entry point shares one fast, targeted search and one extensible per-disc asset registry.
 """
 import argparse
+import contextlib
 import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -619,11 +621,11 @@ def probe_disc(path):
     """Detect the game in a disc image, card image or extracted folder, else None."""
     try:
         source = open_source(str(path))
-    except (OSError, ValueError):
+    except (OSError, ValueError, struct.error):  # struct.error: a cut-off image
         return None
     try:
         return detect(source)
-    except (OSError, ValueError):
+    except (OSError, ValueError, struct.error):
         return None
     finally:
         source.close()
@@ -1088,6 +1090,28 @@ FAILED_DOA3_COSTUMES = "private/doa3-costumes-failed.txt"
 EXTRA_ASSETS = {"doa3": ("christie", "costumes"), "doa4": ("christie-slopes", "costumes")}
 
 
+@contextlib.contextmanager
+def _queue_lock(root):
+    """One process at a time changes the queue, so none loses a disc another just added."""
+    path = (Path(root) / QUEUED_EXTRAS).with_suffix(".lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as lock:  # closing it frees the lock
+        if sys.platform == "win32":
+            import msvcrt
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)  # tries for about 10 s, then raises
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.EDEADLOCK, errno.EACCES):  # not another process's lock
+                        raise
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def _queued_extras(root):
     try:
         data = json.loads((Path(root) / QUEUED_EXTRAS).read_text(encoding="utf-8"))
@@ -1152,13 +1176,19 @@ def queue_extras(root, path):
     disc_id = probe_disc(path)
     if disc_id not in EXTRA_ASSETS:
         raise ValueError("Choose a Dead or Alive 3 or Dead or Alive 4 disc image")
-    queued = {**_queued_extras(root), disc_id: str(validate_disc(disc_id, path))}
+    disc = str(validate_disc(disc_id, path))
     target = Path(root) / QUEUED_EXTRAS
-    target.parent.mkdir(parents=True, exist_ok=True)
-    # Closing the game ends this importer, which must not lose a disc queued before.
-    temporary = target.with_name(target.name + ".tmp")
-    temporary.write_text(json.dumps(queued) + "\n", encoding="utf-8", newline="\n")
-    os.replace(temporary, target)
+    with _queue_lock(root):
+        queued = {**_queued_extras(root), disc_id: disc}
+        # Closing the game ends this importer, which must not lose a disc queued before.
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=target.parent,
+                                         prefix=target.name, suffix=".tmp", delete=False) as temporary:
+            temporary.write(json.dumps(queued) + "\n")
+        try:
+            os.replace(temporary.name, target)
+        except BaseException:
+            os.unlink(temporary.name)
+            raise
     if disc_id == "doa4":
         return "Restart the game to add DOA4 costumes."
     retry_doa3_costumes(root)
@@ -1169,21 +1199,22 @@ def queue_extras(root, path):
 
 def import_queued_extras(root, run=subprocess.call):
     """Import what queue_extras noted, again if it is already there. Failures warn; the game still starts."""
-    queued = _queued_extras(root)
-    if not queued:
+    if not _queued_extras(root):
         return
     try:
-        if game_running(root):
-            print("The queued disc imports once every DOA2U window is closed.", flush=True)
-            return
-        # Once: a disc that fails must not hold up every start after this one.
-        (Path(root) / QUEUED_EXTRAS).unlink(missing_ok=True)
+        with _queue_lock(root):
+            queued = _queued_extras(root)
+            if game_running(root):
+                print("The queued disc imports once every DOA2U window is closed.", flush=True)
+                return
+            # Once: a disc that fails must not hold up every start after this one.
+            (Path(root) / QUEUED_EXTRAS).unlink(missing_ok=True)
     except OSError as error:
         print(f"Warning: the queued disc import was skipped ({error}); the game still plays.", flush=True)
         return
     discs = {disc_id: Path(path) for disc_id, path in queued.items() if probe_disc(path) == disc_id}
     for disc_id in queued.keys() - discs.keys():
-        print(f"Warning: the queued {disc_id.upper()} disc is gone; choose it again.", flush=True)
+        print(f"Warning: the queued {disc_id.upper()} disc is gone or damaged; choose it again.", flush=True)
     if not discs:
         return
     # Christie imports from both discs at once, so a queued DOA3 disc keeps the saved DOA4 one's throws.
