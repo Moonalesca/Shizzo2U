@@ -334,6 +334,9 @@ def rebuild_after_update(receipt_path):
         if subprocess.call(command + ["--update"], cwd=ROOT):
             raise ValueError(f"The build after the update to {version} failed. Choose or drop your Disc 2 ISO"
                              " in the launcher; if that fails too, report its last line")
+        if not current():  # the build finishes without DOA1U when only that game fails
+            raise ValueError(f"This game did not build in the update to {version}, so its old build was not started."
+                             " Report the build's warning")
 
 
 def _can_write_pending_mods(label):
