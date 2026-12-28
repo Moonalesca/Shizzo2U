@@ -160,6 +160,8 @@ bool recomp_christie_install(const char *files)
 
 bool recomp_christie_enabled(void) { return christie.enabled; }
 
+uint32_t recomp_christie_ko_replay_list(void) { return christie.enabled ? christie.assets.ko_replay_list : 0u; }
+
 bool recomp_christie_tag_costume(uint8_t character, uint8_t *costume)
 {
     if (!christie.enabled || character != CHRISTIE) return false;
@@ -703,6 +705,7 @@ void recomp_christie_install_assets(void)
     ChristieAssets *const a = &christie.assets;
     christie_records_init();
     a->collision_list = install_collisions();
+    a->ko_replay_list = recomp_runner_alloc(4u, 4u);
     static const uint32_t req_ch[3] = {0x2bcu, 0x2bdu, 0x2beu};
     static const uint32_t req_hc[3] = {0x2cbu, 0x2ccu, 0x2cdu};
     a->tag_patch_ch = install_tag_patch("tag_ch.mot", req_ch);
