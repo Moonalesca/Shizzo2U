@@ -200,8 +200,8 @@ def suit_pack():
                   ROOT / "recipes" / "doaxbv-suits.pack.gz")
     # Read before unpacking, so an archive replaced meanwhile is unpacked next time.
     stamp = packed.stat().st_mtime if packed.is_file() else None
-    # Some file systems store times in steps of two seconds.
-    if stamp is not None and (not pack.is_file() or abs(pack.stat().st_mtime - stamp) >= 2):
+    # Copying a time can round it off slightly.
+    if stamp is not None and (not pack.is_file() or abs(pack.stat().st_mtime - stamp) > 1):
         import gzip
         import tempfile
         pack.parent.mkdir(parents=True, exist_ok=True)
