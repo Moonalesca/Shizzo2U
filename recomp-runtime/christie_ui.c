@@ -38,6 +38,7 @@ extern void sub_0028B4C0(void);
 extern void sub_0028B590(void);
 extern void sub_0028B760(void);
 extern void sub_0028B8F0(void);
+extern void sub_0028CF30(void);
 extern void sub_0028D3C0(void);
 extern void sub_0028D580(void);
 extern void sub_0028D960(void);
@@ -783,6 +784,30 @@ static void cmd_list_match(void)
     else sub_0028B4C0();
 }
 
+/* DOA2U has no "While running" situation string (DOA3 sit 0x31). Swap Christie's
+   6-language label from command_list.bin over the "While crouching" row (0x3d2)
+   and pass sit 0x31 to sub_0028CF30 while her running Exercise header draws. */
+static void cmd_list_exercise_header(void)
+{
+    const uint32_t entry = *recomp_memory_u32(recomp_runtime.registers.esp + 4u);
+    const uint8_t side = *recomp_memory(SPARRING_EXERCISE_SIDE, 1u);
+    if (!christie.enabled || christie.assets.cmd_list_running_sit == 0u || entry == 0u ||
+        side >= 4u || *recomp_memory(SIDE_CHARACTER + side * SIDE_SIZE, 1u) != CHRISTIE ||
+        *recomp_memory_u32(entry + 8u) != CMD_LIST_SIT_RUNNING) {
+        sub_0028CF30();
+        return;
+    }
+    uint32_t *const sit = recomp_memory_u32(entry + 8u);
+    uint32_t *const row = recomp_memory_u32(LOCALIZED_TEXT_TABLE + CMD_LIST_CROUCH_TEXT_ID * CONTINUE_LANGS * 4u);
+    uint32_t saved_row[CONTINUE_LANGS];
+    memcpy(saved_row, row, sizeof saved_row);
+    memcpy(row, recomp_memory(christie.assets.cmd_list_running_sit, sizeof saved_row), sizeof saved_row);
+    *sit = CMD_LIST_SIT_CROUCH;
+    sub_0028CF30();
+    *sit = CMD_LIST_SIT_RUNNING;
+    memcpy(row, saved_row, sizeof saved_row);
+}
+
 static void cmd_list_sync(void) { cmd_list_for_side(sub_0028B3A0); }
 static void cmd_list_next_todo(void) { cmd_list_for_character(sub_0028B590); }
 static void cmd_list_next(void) { cmd_list_for_character(sub_0028B760); }
@@ -821,6 +846,7 @@ RecompFunction christie_lookup_ui(uint32_t guest_address)
     case CMD_LIST_NEXT_TODO: return cmd_list_next_todo;
     case CMD_LIST_NEXT: return cmd_list_next;
     case CMD_LIST_INPUT: return cmd_list_input;
+    case CMD_LIST_EXERCISE_HEADER: return cmd_list_exercise_header;
     case CMD_LIST_EXERCISE_HUD: return cmd_list_exercise_hud;
     case CMD_LIST_DRAW: return cmd_list_draw;
     case CMD_LIST_EXERCISE_DRAW: return cmd_list_exercise_draw;
