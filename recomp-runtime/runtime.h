@@ -146,9 +146,11 @@ void recomp_watchdog_start(void);
 #if defined(__GNUC__) || defined(__clang__)
 #define RECOMP_LIKELY(x) __builtin_expect(!!(x), 1)
 #define RECOMP_UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define RECOMP_ALWAYS_INLINE inline __attribute__((always_inline))
 #else
 #define RECOMP_LIKELY(x) (x)
 #define RECOMP_UNLIKELY(x) (x)
+#define RECOMP_ALWAYS_INLINE __forceinline
 #endif
 
 /* Guest RAM and the two windows that alias it: 128 MB, as on a development
@@ -173,8 +175,10 @@ _Static_assert(
    write; NULL otherwise. Owned by runtime.c. */
 extern uint8_t *recomp_fast_ram;
 /* Keep scalar and packed RAM accesses inline. The shared gate is disabled
-   for watches, access logging and pending device writes. */
-static inline uint8_t *recomp_memory_ram(uint32_t guest_address, size_t width)
+   for watches, access logging and pending device writes. Generated code builds
+   with -fno-inline-functions, where a plain inline made every access two calls;
+   inlining the accessors too gained no more and tripled the compile time. */
+static RECOMP_ALWAYS_INLINE uint8_t *recomp_memory_ram(uint32_t guest_address, size_t width)
 {
     const uint32_t offset = guest_address & (RECOMP_XBOX_RAM_SIZE - 1u);
 
@@ -319,8 +323,8 @@ void recomp_fpu_context_restore(const RecompFpuContext *context);
 size_t recomp_runtime_state_size(void);
 void recomp_runtime_state_save(void *state);
 void recomp_runtime_state_restore(const void *state);
-/* At a frame boundary only eax and esp are defined by the adapter; the other
-   registers and the FPU hold caller-saved scratch. */
+/* Compares the full saved CPU, x87, MMX, XMM, flag and dispatch state
+   bit-for-bit across SyncTest passes from a common baseline. */
 bool recomp_runtime_state_equal(const void *left, const void *right, size_t size);
 
 extern uint32_t recomp_last_dispatch_address;

@@ -26,6 +26,10 @@ bool recomp_christie_tag_costume(uint8_t character, uint8_t *costume);
    Random pick was restored so callers do not treat the restored fighter as the
    cancelled selection. */
 bool recomp_christie_cancel_confirmation(uint32_t record, RecompFunction original);
+/* Runs battle_select_next_opponent (0xcced0) with her among Time Attack's and
+   Tag Battle's opponents. It tail-jumps to each mode's picker, past the manual
+   lookup, and stage_select.c binds it, so that calls this. */
+void recomp_christie_select_opponent(void);
 /* A hash of her installed files, 0 without them: netplay pairs only games
    with the same import. */
 uint64_t recomp_christie_digest(void);

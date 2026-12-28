@@ -122,8 +122,12 @@ enum {
     STAT_INDEX = 0x006959c0u,        /* u8 per character: its profile record */
     FIRST_PAIR = 106u,               /* pair 105 is the disc's invalid sentinel */
     NO_RECORD = 15u,
-    AI_REPLY = 0x00013df0u,          /* reads g_cpu_ai_reply_move_by_stat (u16 per stat index) */
+    AI_REPLY = 0x000140d0u,          /* tail-jumps past the lookup to 0x13df0, which reads g_cpu_ai_reply_move_by_stat (u16 per stat index) */
     AI_COMEBACK = 0x000149a0u,       /* reads g_cpu_ai_comeback_move_by_stat, fastcall */
+    AI_NEUTRAL = 0x00018c50u,        /* tail-jumps past the lookup to 0x149a0 when the opponent is downed */
+    AI_OPPONENT = 0x007ca9d4u,       /* g_command_other_record */
+    MOTION_CLASS = 0x37u,            /* its motion class: 12 is downed */
+    CLASS_DOWNED = 12u,
     AI_REPLY_MOVES = 0x003c1a84u,
     AI_COMEBACK_MOVES = 0x003c1aa4u,
     AI_REPLY_MOVE = 0xdfu,           /* DOA3's 0xec and 0x192 for her, renumbered */
@@ -144,9 +148,7 @@ enum {
     GAME_DATA = 0x0087cfa8u,         /* g_profile_data pointer; single play counts at +0x2c68 */
     PLAY_COUNTS_OFFSET = 0x2c68u,
     SHUFFLE_OPPONENTS = 0x000c3f70u, /* battle_shuffle_opponent_list (Survival Single & Tag) */
-    TIME_ATTACK_SELECT = 0x000ca010u, /* battle_select_opponent_mode4 (Time Attack Single) */
-    TIME_ATTACK_TAG_SELECT = 0x000c7770u, /* battle_select_opponent_mode4_tag */
-    TAG_BATTLE_SELECT = 0x000c7410u, /* battle_select_opponent_mode7 */
+    BATTLE_MODE = 0x0087cfa0u,       /* g_battle_game_mode: 4 Time Attack, 7 Tag Battle */
     FIGHTER_COSTUME = 0x000c6b00u,   /* battle_get_fighter_costume(character, index) */
     TIME_ATTACK_POOL = 0x00692b94u,  /* 14 fighters + 0xff + 1 spare byte before 0x692ba4 */
     STAT_TO_CHAR = 0x006959dcu,      /* 15 characters in stat-index order */
@@ -322,6 +324,7 @@ enum {
     CHARGE_MOVE = 0x116u,
     CHARGE_CLASS = 13u,              /* 4P+K charge motion class (0xd) */
     CHARGE_STRIKE = 0x117u,
+    CHARGE_THROW = 0x16au,           /* where a 0.8.x import's end entry 0xd0 sends the charge */
     CONTINUE_LINE = 0x000c6750u,
     INTRO_MOVE = 0x00110b70u,
     FEMALE_TABLE = 0x006ac5d0u,

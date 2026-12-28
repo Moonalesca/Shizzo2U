@@ -205,7 +205,7 @@ void sub_00122FA0(void)
     recomp_runtime.registers.eax = stub_confirm_ret;
 }
 void sub_00025220(void) { stats_index = *b(STAT_INDEX + CHRISTIE); }
-void sub_00013DF0(void) { ai_index = *b(STAT_INDEX + CHRISTIE); }
+void sub_000140D0(void) { ai_index = *b(STAT_INDEX + CHRISTIE); }
 void sub_000BD120(void) { recomp_runtime.registers.eax = 0x2a0018u; }
 void sub_000BD240(void) { recomp_runtime.registers.eax = 0x2a0036u; }
 void sub_00110B70(void)
@@ -216,6 +216,7 @@ void sub_00110B70(void)
     recomp_runtime.registers.eax = self == BASS && *b(FEMALE_TABLE + opp) != 0u ? 0xdbu : 0xa7u;
 }
 void sub_000149A0(void) { ai_index = (uint8_t)(*b(STAT_INDEX + CHRISTIE) + 0x10u); }
+void sub_00018C50(void) { ai_index = (uint8_t)(*b(STAT_INDEX + CHRISTIE) + 0x20u); }
 void sub_00025450(void) { stats_index = *b(STAT_INDEX + CHRISTIE); }
 void sub_00025710(void) { stats_index = *b(STAT_INDEX + CHRISTIE); }
 void sub_00025850(void) { stats_index = *b(STAT_INDEX + CHRISTIE); }
@@ -248,16 +249,16 @@ void sub_000C8040(void)
     }
 }
 void sub_000C3F70(void) { ++shuffle_calls; }
-void sub_000CA010(void) { ++ta_calls; }
-void sub_000C7770(void)
+/* By game mode, as the game's tail jumps pick 0xca010, 0xc7770 or 0xc7410. */
+void sub_000CCED0(void)
 {
-    ++ta_tag_calls;
-    *b(0x008a3924u) = 0u;
-    for (unsigned i = 0u; i < 10u; ++i) *b(0x008a3a24u + i) = (uint8_t)i;
-}
-void sub_000C7410(void)
-{
-    ++tag_battle_calls;
+    const uint8_t mode = *b(BATTLE_MODE);
+    if (mode == 4u && *b(TAG_MATCH) == 0u) {
+        ++ta_calls;
+        return;
+    }
+    if (mode != 4u && mode != 7u) return;
+    ++*(mode == 7u ? &tag_battle_calls : &ta_tag_calls);
     *b(0x008a3924u) = 0u;
     for (unsigned i = 0u; i < 10u; ++i) *b(0x008a3a24u + i) = (uint8_t)i;
 }
@@ -304,9 +305,10 @@ void sub_0010F230(void) { ++turns; }
 unsigned own_move_tests;
 void sub_0001A5B0(void) { ++own_move_tests; }
 /* fighter_command_to_motion as entry 0xd0 of DOA2U's table has it: her move 0x16a, kind 1. */
+uint16_t end_entry_move = 0x16au;
 void sub_0010EFF0(void)
 {
-    *(uint16_t *)(void *)b(0x0087ae30u + 0x94u * argument(0u) + 0x32u) = 0x16au;
+    *(uint16_t *)(void *)b(0x0087ae30u + 0x94u * argument(0u) + 0x32u) = end_entry_move;
     recomp_runtime.registers.eax = 1u;
 }
 uint16_t ledge_try_seen, ledge_phase_seen, ledge_fall_seen;
