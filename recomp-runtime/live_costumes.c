@@ -395,7 +395,7 @@ static bool tell(const Peer *peer)
             now))
         return false;
     if (list_missing(peer, true, missing, sizeof missing, &on_disc)) {
-        snprintf(text, sizeof text, "Another player's %s differ from yours, so some show as stock outfits. "
+        snprintf(text, sizeof text, "Another player's %s differ from yours, so some show as stock outfits or can't be picked. "
             "Update the game and import the disc again on both PCs.", missing);
         if (!recomp_live_chat_notice(text, now)) return false;
     }
