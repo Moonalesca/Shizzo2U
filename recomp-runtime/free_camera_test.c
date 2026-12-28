@@ -635,11 +635,11 @@ static void suit_tests(void)
        must keep the HUD and suit browsing pinned to team 3 even after the pose
        clears and bank 2 stops remapping to 3. */
     memset(mock_fighter_bones, 0, sizeof mock_fighter_bones);
-    for (unsigned f = 0u; f < 4u; ++f) {
-        mock_fighter_bones[f][12] = 1.0f + (float)f;
-        mock_fighter_bones[f][13] = 1.0f;
-        mock_fighter_bones[f][15] = 1.0f;
-    }
+    /* Only physical fighter 2 has a valid hip matrix here, so the test must
+       select fighter 2 and route it through menu_bank_map[2] == 3. */
+    mock_fighter_bones[2][12] = 3.0f;
+    mock_fighter_bones[2][13] = 1.0f;
+    mock_fighter_bones[2][15] = 1.0f;
     menu_bank_map[0] = 0u;
     menu_bank_map[1] = 1u;
     menu_bank_map[2] = 3u;
@@ -677,6 +677,7 @@ static void suit_tests(void)
         mock_fighter_bones[f][12] = 0.0f;
         mock_fighter_bones[f][13] = 1.5f;
         mock_fighter_bones[f][14] = 4.0f;
+        mock_fighter_bones[f][15] = 1.0f;
     }
     menu_bank_map[3] = 1u;
     sample_pad(0x0004u, 0u, 0u);
