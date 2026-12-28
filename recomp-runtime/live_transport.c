@@ -2270,6 +2270,7 @@ static void live_recvfrom(void)
         kernel_return(6u, 0xffffffffu);
         return;
     }
+    recomp_live_game_datagram_clean_names(data, (size_t)size);
     const size_t copied = (size_t)size < length ? (size_t)size : length;
     if (copied != 0u) memcpy(recomp_memory(buffer, copied), data, copied);
     if (from != 0u) {

@@ -4,6 +4,7 @@
 
 #include <string.h>
 
+#include "netplay.h"
 #include "netplay_wire.h"
 
 /* What the game may receive (live_transport.h)
@@ -50,6 +51,41 @@ static bool game_players_ok(const uint8_t *datagram, size_t size, size_t count_a
             return false;
     }
     return true;
+}
+
+/* A player's gamertag (16 bytes) and the nickname the lobby and fights show
+   (16 units). A nickname that is not allowed online shows as the gamertag. */
+static void game_clean_player(uint8_t *tag, uint8_t *nickname)
+{
+    char shown[17] = {0};
+    memcpy(shown, tag, 16u);
+    if (recomp_netplay_name_banned(shown)) {
+        memset(tag, 0, 16u);
+        memcpy(tag, "PLAYER", 6u);
+    }
+    if (!recomp_netplay_wide_name_banned(nickname, 16u)) return;
+    memset(nickname, 0, 32u);
+    for (size_t i = 0u; i < 15u && tag[i] != 0u; ++i) nickname[2u * i] = tag[i];
+}
+
+void recomp_live_game_datagram_clean_names(uint8_t *datagram, size_t size)
+{
+    size_t players_at;
+    switch (datagram[2]) {
+    case 0u:
+    case 1u:
+        game_clean_player(datagram + 3u, datagram + 0x13u);
+        return;
+    case 21u:
+        game_clean_player(datagram + 0x0bu, datagram + 0x32u);
+        return;
+    case 2u: players_at = 0x39u; break;
+    case 10u: players_at = 8u; break;
+    case 12u: players_at = 0x20u; break;
+    default: return;
+    }
+    for (size_t slot = players_at; slot + GAME_PLAYER_BYTES <= size; slot += GAME_PLAYER_BYTES)
+        game_clean_player(datagram + slot + 0x2cu, datagram + slot + 0x3cu);
 }
 
 /* A type-16 record's size by subtype, as online_msg10_record_size (0x294bb0)
