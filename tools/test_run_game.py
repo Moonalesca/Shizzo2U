@@ -947,6 +947,30 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 sync_pending_doa3_costumes(disc)
                 self.assertEqual(call.call_count, 1)
 
+    def test_sync_pending_doa3_costumes_leaves_a_failed_queued_disc_alone(self):
+        import optional_discs
+        from test_optional_discs import make_doa3_iso
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "tools").mkdir(parents=True)
+            (root / "tools" / "import_doa3_costumes.py").write_text("# stub\n", encoding="utf-8")
+            disc = root / "private" / "play-disc"
+            (disc / "DOA2").mkdir(parents=True)
+            (disc / "DOA2" / "datahdd2.afs").write_bytes(b"AFS\0")
+            doa3 = root / "doa3.iso"
+            make_doa3_iso(doa3)
+            optional_discs.queue_extras(root, doa3)
+            with patch("run_game.ROOT", root), patch("run_game.subprocess.call", return_value=1) as call:
+                optional_discs.import_queued_extras(root, call)
+                self.assertEqual(call.call_count, 1)
+                for _start in range(2):
+                    sync_pending_doa3_costumes(disc)
+                self.assertEqual(call.call_count, 1)
+                # Choosing a disc again, here from the Jukebox, brings the import back.
+                optional_discs.retry_doa3_costumes(root)
+                sync_pending_doa3_costumes(disc)
+                self.assertEqual(call.call_count, 2)
+
     def test_sync_pending_doa4_extras_imports_from_remembered_disc_once(self):
         from optional_discs import _christie_identity
         from test_optional_discs import fake_doa4_costume_import, make_doa3_iso, make_doa4_iso
@@ -1134,6 +1158,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     patch("game_process.christie_install_lock", unavailable), \
                     patch("game_process.import_running", return_value=importing), \
                     patch("run_game.time.sleep") as sleep, \
+                    patch("optional_discs.import_queued_extras") as queued, \
                     patch("run_game.sync_pending_doa3_costumes") as doa3, \
                     patch("run_game.sync_pending_doa4_extras") as doa4, \
                     contextlib.redirect_stderr(io.StringIO()) as err:
@@ -1141,7 +1166,8 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     self.assertEqual(run(1), 0)
                 finally:
                     self.assertEqual(popen.call_count, 0 if importing else 1)
-                    doa3.assert_not_called()  # nothing is published without the lock
+                    queued.assert_not_called()  # nothing is published without the lock, and the queue stays
+                    doa3.assert_not_called()
                     doa4.assert_not_called()
                     self.assertLessEqual(sum(call.args[0] for call in sleep.call_args_list), 5)
             return err.getvalue()
@@ -1177,19 +1203,21 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
 
         with self.play_root() as (_root, _attempts, popen), \
                 patch("game_process.christie_install_lock", scanned), patch("run_game.time.sleep"), \
+                patch("optional_discs.import_queued_extras",
+                      side_effect=lambda _root: events.append(("queued", bool(held)))), \
                 patch("run_game.sync_pending_doa3_costumes"), \
                 patch("run_game.sync_pending_doa4_extras", side_effect=lambda _disc: events.append(("import", bool(held)))), \
                 contextlib.redirect_stderr(io.StringIO()) as err:
             popen.side_effect = lambda *_a, **_k: events.append(("spawn", bool(held))) or runner(0)
             self.assertEqual(run(1), 0)
         # The imports take the lock themselves, so Play must not hold it around them.
-        self.assertEqual(events, [("import", False), ("spawn", True)])
+        self.assertEqual(events, [("queued", False), ("import", False), ("spawn", True)])
         self.assertEqual(err.getvalue(), "")
 
     def test_overlapping_play_waits_for_the_first_ones_costumes(self):
         from test_optional_discs import fake_doa4_costume_import, make_doa4_iso
 
-        with self.play_root() as (root, attempts, popen):
+        with self.play_root() as (root, _attempts, popen):
             (root / "tools").mkdir()
             (root / "tools/import_doa4_costumes.py").write_text("# stub\n", encoding="utf-8")
             disc = root / "private/play-disc"
@@ -1210,13 +1238,15 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
 
             popen.side_effect = lambda *_a, **_k: events.append("spawn") or runner(0)
             plays = [threading.Thread(target=lambda: codes.append(run(1)), name=name) for name in ("first", "second")]
-            with patch("run_game.subprocess.call", side_effect=publish):
+            waiting = threading.Event()
+            with patch("run_game.subprocess.call", side_effect=publish), \
+                    patch("optional_discs.print", lambda *_a, **_k: waiting.set(), create=True):
                 try:
                     plays[0].start()
                     self.assertTrue(publishing.wait(timeout=10))
+                    waiting.clear()
                     plays[1].start()
-                    while attempts.get(timeout=10) != "second":
-                        pass
+                    self.assertTrue(waiting.wait(timeout=10))
                     plays[1].join(timeout=0.5)
                     self.assertEqual(events, ["publish"])
                 finally:
@@ -1227,6 +1257,74 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
             self.assertEqual(codes, [0, 0])
             # The second start finds the finished set, so it does not write mods/ again.
             self.assertEqual(events, ["publish", "published", "spawn", "spawn"])
+
+    def test_a_second_start_waits_for_a_queued_import(self):
+        import optional_discs
+        from test_optional_discs import make_doa3_iso, make_doa4_iso
+
+        with self.play_root() as (root, _attempts, popen):
+            # Christie's importer takes the install lock only to write, so that lock alone lets a second start by.
+            (root / "tools").mkdir()
+            (root / "tools/import_christie.py").write_text("# stub\n", encoding="utf-8")
+            (root / "private/play-disc").mkdir()
+            (root / "private/play-disc/game.input").write_bytes(b"synthetic input")
+            christie = root / "private/christie"
+            christie.mkdir()
+            for name in ("christie.bin", "voice.afs", "cos00.cat", "cos00.xpr"):
+                (christie / name).write_bytes(b"data")
+            make_doa3_iso(root / "doa3.iso")
+            make_doa4_iso(root / "doa4.iso")
+            (root / "private/launcher.json").write_text(json.dumps({"doa3_source": str(root / "doa3.iso")}))
+            optional_discs.queue_extras(root, root / "doa4.iso")
+            importing, release, waiting = threading.Event(), threading.Event(), threading.Event()
+            events, codes, lines = [], [], []
+
+            def convert(_cmd):
+                events.append("import")
+                importing.set()
+                release.wait(timeout=30)
+                (christie / "edges.bin").write_bytes(b"edges")
+                events.append("imported")
+                return 0
+
+            def printed(line, **_kwargs):
+                lines.append(line)
+                if line.startswith("Waiting for another start"):
+                    waiting.set()
+
+            def spawn(*_args, **_kwargs):
+                events.append("spawn")
+                child = runner(0)
+
+                def play(timeout=None):
+                    # A game that runs holds up no other start.
+                    with optional_discs.start_lock(root):
+                        return 0
+
+                child.wait.side_effect = play
+                return child
+
+            popen.side_effect = spawn
+            plays = [threading.Thread(target=lambda: codes.append(run(1))) for _ in range(2)]
+            with patch("optional_discs._doa3_supports_christie", return_value=True), \
+                    patch("optional_discs.import_queued_extras.__defaults__", (convert,)), \
+                    patch("optional_discs.print", printed, create=True):
+                try:
+                    plays[0].start()
+                    self.assertTrue(importing.wait(timeout=10))
+                    plays[1].start()
+                    self.assertTrue(waiting.wait(timeout=10), "the second start did not wait")
+                    plays[1].join(timeout=0.5)
+                    self.assertEqual(events, ["import"])
+                    self.assertEqual(sum(line.startswith("Waiting") for line in lines), 1)
+                finally:
+                    release.set()
+                    for play in plays:
+                        if play.ident is not None:
+                            play.join(timeout=30)
+            self.assertEqual(codes, [0, 0])
+            self.assertEqual(events, ["import", "imported", "spawn", "spawn"])
+            self.assertFalse((root / optional_discs.QUEUED_EXTRAS).exists())
 
     def test_launcher_without_a_build_asks_for_the_iso(self):
         with tempfile.TemporaryDirectory() as folder:

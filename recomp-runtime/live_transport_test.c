@@ -371,6 +371,15 @@ static uint32_t net_ina(uint32_t number)
     return value;
 }
 
+static unsigned content_count;
+static size_t content_size;
+static void take_content(uint32_t virtual_ina, const uint8_t *data, size_t size)
+{
+    (void)virtual_ina;
+    if (data[0] == 0x5au) ++content_count;
+    content_size = size;
+}
+
 /* The guest datagram a second runner's transport would put on the wire. */
 static size_t guest_wire(uint8_t *out, uint32_t virtual_ina, uint16_t port, const uint8_t *data, size_t size)
 {
@@ -907,6 +916,23 @@ int main(void)
             qos[0].state == RECOMP_LIVE_QOS_ANSWERED && qos_done && qos[0].probes_sent == 5u &&
             qos[0].probes_received == 5u && qos[0].rtt_min_ms == 50u && qos[0].rtt_med_ms == 50u);
         recomp_live_transport_qos_stop(0u);
+    }
+
+    /* --- installed content (kind 4, first byte 2) --- */
+    {
+        uint8_t body[1u + RECOMP_LIVE_CONTENT_BYTES + 1u] = {2u, 0x5au};
+        recomp_live_transport_set_content_handler(take_content);
+        size = (int)guest_wire(packet, ina_b, port_1000, body, sizeof body - 1u);
+        packet[4] = 4u;
+        send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+        recomp_live_transport_pump(netplay_now_ms());
+        check("a full content datagram arrives", content_count == 1u && content_size == RECOMP_LIVE_CONTENT_BYTES);
+        size = (int)guest_wire(packet, ina_b, port_1000, body, sizeof body);
+        packet[4] = 4u;
+        send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+        recomp_live_transport_pump(netplay_now_ms());
+        check("a longer one than a runner sends is dropped", content_count == 1u);
+        recomp_live_transport_set_content_handler(NULL);
     }
 
     /* --- host Opus voice (kind 4) beside the game's own (type 7) --- */

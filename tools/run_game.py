@@ -370,7 +370,7 @@ def sync_pending_doa3_costumes(disc):
     if resolve_disc_file(disc, "DOA2/datahdd2.afs") is None:
         return
     saved = optional_discs.remembered_discs(ROOT, needed=("doa3",)).get("doa3")
-    if saved is None:
+    if saved is None or optional_discs.doa3_costumes_failed(ROOT, saved):
         return
     if not _can_write_pending_mods("DOA3 costumes"):
         return
@@ -470,6 +470,7 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
     # The Jukebox page's IMPORT DISC runs the launcher's importer with this Python.
     env["RECOMP_PYTHON"] = sys.executable
     env["RECOMP_SOUNDTRACK_IMPORT"] = str(ROOT / "tools/import_soundtrack.py")
+    env["RECOMP_EXTRAS_IMPORT"] = str(ROOT / "tools/optional_discs.py")
     # The Jukebox reads the player's own MP3/WAV/FLAC files from user_music/.
     env.setdefault("RECOMP_USER_MUSIC", str(ROOT / "user_music"))
     # Both presenters keep compiled draw shaders here and load them at the next start.
@@ -556,14 +557,19 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
             code = RELAUNCH
             # The game's soft reset relaunches its own XBE; a fresh runner is that cold boot.
             while code == RELAUNCH:
-                lock_error = None
-                if not isolated:
-                    with contextlib.ExitStack() as tried:  # the imports below take the lock themselves
-                        lock_error = _take_install_lock(tried)
-                    if lock_error is None:
-                        sync_pending_doa3_costumes(disc)
-                        sync_pending_doa4_extras(disc)
                 with contextlib.ExitStack() as launch_lock:
+                    try:
+                        launch_lock.enter_context(optional_discs.start_lock(ROOT))
+                    except OSError as error:
+                        print(f"Start lock skipped: {error}; the game still plays.", file=sys.stderr, flush=True)
+                    lock_error = None
+                    if not isolated:
+                        with contextlib.ExitStack() as tried:  # the imports below take the lock themselves
+                            lock_error = _take_install_lock(tried)
+                        if lock_error is None:
+                            optional_discs.import_queued_extras(ROOT)
+                            sync_pending_doa3_costumes(disc)
+                            sync_pending_doa4_extras(disc)
                     lock_error = lock_error or _take_install_lock(launch_lock)
                     if lock_error is not None:
                         import game_process

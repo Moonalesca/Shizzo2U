@@ -1335,6 +1335,34 @@ static void test_fight_pair_lockstep(void)
     CHECK(opponent == other_ina);
 }
 
+/* A spectator's view of the same two. */
+static void test_fighters(void)
+{
+    const uint64_t first = 0x0009000000000001ull, second = 0x0009000000000002ull;
+    const uint32_t first_ina = ina(10u, 0u, 0u, 1u), second_ina = ina(10u, 0u, 0u, 2u);
+    uint32_t pair[2] = {0u, 0u};
+
+    reset_guest();
+    set_member(RECORD_A, first, first_ina, false);
+    set_member(RECORD_B, second, second_ina, false);
+    set_slots(RECORD_A, RECORD_B);
+    set_slot_count(2u);
+    CHECK(recomp_game_live_fighters(pair) && pair[0] == first_ina && pair[1] == second_ina);
+    /* Slot 1 keeps the record of a player who left. */
+    set_slot_count(1u);
+    CHECK(!recomp_game_live_fighters(pair));
+
+    set_slot_count(2u);
+    set_lockstep_pair(second, first);
+    CHECK(recomp_game_live_fighters(pair) && pair[0] == first_ina && pair[1] == second_ina);
+    /* No participant yet, though a record has no XUID either. */
+    set_member(RECORD_B, 0u, second_ina, false);
+    set_lockstep_pair(0u, first);
+    CHECK(!recomp_game_live_fighters(pair));
+    set_lockstep_pair(first, 0u);
+    CHECK(!recomp_game_live_fighters(pair));
+}
+
 static void test_round_start(void)
 {
     const uint64_t me = 0x0009000000000001ull, other = 0x0009000000000002ull;
@@ -1553,6 +1581,7 @@ int main(void)
     test_stop_lockstep();
     test_fight_pair();
     test_fight_pair_lockstep();
+    test_fighters();
     test_round_start();
     if (failures != 0) {
         fprintf(stderr, "live_fight_test: %d failure(s)\n", failures);

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "extra_costumes.h"
 #include "big_xpr.h"
+#include "christie.h"
 #include "kernel_abi.h"
 #include "mod_loader.h"
 #include "runner_assets.h"
@@ -73,6 +74,11 @@ uint32_t recomp_runner_alloc(uint32_t size, uint32_t alignment)
     return at;
 }
 void recomp_stop(int code, const char *format, ...) { fprintf(stderr, "%s\n", format); exit(code); }
+void sub_0005C240(void) /* a stock CAT that blends both joints */
+{
+    *recomp_memory_u32(0x00850710u + 4u * kernel_arg(1u)) = 0x0101u;
+    kernel_return_caller_cleanup(0u);
+}
 void sub_000C5490(void) { ++stub_native_match_calls; kernel_return_caller_cleanup(0u); }
 void sub_000D8F00(void)
 {
@@ -254,6 +260,25 @@ const char *recomp_mod_replacement(const char *key)
     return NULL;
 }
 
+uint64_t recomp_mod_replacement_hash(const char *key)
+{
+    const char *path = recomp_mod_replacement(key);
+    uint64_t hash = 7u;
+    for (; path != NULL && *path != '\0'; ++path) hash = hash * 31u + (uint8_t)*path;
+    return hash;
+}
+/* Zack's replaced Cos. 3 (r02) has bones of its own, as Christie's outfits do, the last two others. */
+uint32_t recomp_mod_cat_bones(const char *path)
+{
+    if (strncmp(path, "christie", 8u) == 0) return path[8] < '3' ? 60u : 61u;
+    return path == test_paths[3] ? 5u : 0u;
+}
+uint32_t recomp_mod_cat_blends(const char *path) { return path != NULL ? 0x0202u : 0u; }
+bool recomp_christie_cat(unsigned costume, char *path, size_t size)
+{
+    return costume < 5u && snprintf(path, size, "christie%u", costume) < (int)size;
+}
+
 static void put32(uint8_t *p, uint32_t v)
 {
     p[0] = (uint8_t)v; p[1] = (uint8_t)(v >> 8); p[2] = (uint8_t)(v >> 16); p[3] = (uint8_t)(v >> 24);
@@ -287,6 +312,183 @@ static uint32_t call(uint32_t address, uint32_t arg1, uint32_t arg2, uint32_t ar
     fn();
     CHECK(recomp_runtime.registers.esp == STACK + 4u);
     return recomp_runtime.registers.eax;
+}
+
+static bool taken(uint32_t state, unsigned side, unsigned group)
+{
+    ram[state + 0x18u] = (uint8_t)side;
+    recomp_runtime.registers.edi = state;
+    stub_native_taken_calls = 0u;
+    const bool skipped = call(0x121300u, group, 0u, 0u) == 1u;
+    return skipped && stub_native_taken_calls == 0u; /* skipped for want of the outfit */
+}
+
+/* Whether an outfit only the other player has is in the list. */
+static bool offered(unsigned character, uint8_t group, uint32_t bones)
+{
+    const RecompCostumeUnit unit = {.hash = 21u, .character = (uint8_t)character, .group = group, .variants = 1u, .bones = bones};
+    recomp_extra_costumes_share(&(RecompCostumeShare){.units = {NULL, &unit}, .count = {0u, 1u}, .christie = character == 20u});
+    RecompCostumePin pin;
+    return recomp_extra_costumes_pin(character, RECOMP_EXTRA_COSTUME_FIRST, &pin) && pin.unit.hash == 21u;
+}
+
+/* Two players with different outfits: the same list on both machines, each
+   side picking only its own player's, and stock files for what is missing.
+   Kasumi here has 00 (3 hairstyles) and 03 (5 colors). */
+static void test_share(void)
+{
+    enum { STATE = 0x700u, KEEP = 0x8a3facu, BANK = 0x8a3f92u, LIST = 64u };
+    const uint32_t own_ids = WORD(IDS_AT);
+    char own_stems[RECOMP_EXTRA_COSTUME_SLOTS][20] = {{0}};
+    for (unsigned i = 0u; i < RECOMP_EXTRA_COSTUME_SLOTS; ++i) {
+        const char *stem = recomp_extra_costume_stem(CHARACTER, RECOMP_EXTRA_COSTUME_FIRST + i);
+        if (stem != NULL) snprintf(own_stems[i], sizeof own_stems[i], "%s", stem);
+    }
+    const RecompCostumeUnit *mine;
+    const unsigned count = recomp_extra_costumes_units(&mine);
+    CHECK(count == 3u);
+    const RecompCostumeUnit *shared = NULL;
+    for (unsigned i = 0u; i < count; ++i)
+        if (mine[i].character == CHARACTER && mine[i].variants == 5u) shared = &mine[i];
+    CHECK(shared != NULL && shared->group == RECOMP_COSTUME_STANDALONE && shared->hairs == 0u);
+    if (shared == NULL) return;
+    const RecompCostumeUnit theirs[] = {
+        *shared,
+        {.hash = 11u, .character = CHARACTER, .group = RECOMP_COSTUME_STANDALONE, .variants = 1u},
+        {.hash = 12u, .character = CHARACTER, .group = 2u, .variants = 1u, .hairs = 1u},   /* 2 hairstyles on Cos. 3 */
+        {.hash = 13u, .character = CHARACTER, .group = RECOMP_COSTUME_STANDALONE, .variants = 1u, .bones = 5u},
+        {.hash = 14u, .character = 20u, .group = RECOMP_COSTUME_STANDALONE, .variants = 1u},
+        {.hash = 15u, .character = 99u, .group = RECOMP_COSTUME_STANDALONE, .variants = 1u},
+        {.hash = 16u, .character = CHARACTER, .group = 21u, .variants = 1u},               /* no such line */
+        {.hash = 17u, .character = CHARACTER, .group = RECOMP_COSTUME_STANDALONE, .variants = 200u},
+    };
+    enum { THEIRS = sizeof theirs / sizeof theirs[0] };
+    uint8_t ids[2][LIST];
+    unlocked = 20u;
+    memset(ram + 0x00df5898u, 0xff, 14u);
+    ram[0x00df5d00u] = CHARACTER; ram[0x00df5d04u] = 83u;   /* the last pick: 03's first color */
+    ram[KEEP] = 0xffu; ram[KEEP + 2u] = CHARACTER; ram[KEEP + 3u] = 83u;
+    ram[KEEP + 5u] = CHARACTER; ram[KEEP + 6u] = 20u;
+    ram[BANK] = 0u; ram[BANK + 2u] = CHARACTER; ram[BANK + 3u] = 83u; /* a load under way */
+    for (int local = 0; local < 2; ++local) {
+        /* This machine, then the other's view of the same two lists. */
+        const RecompCostumeShare share = {.units = {mine, theirs}, .count = {count, THEIRS}, .local = local};
+        recomp_extra_costumes_share(&share);
+        /* 20 stock lines, then 00, 03 and the other player's own line. */
+        CHECK(call(0x11e410u, CHARACTER, 0u, 0u) == 23u && ram[COUNT_AT] == 21u + 8u + 3u);
+        memcpy(ids[local], ram + WORD(IDS_AT), LIST);
+        CHECK(ram[WORD(WIDTHS_AT) + 2u] == 3u && ram[WORD(WIDTHS_AT) + 22u] == 1u);
+        const uint8_t line = 22u;
+        stub_p0_side = 0u; stub_local_slot = 1u; /* this player on side 0 */
+        ram[STATE + 0x12u] = CHARACTER;
+        CHECK(taken(STATE, local == 0 ? 0u : 1u, line) && !taken(STATE, local == 0 ? 1u : 0u, line));
+        CHECK(taken(STATE, local == 0 ? 1u : 0u, 20u) && !taken(STATE, local == 0 ? 0u : 1u, 20u)); /* 00 */
+        CHECK(!taken(STATE, 0u, 21u) && !taken(STATE, 1u, 21u)); /* 03, which both have */
+        /* Their outfits have no file here: a new line shows the first stock one, a stock line its own. */
+        const uint32_t pairs = WORD(PAIRS_AT);
+        uint8_t group = 0u, col = 0u;
+        CHECK(recomp_extra_costume_position(CHARACTER, ram[WORD(IDS_AT) + 4u], 20u, &group, &col) && group == 2u);
+        const uint8_t alone = ram[WORD(IDS_AT) + ram[COUNT_AT] - 1u], joined = ram[WORD(IDS_AT) + 4u];
+        CHECK(alone >= 80u && WORD(pairs + alone * 4u) == WORD(PAIRS + ram[IDS] * 4u));
+        CHECK(joined >= 80u && WORD(pairs + joined * 4u) == WORD(PAIRS + ram[IDS + 3u] * 4u));
+        CHECK(WORD(pairs + 127u * 4u) == WORD(PAIRS + ram[IDS] * 4u)); /* an ID nobody has */
+        /* Its stand-in's joints match the outfit's own on the other machine; others keep theirs. */
+        const uint8_t both = ram[0x00df5d04u];
+        (void)call(0x5c240u, 1u, CHARACTER, alone);
+        CHECK(WORD(0x00850714u) == 0u);
+        (void)call(0x5c240u, 1u, CHARACTER, both);
+        CHECK(both >= 80u && WORD(0x00850714u) == 0x0101u);
+        (void)call(0x5c240u, 1u, CHARACTER, 3u);
+        CHECK(WORD(0x00850714u) == 0x0101u);
+    }
+    CHECK(memcmp(ids[0], ids[1], LIST) == 0);
+    /* 03 kept its files, and the pick, but a loaded model by its old ID is forgotten if the ID moved. */
+    uint8_t group = 0u, col = 0u;
+    const uint8_t pick = ram[0x00df5d04u];
+    CHECK(recomp_extra_costume_position(CHARACTER, pick, 20u, &group, &col) && group == 21u && col == 0u);
+    CHECK(ram[KEEP + 3u] == (pick == 83u ? 83u : 0xfeu) && ram[KEEP + 6u] == 20u && ram[BANK + 3u] == 83u);
+    /* A DOA TV viewer: only the named outfit, at the fighters' ID. */
+    RecompCostumePin pin;
+    CHECK(recomp_extra_costumes_pin(CHARACTER, pick, &pin) && pin.unit.hash == shared->hash);
+    CHECK(!recomp_extra_costumes_pin(CHARACTER, 3u, &pin));
+    CHECK(recomp_extra_costumes_pin(CHARACTER, pick, &pin) && pin.id == pick && pin.blends == 0x0202u);
+    const uint32_t shared_pair = WORD(WORD(PAIRS_AT) + pick * 4u);
+    pin.first = 40u;
+    pin.id = 120u;
+    RecompCostumePin pins[3] = {pin, {.unit = {.character = CHARACTER, .group = 2u, .variants = 1u}, .first = 47u, .id = 127u}, pin};
+    pins[2].id = 122u; /* the other fighter in the same outfit's third color */
+    pins[2].blends = 0x0303u;
+    recomp_extra_costumes_show_pins(pins, 3u, false);
+    /* The fight's joint blending, though this viewer's own files ask for another. */
+    (void)call(0x5c240u, 1u, CHARACTER, 120u);
+    CHECK(WORD(0x00850714u) == 0x0202u);
+    (void)call(0x5c240u, 1u, CHARACTER, 122u);
+    CHECK(WORD(0x00850714u) == 0x0303u);
+    ram[KEEP + 2u] = CHARACTER; ram[KEEP + 3u] = 120u;
+    pins[0].blends = 0u; /* one fighter lacked it, so both dropped it */
+    recomp_extra_costumes_show_pins(pins, 3u, false);
+    CHECK(ram[KEEP + 3u] == 0xfeu); /* the model loaded with the old blending */
+    (void)call(0x5c240u, 1u, CHARACTER, 120u);
+    CHECK(WORD(0x00850714u) == 0u);
+    pins[1].id = 126u; /* not one of its IDs */
+    recomp_extra_costumes_show_pins(pins + 1, 1u, false);
+    CHECK(call(0x11e490u, CHARACTER, 127u, 0x90u) != 2u);
+    pins[1].id = 127u;
+    recomp_extra_costumes_show_pins(pins, 3u, false);
+    CHECK(WORD(WORD(PAIRS_AT) + (80u + 40u) * 4u) == shared_pair);
+    CHECK(call(0x11e490u, CHARACTER, 127u, 0x90u) == 2u && call(0x11e490u, CHARACTER, 120u, 0x90u) == 20u);
+    /* A spectator in the room without an outfit both fighters have: their joint blending on its
+       stand-in, and its own files' where it has them. */
+    const uint32_t *own_blends;
+    CHECK(recomp_extra_costumes_blends(&own_blends) == 10u && own_blends[0] == 0x0202u && own_blends[9] == 0x0202u);
+    const uint32_t blends[RECOMP_COSTUME_IDS] = {[0] = 0x0404u, [5] = 0x0303u, [6] = 0x0505u}; /* 03's five, then theirs[1], theirs[2] */
+    RecompCostumeShare watched = {.units = {theirs, theirs}, .count = {THEIRS, THEIRS}, .local = -1, .blends = blends};
+    recomp_extra_costumes_share(&watched);
+    CHECK(recomp_extra_costumes_pin(CHARACTER, 85u, &pin) && pin.unit.hash == 11u && pin.blends == 0x0303u);
+    (void)call(0x5c240u, 1u, CHARACTER, 85u);
+    CHECK(WORD(0x00850714u) == 0x0303u);
+    (void)call(0x5c240u, 1u, CHARACTER, 86u);
+    CHECK(WORD(0x00850714u) == 0x0505u);
+    (void)call(0x5c240u, 1u, CHARACTER, 80u);
+    CHECK(WORD(0x00850714u) == 0x0101u);
+    ram[KEEP + 2u] = CHARACTER; ram[KEEP + 3u] = 85u;
+    watched.blends = NULL; /* not here yet */
+    recomp_extra_costumes_share(&watched);
+    CHECK(ram[KEEP + 3u] == 0xfeu);
+    (void)call(0x5c240u, 1u, CHARACTER, 85u);
+    CHECK(WORD(0x00850714u) == 0u);
+    /* An outfit only one of them has goes without for all three. */
+    watched.blends = blends;
+    watched.count[1] = 1u;
+    recomp_extra_costumes_share(&watched);
+    (void)call(0x5c240u, 1u, CHARACTER, 85u);
+    CHECK(WORD(0x00850714u) == 0u);
+    /* An outfit the other player lacks needs its stand-in's bones: a replaced stock outfit's
+       are the replacement's (r02 on Cos. 3), and the first outfit stands in for a new line. */
+    CHECK(offered(0u, 2u, 5u) && !offered(0u, 2u, 0u));
+    CHECK(offered(0u, 3u, 0u) && !offered(0u, 3u, 5u));
+    CHECK(offered(0u, RECOMP_COSTUME_STANDALONE, 0u) && !offered(0u, RECOMP_COSTUME_STANDALONE, 5u));
+    /* One both fighters have, but not this spectator, is in their list whatever its bones; the
+       fight is watchable only when the stand-in has the same. */
+    watched.count[1] = THEIRS;
+    recomp_extra_costumes_share(&watched);
+    CHECK(recomp_extra_costumes_pin(CHARACTER, 88u, &pin) && pin.unit.hash == 13u);
+    CHECK(!recomp_extra_costumes_watchable(&pin.unit) && recomp_extra_costumes_watchable(&theirs[1]));
+    CHECK(!recomp_extra_costumes_watchable(&theirs[5]) && !recomp_extra_costumes_watchable(&theirs[6]));
+    RecompCostumeUnit owned = *shared;
+    owned.bones = 5u;
+    CHECK(recomp_extra_costumes_watchable(&owned)); /* this player has the files */
+    /* Nothing shared: the game's own lists. */
+    recomp_extra_costumes_share(&(RecompCostumeShare){.local = -1});
+    CHECK(WORD(IDS_AT) == IDS && WORD(WIDTHS_AT) == WIDTHS && ram[COUNT_AT] == 21u);
+    CHECK(ram[0x00df5d04u] < 80u);
+    recomp_extra_costumes_unshare(false);
+    CHECK(WORD(IDS_AT) == own_ids && ram[COUNT_AT] == 29u && !taken(STATE, 1u, 20u));
+    /* Every ID is the outfit it was: costume_picture.cpp keeps pictures by ID for the whole run. */
+    for (unsigned i = 0u; i < RECOMP_EXTRA_COSTUME_SLOTS; ++i) {
+        const char *stem = recomp_extra_costume_stem(CHARACTER, RECOMP_EXTRA_COSTUME_FIRST + i);
+        CHECK(strcmp(stem != NULL ? stem : "", own_stems[i]) == 0);
+    }
 }
 
 int main(void)
@@ -730,6 +932,8 @@ int main(void)
     WORD(STACK) = 0u;
     unlocked = 20u;
 
+    test_share();
+
     /* With mods disabled, retail Zack (8 stock groups matching stock_merges) must
        stay untouched on the stock tables rather than folding down to 6 rows. */
     WORD(IDS_AT) = IDS; WORD(WIDTHS_AT) = WIDTHS; WORD(PAIRS_AT) = PAIRS; WORD(VALUES_AT) = VALUES; ram[COUNT_AT] = 21u;
@@ -738,7 +942,7 @@ int main(void)
     mods = false;
     recomp_extra_costumes_install();
     recomp_extra_costumes_set_online(false);
-    CHECK(recomp_extra_costumes_lookup_manual(0x11e410u) == NULL);
+    CHECK(call(0x11e410u, 0u, 0u, 0u) == unlocked);
     CHECK(WORD(IDS_AT) == IDS && WORD(0x6e0fa0u) == ZACK_WIDTHS && ram[0x6e0f08u] == 8u);
     /* Saved stock identity "s:5" still resolves to native stock group 5, col 0 once unmodded. */
     CHECK(recomp_extra_costume_resolve_stock(0u, 5u, 8u, &g_pos, &c_pos) == 1 && g_pos == 5u && c_pos == 0u);
@@ -765,6 +969,10 @@ int main(void)
     christie_mods = true;
     recomp_extra_costumes_install();
     recomp_extra_costumes_set_online(false);
+    /* Each of Christie's stand-ins has her bones, and not all hers are the same. */
+    CHECK(offered(20u, 1u, 60u) && !offered(20u, 1u, 61u) && offered(20u, 3u, 61u) && !offered(20u, 3u, 60u));
+    CHECK(offered(20u, RECOMP_COSTUME_STANDALONE, 60u) && !offered(20u, RECOMP_COSTUME_STANDALONE, 0u));
+    recomp_extra_costumes_unshare(true);
     /* Chained unlocked_groups_with_base: 5 Christie base + 2 extra = 7 offline, 5 online. */
     recomp_runtime.registers.esp = 0x2000u;
     WORD(0x2004u) = 20u;
@@ -926,6 +1134,23 @@ int main(void)
         CHECK(recomp_extra_costumes_list_entries(5u, 0u, list, 32u) == 6u);
         CHECK(list[3].source == RECOMP_COSTUME_SOURCE_DOA4 && strstr(list[3].label, "kas06") != NULL);
         CHECK(list[4].source == RECOMP_COSTUME_SOURCE_DOA1U && strstr(list[4].label, "tra00") != NULL);
+        {
+            /* Online, the same files are one outfit, whichever importer or mod each player has them from. */
+            const RecompCostumeUnit *units, *doa1u = NULL;
+            const unsigned unit_count = recomp_extra_costumes_units(&units);
+            for (unsigned i = 0u; i < unit_count; ++i)
+                if (units[i].source == RECOMP_COSTUME_SOURCE_DOA1U) doa1u = &units[i];
+            CHECK(doa1u != NULL);
+            if (doa1u != NULL) {
+                RecompCostumeUnit theirs = *doa1u;
+                RecompCostumePin pin;
+                theirs.source = RECOMP_COSTUME_SOURCE_UNKNOWN;
+                recomp_extra_costumes_share(&(RecompCostumeShare){.units = {doa1u, &theirs}, .count = {1u, 1u}});
+                CHECK(recomp_extra_costumes_pin(5u, RECOMP_EXTRA_COSTUME_FIRST, &pin) && pin.unit.hash == doa1u->hash);
+                CHECK(!recomp_extra_costumes_pin(5u, RECOMP_EXTRA_COSTUME_FIRST + 1u, &pin));
+                recomp_extra_costumes_unshare(false);
+            }
+        }
 
         /* Live preview switch updates record group and calls DOA2U preview loaders. */
         const uint32_t st = 0x00df56b0u;

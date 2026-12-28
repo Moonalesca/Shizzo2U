@@ -81,6 +81,26 @@ int main(void)
     /* Auto-fade after RECOMP_LIVE_CHAT_FADE_MS when not typing. */
     check("faded after window", !recomp_live_chat_should_draw(1250u + RECOMP_LIVE_CHAT_FADE_MS));
 
+    /* The same notice again keeps the one line up. */
+    check("notice shown", recomp_live_chat_notice("Costumes differ", 15000u) && recomp_live_chat_notice("Costumes differ", 19000u));
+    check("notice refreshed, not repeated", recomp_live_chat_snapshot(&snap, 19000u) && snap.count == 1u &&
+        strcmp(snap.messages[0].text, "Costumes differ") == 0 && recomp_live_chat_should_draw(28000u));
+
+    /* The renderer draws the last few messages: a notice said again moves behind newer chat,
+       and stays one message in a full, wrapped history too. */
+    recomp_live_chat_set_session(kid_b, false);
+    for (unsigned i = 0u; i < RECOMP_LIVE_CHAT_HISTORY + 5u; ++i) {
+        char line[16];
+        snprintf(line, sizeof line, "line %u", i);
+        if (i == 10u) (void)recomp_live_chat_notice("Costumes differ", 19000u);
+        recomp_live_chat_receive(kid_b, 43u, "Kasumi", line, 19000u);
+    }
+    check("notice moves to the end", recomp_live_chat_notice("Costumes differ", 19100u) &&
+        recomp_live_chat_snapshot(&snap, 19100u) && snap.count == RECOMP_LIVE_CHAT_HISTORY &&
+        strcmp(snap.messages[snap.count - 1u].text, "Costumes differ") == 0 &&
+        strcmp(snap.messages[snap.count - 2u].text, "line 28") == 0 && strcmp(snap.messages[0].text, "line 6") == 0);
+    recomp_live_chat_set_session(kid_a, false);
+
     /* F8 hides and unhides chat, including cancelling an open input box. */
     recomp_live_chat_receive(kid_a, 43u, "Kasumi", "rematch?", 20000u);
     check("visible before hide", recomp_live_chat_should_draw(20050u));
@@ -93,6 +113,21 @@ int main(void)
     recomp_live_chat_tick(20070u, false, false);
     recomp_live_chat_tick(20080u, false, true);
     check("shown after second F8", recomp_live_chat_should_draw(20080u));
+
+    /* A notice nobody can see yet is kept, once, but says it was not shown. */
+    recomp_live_chat_tick(20081u, false, false);
+    recomp_live_chat_tick(20082u, false, true);
+    check("hidden notice not shown", !recomp_live_chat_notice("Christie differs", 20083u));
+    recomp_live_chat_receive(kid_a, 43u, "Kasumi", "ready?", 20084u);
+    check("still hidden", !recomp_live_chat_notice("Christie differs", 40000u));
+    recomp_live_chat_tick(40001u, false, false);
+    recomp_live_chat_tick(40002u, false, true);
+    check("notice up once chat is back", recomp_live_chat_notice("Christie differs", 40003u) &&
+        recomp_live_chat_snapshot(&snap, 40003u) && snap.count == 1u && strcmp(snap.messages[0].text, "Christie differs") == 0);
+    recomp_live_chat_tick(40004u, false, false);
+    recomp_live_chat_set_placement(RECOMP_LIVE_CHAT_OFF);
+    check("notice with Text Chat off not shown", !recomp_live_chat_notice("Christie differs", 40005u));
+    recomp_live_chat_set_placement(RECOMP_LIVE_CHAT_LEFT);
 
     /* Switch to a TV channel, then tune away while typing. */
     recomp_live_chat_set_session(kid_b, true);

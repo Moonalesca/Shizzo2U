@@ -1228,6 +1228,7 @@ def _sync_doa3_costumes(source_path):
     root = Path(ROOT)
     disc_path = Path(source_path).resolve()
     optional_discs.remember_discs(root, {"doa3": disc_path})
+    optional_discs.retry_doa3_costumes(root)
     optional_discs.retry_doa4_imports(root, ("christie-slopes",))  # they are converted from both discs
     if not optional_discs._doa3_costumes_available(root) or optional_discs._has_doa3_costumes(root):
         return

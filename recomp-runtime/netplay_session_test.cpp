@@ -236,7 +236,11 @@ void recomp_live_stop_lockstep(void) { ++lockstepStops; }
 static unsigned lockstepStopRequests;
 void recomp_live_send_lockstep_stop(void) { ++lockstepStopRequests; }
 static unsigned batchResets;
-void recomp_live_reset_lockstep_batch(void) { ++batchResets; }
+void recomp_live_reset_lockstep_batch(void)
+{
+    ++batchResets;
+    std::memset(ram + 0x00f0a560u, 0, 4u);
+}
 static RecompLiveSeedInputs seedInputs{};
 RecompLiveSeedInputs recomp_live_seed_inputs(void) { return seedInputs; }
 
@@ -246,6 +250,7 @@ void recomp_live_client_stop(void) {}
 void recomp_live_backend_set(const RecompLiveBackend *) {}
 static unsigned livePumps;
 void recomp_live_pump(std::uint64_t) { ++livePumps; }
+extern "C" void recomp_live_costumes_tick(std::uint64_t) {}
 extern "C" void recomp_live_tv_set_now_ms(std::uint64_t) {}
 static std::vector<std::uint32_t> xapiRewinds;
 void recomp_live_xapi_rollback_rewind(std::uint32_t first_replayed_frame)
@@ -2367,6 +2372,33 @@ static void testStopFrameHashedAndComparedInTail()
     ends();
 }
 
+// In the frame that carries the stop, only a side still in the match counts a lockstep
+// batch, so the last check leaves the count out.
+static std::uint64_t stopFrameHash(std::uint8_t batch)
+{
+    resetWorld();
+    peer.know(60u);
+    peer.send();
+    CHECK(startSession());
+    runFrames(5u);
+    recomp_live_request_stop();
+    runFrame();
+    ram[0x00f0a560u] = batch;
+    peer.acks = sentPads();
+    peer.send();
+    CHECK(!runFrame().ran && !recomp_live_rollback_active());
+    const std::uint32_t newestSlot = (boundNet->check_count + RECOMP_NETPLAY_CHECKS - 1u) % RECOMP_NETPLAY_CHECKS;
+    CHECK(boundNet->check_frames[newestSlot] == recomp_live_rollback_frame());
+    const std::uint64_t hash = boundNet->check_hashes[newestSlot];
+    ends();
+    return hash;
+}
+
+static void testStopFrameLeavesBatchOut()
+{
+    CHECK(stopFrameHash(0u) == stopFrameHash(1u));
+}
+
 // After a rewind that fails, s.frame stays at the frontier (where RAM still is)
 // instead of counting from the older rewind target.
 static bool refuseRewindModule;
@@ -3008,6 +3040,7 @@ int main()
     run("real desync stop learned by rewind", testRealDesyncStopLearnedByRewind);
     run("closed window stall uses full 15s grace", testClosedWindowStallUsesFullGrace);
     run("stop frame hashed and compared in tail", testStopFrameHashedAndComparedInTail);
+    run("stop frame leaves the lockstep batch out", testStopFrameLeavesBatchOut);
     run("stop request delivered when session ends early", testStopRequestDeliveredWhenSessionEndsEarly);
     run("failed rewind keeps frontier frame", testFailedRewindKeepsFrontierFrame);
     run("session id filters stale packets and stamps dumps", testSessionIdFiltersStalePackets);

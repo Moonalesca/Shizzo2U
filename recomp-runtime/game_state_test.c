@@ -295,6 +295,25 @@ static void test_in_fight(void)
     }
 }
 
+static void test_host_awaits_fight(void)
+{
+    memset(recomp_fast_ram, 0, RECOMP_XBOX_RAM_SIZE);
+    put32(0x00f09a44u, 4u);
+    put32(0x00f1ac04u, 2u);
+    *recomp_memory(0x0087cfa0u, 1u) = 5u;
+    CHECK(!recomp_game_live_host_awaits_fight()); /* a guest */
+    put32(0x00f1c93cu, 0x1234u);
+    CHECK(recomp_game_live_host_awaits_fight());
+    *recomp_memory(0x0087cfa0u, 1u) = 6u; /* survival */
+    CHECK(!recomp_game_live_host_awaits_fight());
+    *recomp_memory(0x0087cfa0u, 1u) = 5u;
+    put32(0x00f1ac04u, 5u); /* it has the fight */
+    CHECK(!recomp_game_live_host_awaits_fight());
+    put32(0x00f1ac04u, 2u);
+    put32(0x00f09a44u, 5u); /* the fight is over */
+    CHECK(!recomp_game_live_host_awaits_fight());
+}
+
 int main(void)
 {
     recomp_fast_ram = calloc(1u, RECOMP_XBOX_RAM_SIZE);
@@ -302,6 +321,7 @@ int main(void)
     test_screen();
     test_overlay_saves();
     test_active_pad_and_session_members();
+    test_host_awaits_fight();
     test_in_fight();
     free(recomp_fast_ram);
     if (failures != 0) {

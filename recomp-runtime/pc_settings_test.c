@@ -398,6 +398,10 @@ static unsigned changed_setting = 99u, changed_choice = 99u, closed;
 static unsigned rebinds;
 static void host_changed(unsigned setting, unsigned choice, void *context) { (void)context; changed_setting = setting; changed_choice = choice; }
 static void host_closed(void *context) { (void)context; ++closed; }
+static unsigned extras_imports;
+static const char *extras_status = "";
+static void host_import_extras(void) { ++extras_imports; }
+static const char *host_import_status(void) { return extras_status; }
 static const char *pad_names[4];
 static const char *host_pad_name(unsigned port, void *context) { (void)context; return pad_names[port]; }
 static unsigned listened = 99u, listened_device = 99u, reset_device = 99u;
@@ -515,6 +519,8 @@ int main(void)
     const uint8_t choices[RECOMP_PC_SETTING_COUNT] = {2, 5, 1, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 1, 1, 1};
     RecompPcSettingsHost host = {host_changed, host_closed, NULL};
     host.pad_name = host_pad_name;
+    host.import_extras = host_import_extras;
+    host.import_status = host_import_status;
     const RecompButtonConfigHost rebind = {host_bound, host_label, host_listen, host_listening, host_reset, host_rebind_closed, host_button_pad_name, host_keyboard_port, host_confirm_label};
     recomp_runner_assets_reset();
     wr32(PROFILE_POINTER, PROFILE);
@@ -719,12 +725,13 @@ int main(void)
     hook(0x00091560u, picks_help, 3u);
     expect("remember picks help", strcmp(help_line(help_text), "Remembers your last fighter and stage selections.") == 0);
     recomp_pc_settings_set_after_online(RECOMP_PC_FREE_CAMERA, false);
-    /* Gameplay holds eight rows: Remember Picks, off, then Stage Select, on Wide Hero. */
+    /* Gameplay holds nine rows: Remember Picks, off, then Stage Select, on Wide Hero, then the disc import. */
     label_calls = 0u;
     hook(draw, &context, 1u);
-    expect("gameplay rows", label_list_counts[1] == 8u && value_count == 8u &&
+    expect("gameplay rows", label_list_counts[1] == 9u && value_count == 9u &&
         strcmp(label_str[6], "Remember Picks") == 0 && strcmp(value_str[6], "Off") == 0 &&
-        strcmp(label_str[7], "Stage Select") == 0 && strcmp(value_str[7], "Wide Hero") == 0);
+        strcmp(label_str[7], "Stage Select") == 0 && strcmp(value_str[7], "Wide Hero") == 0 &&
+        strcmp(label_str[8], "Costumes & Christie") == 0 && strcmp(value_str[8], "Import Disc") == 0);
     wr16(CURSORS + 2u, 6u);
     step_delta = 1;
     hook(0x0011cfc0u, none, 2u);
@@ -737,6 +744,23 @@ int main(void)
     step_delta = 0;
     expect("stage select row", changed_setting == RECOMP_PC_STAGE_SELECT && changed_choice == 1u &&
         recomp_pc_settings_choice(RECOMP_PC_STAGE_SELECT) == 1u);
+    wr16(CURSORS + 2u, 8u);
+    changed_setting = 99u;
+    step_delta = 1;
+    hook(0x0011cfc0u, none, 2u);
+    step_delta = 0;
+    expect("import row does not step", extras_imports == 0u && changed_setting == 99u);
+    confirm_pressed = 1u;
+    hook(0x0011cfc0u, none, 2u);
+    confirm_pressed = 0u;
+    expect("import row confirms", extras_imports == 1u && changed_setting == 99u);
+    const uint32_t import_help[3] = {19u, 8u, 0u};
+    hook(0x00091560u, import_help, 3u);
+    expect("import row help", strcmp(help_line(help_text), "Add DOA3 or DOA4 costumes and Christie from your own disc image.") == 0);
+    extras_status = "Restart the game to add DOA4 costumes.";
+    hook(0x00091560u, import_help, 3u);
+    expect("import row status", strcmp(help_line(help_text), extras_status) == 0);
+    extras_status = "";
     back_pressed = 1u;
     hook(0x0011cfc0u, none, 2u);
     back_pressed = 0u;

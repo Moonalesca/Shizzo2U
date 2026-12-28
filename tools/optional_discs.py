@@ -6,7 +6,9 @@ Used by tools/build_game.py and the Windows, macOS and Linux/Steam Deck launcher
 entry point shares one fast, targeted search and one extensible per-disc asset registry.
 """
 import argparse
+import contextlib
 import ctypes
+import errno
 import hashlib
 import json
 import os
@@ -20,7 +22,9 @@ import tempfile
 import time
 
 from disc_source import detect, open_source, resolve_disc_file
-from game_process import PACKAGES_EXIT, RUNNING_EXIT, RUNNING_MESSAGE, christie_install_lock, costume_publish_guard
+from game_process import (
+    PACKAGES_EXIT, RUNNING_EXIT, RUNNING_MESSAGE, christie_install_lock, costume_publish_guard, game_running,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -478,6 +482,8 @@ def _import_doa3_costumes_locked(root, disc_path, run, disc_dir):
     # Only the importer knows which layout produced the installed files.
     if code == 0 and not _has_doa3_costumes(root):
         return 1
+    if code == 0:
+        retry_doa3_costumes(root)
     return code
 
 
@@ -734,11 +740,11 @@ def probe_disc(path):
     """Detect the game in a disc image, card image or extracted folder, else None."""
     try:
         source = open_source(str(path))
-    except (OSError, ValueError):
+    except (OSError, ValueError, struct.error):  # struct.error: a cut-off image
         return None
     try:
         return detect(source)
-    except (OSError, ValueError):
+    except (OSError, ValueError, struct.error):
         return None
     finally:
         source.close()
@@ -1197,6 +1203,110 @@ def import_optional_assets(root, discs, *, run=subprocess.call, output=None, ena
         remember_discs(root, valid_discs)
 
 
+QUEUED_EXTRAS = "private/queued-extras.json"
+# The DOA3 disc whose queued costumes failed, so the next starts do not each try it again.
+FAILED_DOA3_COSTUMES = "private/doa3-costumes-failed.txt"
+EXTRA_ASSETS = {"doa3": ("christie", "costumes"), "doa4": ("christie-slopes", "costumes")}
+
+
+@contextlib.contextmanager
+def _file_lock(path, waiting=None):
+    """One process at a time; waiting is printed once while another has it. The OS frees it when its process ends."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as lock:  # closing it frees the lock
+        if os.name == "nt":  # not sys.platform, which tests patch
+            import msvcrt
+            lock.seek(0)
+            mode = msvcrt.LK_NBLCK
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), mode, 1)
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.EDEADLOCK, errno.EACCES):  # not another process's lock
+                        raise
+                if waiting:
+                    print(waiting, flush=True)
+                    waiting = None
+                mode = msvcrt.LK_LOCK  # tries for about 10 s, then raises
+        else:
+            import fcntl
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if waiting:
+                    print(waiting, flush=True)
+                fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _queue_lock(root):
+    """For changes to the queue, so none loses a disc another process just added. Never held over an import:
+    the game's picker takes it too."""
+    return _file_lock((Path(root) / QUEUED_EXTRAS).with_suffix(".lock"))
+
+
+def start_lock(root):
+    """Held from a start's imports until its game runs, so another start neither skips them nor plays over them."""
+    return _file_lock(Path(root) / "private/.start.lock",
+                      "Waiting for another start of the game, which may be importing a disc...")
+
+
+def _queued_extras(root):
+    try:
+        data = json.loads((Path(root) / QUEUED_EXTRAS).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {disc_id: path for disc_id, path in data.items() if disc_id in EXTRA_ASSETS and isinstance(path, str)}
+
+
+def _write_queue(root, queued):
+    """Under _queue_lock."""
+    target = Path(root) / QUEUED_EXTRAS
+    if not queued:
+        target.unlink(missing_ok=True)
+        return
+    # Closing the game ends this importer, which must not lose a disc queued before.
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=target.parent,
+                                     prefix=target.name, suffix=".tmp", delete=False) as temporary:
+        temporary.write(json.dumps(queued) + "\n")
+    try:
+        os.replace(temporary.name, target)
+    except BaseException:
+        os.unlink(temporary.name)
+        raise
+
+
+def _unqueue(root, disc_id, path):
+    """Drop a disc that is done with, unless the player has queued another one since."""
+    try:
+        with _queue_lock(root):
+            queued = _queued_extras(root)
+            if queued.get(disc_id) == path:
+                del queued[disc_id]
+                _write_queue(root, queued)
+    except OSError as error:
+        print(f"Warning: the queued {disc_id.upper()} disc imports again at the next start ({error}).", flush=True)
+
+
+def doa3_costumes_failed(root, path):
+    """True when path's queued costume import failed and the player has not chosen a DOA3 disc since."""
+    try:
+        return (Path(root) / FAILED_DOA3_COSTUMES).read_text(encoding="utf-8").strip() == str(path)
+    except (OSError, ValueError):
+        return False
+
+
+def retry_doa3_costumes(root):
+    """Let the next start import the saved DOA3 disc's costumes again."""
+    try:
+        (Path(root) / FAILED_DOA3_COSTUMES).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
 def _disc_can_import_any(disc_id, disc_path, missing):
     """True when disc_path can supply at least one asset key in missing."""
     if not missing:
@@ -1226,6 +1336,91 @@ def _doa3_supports_christie(path):
         return False
     finally:
         source.close()
+
+
+def queue_extras(root, path):
+    """Note a disc for the game's next start, which imports its costumes and Christie.
+
+    The running game has read mods/ and private/christie, so neither may change under it."""
+    disc_id = probe_disc(path)
+    if disc_id not in EXTRA_ASSETS:
+        raise ValueError("Choose a Dead or Alive 3 or Dead or Alive 4 disc image")
+    disc = str(validate_disc(disc_id, path))
+    with _queue_lock(root):
+        _write_queue(root, {**_queued_extras(root), disc_id: disc})
+    # Her slope throws are converted from both discs.
+    retry_doa4_imports(root, FAILED_DOA4 if disc_id == "doa4" else ("christie-slopes",))
+    if disc_id == "doa4":
+        return "Restart the game to add DOA4 costumes."
+    retry_doa3_costumes(root)
+    if _doa3_supports_christie(path):
+        return "Restart the game to add DOA3 costumes and Christie."
+    return "Restart the game to add DOA3 costumes. Christie needs a Japanese or European DOA3 disc."
+
+
+def import_queued_extras(root, run=subprocess.call):
+    """Import what queue_extras noted, again if it is already there. Failures warn; the game still starts.
+
+    Call it under start_lock. A disc leaves the queue once its imports have ended, however they did: one that
+    fails must not hold up every start. It stays when they were cut off, refused because the game runs, or
+    lacked a package."""
+    queued = _queued_extras(root)
+    if not queued:
+        return
+    waits = "The queued disc imports once every DOA2U window is closed."
+    try:
+        if game_running(root):
+            print(waits, flush=True)
+            return
+    except OSError as error:
+        print(f"Warning: the queued disc import was skipped ({error}); the game still plays.", flush=True)
+        return
+    discs = {disc_id: Path(path) for disc_id, path in queued.items() if probe_disc(path) == disc_id}
+    for disc_id in queued.keys() - discs.keys():
+        print(f"Warning: the queued {disc_id.upper()} disc is gone or damaged; choose it again.", flush=True)
+        _unqueue(root, disc_id, queued[disc_id])
+    if not discs:
+        return
+    # Christie imports from both discs at once, so a queued DOA3 disc keeps the saved DOA4 one's throws.
+    saved = remembered_discs(root, needed=EXTRA_ASSETS)
+    known = {**saved, **discs}
+    # A US DOA3 disc has costumes but no Christie: she still comes from a saved Japanese or European one.
+    christie_doa3 = next((path for path in (known.get("doa3"), saved.get("doa3"))
+                          if path and _doa3_supports_christie(path)), None)
+    christie_discs = {**known, "doa3": christie_doa3}
+    for disc_id in (key for key in EXTRA_ASSETS if key in known):
+        for key, label, present, importer in DISCS_BY_ID[disc_id]["assets"]:
+            sources = christie_discs if key.startswith("christie") else known
+            source = sources[disc_id]
+            # A newly added Christie can leave the saved DOA4 disc's costumes without hers.
+            if key not in EXTRA_ASSETS[disc_id] or not source or (source != discs.get(disc_id) and present(root)):
+                continue
+            print(f"Importing {label} from {source.name}; this takes a few minutes...", flush=True)
+            try:
+                code = importer(root, source, run, sources)
+            except Exception as error:  # any that got out would stop every start
+                code = error
+            if code == RUNNING_EXIT:
+                print(waits, flush=True)
+                return
+            # Killed by a signal, or Windows' STATUS_CONTROL_C_EXIT.
+            if isinstance(code, int) and (code < 0 or code == 0xC000013A):
+                print(f"The {label} import was interrupted; it runs again at the next start.", flush=True)
+                return
+            if code == PACKAGES_EXIT:
+                print(f"The {label} import needs a package it could not install; it runs again at the next start.",
+                      flush=True)
+                return
+            if code:
+                print(f"Warning: {label} import failed ({code}); the game still plays.", flush=True)
+                if disc_id == "doa3" and key == "costumes":
+                    try:
+                        (Path(root) / FAILED_DOA3_COSTUMES).write_text(f"{source}\n", encoding="utf-8", newline="\n")
+                    except OSError:
+                        pass
+        if disc_id in discs:
+            remember_discs(root, {disc_id: discs[disc_id]})
+            _unqueue(root, disc_id, queued[disc_id])
 
 
 def _is_doaxbv_folder(path):
@@ -1355,6 +1550,7 @@ def main(argv=None):
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--plan", action="store_true", help="Report imported, auto-found, and missing optional discs")
     group.add_argument("--check", nargs=2, metavar=("DISC_ID", "PATH"), help="Validate PATH as DISC_ID (doa3, doa4, doaxbv or doad)")
+    group.add_argument("--queue-extras", metavar="PATH", help="Import PATH's costumes and Christie when the game next starts")
     group.add_argument("--import-costumes", metavar="PATH", help="Import DOA3/DOA4 costumes or set a DOAXBV disc for swimsuits")
     parser.add_argument("--iso", type=Path, help="Reference Disc 2 ISO to search beside")
     fmt = parser.add_mutually_exclusive_group()
@@ -1362,6 +1558,13 @@ def main(argv=None):
     fmt.add_argument("--tsv", action="store_true", help="Print plan as tab-separated rows")
     args = parser.parse_args(argv)
 
+    if args.queue_extras:
+        try:
+            print(queue_extras(ROOT, args.queue_extras))
+        except (OSError, ValueError) as error:
+            print(str(error))
+            return 1
+        return 0
     if args.import_costumes:
         return import_costumes(ROOT, args.import_costumes)
 

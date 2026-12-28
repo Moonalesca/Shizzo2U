@@ -20,6 +20,7 @@ extern "C" {
 #include "hit_voice.h"
 #include "jukebox.h"
 #include "live_client.h"
+#include "live_costumes.h"
 
 // netplay_wire.h declares it but carries winsock; the Live pump runs on its clock.
 extern "C" std::uint64_t netplay_now_ms(void);
@@ -1378,6 +1379,9 @@ static void onRollbackFrame(std::uint32_t swap)
                 confirmCheck();
                 compareChecks();
                 if (s.frame != 0u) {
+                    /* The stop zeroed both batches. The last frame counts one more, but not on a side
+                       that the host's new pair, which can already arrive in it, took out of the match. */
+                    if (rollback.cur.liveStop == LiveStop::Lockstep) recomp_live_reset_lockstep_batch();
                     captureCheckFrame(s.frame);
                     confirmCheck();
                     compareChecks();
@@ -1750,6 +1754,7 @@ void recomp_netplay_session_on_swap()
     recomp_live_tv_set_now_ms(now);
     recomp_live_transport_pump(now);
     recomp_live_pump(now);
+    recomp_live_costumes_tick(now);
     logLiveScreen();
 }
 

@@ -209,8 +209,8 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   **DOA ONLINE** — keeping the roster on a clean 2×8 grid. Press **LT**
   (**L2** on PlayStation, **E** by default on keyboard; hidden if unbound or
   bound to menu Confirm/Cancel) on the fighter grid to pick Random immediately
-  in any mode that supports Random. Online, you meet only
-  players whose import of her matches yours. She speaks with her DOA3 voice,
+  in any mode that supports Random. Online, she is selectable only when both
+  players have the same import of her. She speaks with her DOA3 voice,
   the CPU can play her (including as a random opponent in Story, Time Attack,
   Survival, Tag Battle and as the Sparring dummy). **Bonus > Ranking** includes
   her single and tag Time Attack, Survival and usage records. Character Select
@@ -544,6 +544,7 @@ profile).
 | | Dedication | Show, Hide | Immediately |
 | | Remember Picks | Off, On | Immediately offline (after DOA ONLINE if online) |
 | | Stage Select | Wide Hero, Original | Immediately |
+| | Costumes & Christie | Import Disc: pick your DOA3 or DOA4 disc image (Christie needs a Japanese or European DOA3 disc) | Next launch, which imports them first |
 | **HUD** | Life Bar | Default, 16 colours, Custom | Immediately |
 | | Fight HUD | Original, Damage, Stun Meter, Both | Immediately |
 | | Netplay Stats | Off, On | Immediately |
@@ -579,7 +580,8 @@ game. Your disc files are never changed.
   list folder names in `mods/order.txt`, one per line; unlisted mods load last.
 - **Turn a mod off:** Start its folder name with `_`.
 - **Check what loaded:** See the newest log in `private/play-logs`.
-- **Online:** You only pair with players whose active mods match yours.
+- **Online:** You only pair with players whose active mods match yours, except
+  for added costumes ([below](#costumes)).
 
 #### Costumes
 
@@ -595,6 +597,14 @@ game. Your disc files are never changed.
 Each fighter can have up to 48 extra costumes, counting colour and hairstyle
 variants. A model can hold up to 8 MB of vertex and texture data beyond the
 game's 2 MiB costume slot.
+
+Online, two players need not have the same added costumes: one the other player
+lacks shows to them as a stock costume, and a message says what you are missing
+([matchmaking](matchmaking.md)). An added costume whose bone lengths differ from
+that stock costume's can be picked only when both players have the same files
+(and that match can be watched only with them too), and a complete `r<id>` replacement with its own bone lengths, or another joint
+blending than the disc's, has to match before you can pair at all. DOA1U
+costumes work the same way.
 
 Setup imports the DOA3 Booster Pack and *Dead or Alive 1 Ultimate* (DOA1U)
 costumes from your DOA2U disc, and more from your own DOA3 and DOA4 discs if

@@ -19,7 +19,9 @@ enum {
     RECOMP_COSTUME_PICTURE_WANTED = 36, /* most pictures one side can ask for */
 };
 
-/* A key names one costume of one fighter; zero names nothing. */
+/* A key names one costume of one fighter; zero names nothing. Extra IDs are
+   this player's own: an online match's shared list renumbers them, so its
+   Character Select, which has no browser, must not ask for pictures by ID. */
 static inline uint32_t recomp_costume_picture_suit_key(uint8_t character, unsigned pack_index)
 {
     return 0x80000000u | (uint32_t)(character & 0x3fu) << 24 | (pack_index & 0xffffu);
