@@ -225,9 +225,10 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   **DOA ONLINE > Ranking** supports her Time Attack and Survival uploads.
   Popularity and win rate require an updated matchmaker. Her runs still
   skip Xbox profile statistics, unlocks and replay saving.
-  In Tag she has the generic tag throw and Christie/Helena tag
-  intro/win poses with subtitles, but no pair tag throws. Her life-bar face is
-  made from her Character Select icon. Delete `private/christie` to remove her.
+  In Tag she has the generic tag throw, plus DOA3's special tag throws
+  (66F+P+K) and intro/win poses with Helena. She has no special tag throw with
+  anyone else. Her life-bar face is made from her Character Select icon.
+  Delete `private/christie` to remove her.
 - **Stage Select additions and alternate variants.**
   - **Wide Hero layout:** One wide card shows the highlighted stage live, with
     its neighbours at the edges and every stage in a filmstrip below. Offline,
@@ -751,7 +752,7 @@ the runner with a diagnostic line in `private/play-logs`.
 | Stages and endings | Every stage, Story ending, credits and epilogue played |
 | Tengu's stage (The Miyama) | Selectable before Random in all modes (including offline/online Tag and Team Battle); played in Sparring and Live single battle |
 | All stages in Tag & Team Battle | Verified in unit tests and lifted-code probes (Stage Select, rotations, courses, tier transitions, KO replay, spectator stream); not yet played through in a full live Tag or Team match |
-| Christie (DOA3 import) | Playable with all 5 DOA3 costumes, DOA3 voice/subtitles, Command List / Exercise, DOA4 hit voices, and optional DOA4 slope throws; no Story mode or pair tag throws |
+| Christie (DOA3 import) | Playable with all 5 DOA3 costumes, DOA3 voice/subtitles, Command List / Exercise, DOA4 hit voices, and optional DOA4 slope throws; no Story mode, and special tag throws only with Helena |
 | Story, Watch, Sparring | Played in development runs (including 4K / 60 fps Watch fights on The Burai Zenin); other characters, Versus, Tag, Survival and Time Attack not fully played through |
 | Native 16:9, 16:10, 21:9, 32:9, up to 4K, MSAA (up to 8x), SMAA Ultra | Working; `32:9` tried in attract demo and Story character select on D3D11 and Vulkan |
 | Direct3D 11 & Vulkan (Windows) | Working (Vulkan not yet tested on AMD) |

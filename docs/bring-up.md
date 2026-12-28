@@ -1404,8 +1404,8 @@ All three launchers (`tools/launcher.cs`, `tools/launcher_sdl.cpp`,
 `tools/launcher_macos.swift`) expose **Gameplay > Import DOA3 Christie** with an
 optional DOA4 ISO prompt for slope throws. Played with a scripted pad
 in Versus against the CPU: both picks, Stage Select, rounds, a KO replay and
-the next round, with no runtime stop. Still omitted: pair tag throws (generic
-tag throws and Christie/Helena tag poses work) and Story mode. Her Pause Command List and Sparring
+the next round, with no runtime stop. Still omitted: Story mode. Her only pair
+tag throws are with Helena, as in DOA3; other partners get the generic one. Her Pause Command List and Sparring
 Exercise list are converted from DOA3 (`0x26c6c0` Japan / `0x26d0c0` Europe,
 identical) into `command_list.bin` (`christie_bank.command_list`): 7 pages
 (omitting DOA3's Brad Wong stance page 3), UTF-16LE English/Japanese names and
@@ -1546,7 +1546,10 @@ frontend mode with a Character Select but Story (1 to 6, 8 and DOA ONLINE's
 `g_tag_motion_patch_offset[own]`). Hers would be Zack's, at `0x120000`
 inside her main MOT. While the loader
 and its readiness check (`0xd3e60`) run she has Tengu's stat index 12, which
-no pair patches, so her pairs have no pair throw. The AI's tag move tables
+no pair patches. For a Christie/Helena pair, `christie.c` then applies DOA3's
+pair motions itself (`tag_ch.mot`, `tag_hc.mot`) and puts that pair's row first
+in each one's 66F+P+K list (`install_tag_throws`); her other pairs have no pair
+throw. The AI's tag move tables
 (`0x3c1ac4`, `0x3c1ae4`, `0x3c1b04` by stat index) get her DOA3 moves
 (`0x26c930` and `0x3f6238` by character in the Japan executable, renumbered)
 while `0x16320` and `0x17e50` run for her, and the tag play count
