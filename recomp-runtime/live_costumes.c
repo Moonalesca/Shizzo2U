@@ -191,7 +191,8 @@ static void take_blends(Peer *peer, const uint8_t *data, size_t size)
     const size_t count = (size - BLENDS_HEAD) / 4u;
     const unsigned part = data[1], parts = data[2];
     if ((size - BLENDS_HEAD) % 4u != 0u || parts == 0u || parts > MAX_BLEND_PARTS || part >= parts ||
-        (part + 1u < parts && count != PART_BLENDS) || part * PART_BLENDS + count > RECOMP_COSTUME_IDS)
+        count > PART_BLENDS || (part + 1u < parts && count != PART_BLENDS) ||
+        part * PART_BLENDS + count > RECOMP_COSTUME_IDS)
         return;
     if (peer->parts != 0u && peer->revision != get32(data + 3u)) restart(peer);
     if (!whole(peer)) return; /* asked for again after the list */

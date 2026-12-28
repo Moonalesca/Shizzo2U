@@ -914,7 +914,8 @@ static void peer_packet(const uint8_t *raw, size_t size, const RecompNetAddr *fr
     const uint8_t *payload = raw + GUEST_HEADER;
     const size_t payload_size = size - GUEST_HEADER;
     if (raw[4] == GUEST_VOICE && payload_size > 1u && payload[0] == GUEST_CONTENT) {
-        if (content_handler != NULL && (relayed || on_path(peer, from)))
+        if (content_handler != NULL && payload_size <= 1u + RECOMP_LIVE_CONTENT_BYTES &&
+            (relayed || on_path(peer, from)))
             content_handler(virtual_ina, payload + 1u, payload_size - 1u);
         return;
     }

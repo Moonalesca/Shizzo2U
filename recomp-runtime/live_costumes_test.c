@@ -295,6 +295,9 @@ static void test_spectator(void)
     bad[1] = 1u; bad[2] = 1u; content(THEM, bad, sizeof bad);
     bad[1] = 0u; bad[2] = 2u; content(THEM, bad, sizeof bad);
     content(THEM, bad, 3u);
+    uint8_t big[7u + 4u * 295u] = {4u, 0u, 1u}; /* more than a part holds */
+    memcpy(big + 3u, &their_revision, 4u);
+    content(THEM, big, sizeof big);
     CHECK(shared.blends != NULL && memcmp(shared.blends, their_blends, sizeof their_blends) == 0);
     ++bad[3];
     bad[2] = 1u;
