@@ -44,11 +44,14 @@ enum {
     ADDR_GAME_TAG_MATCH = 0x0087d49du, /* u8: g_game_tag_match (nonzero in Tag Battle) */
     ADDR_BONE_MATRICES = 0x00875c20u,  /* 4 x 32 x 4x4 row-vector matrices (0x800 bytes/fighter) */
     BONE_BANK_STRIDE = 0x800u,
-    ADDR_BATTLE_GAME_MODE = 0x0087cfa0u,  /* u8: 3 = Story */
-    ADDR_BATTLE_DEMO_SCENE = 0x0087d5a8u, /* u8: non-zero during in-engine story cutscenes */
-    ADDR_STORY_PLAYER_CHAR = 0x008a3829u, /* u8: story player character id */
-    ADDR_STORY_PLAYER_COS = 0x008a382au,  /* u8: story player costume id */
-    ADDR_MATCH_SIDE_HUMAN = 0x0087ae30u,  /* u8[2], stride 0x94: 1 when side is human */
+    ADDR_BATTLE_GAME_MODE = 0x0087cfa0u,   /* u8: 3 = Story */
+    ADDR_BATTLE_DEMO_SCENE = 0x0087d5a8u,  /* u8: non-zero during in-engine story cutscenes */
+    ADDR_STORY_KEPT_SIDE = 0x008a3828u,    /* u8: human side saved by battle_load_mode_settings */
+    ADDR_STORY_PLAYER_CHAR = 0x008a3829u,  /* u8: story player character id */
+    ADDR_STORY_PLAYER_COS = 0x008a382au,   /* u8: story player costume id */
+    ADDR_MATCH_SIDE_HUMAN = 0x0087ae30u,   /* u8[2], stride 0x94: 1 when side is human */
+    ADDR_MATCH_SIDE_VISIBLE = 0x0087ae50u, /* u8[2], stride 0x94: non-zero when side draws */
+    ADDR_MATCH_SIDE_BANK = 0x0087ae51u,    /* u8[2], stride 0x94: active fighter model slot (0..3) */
     MATCH_SIDE_STRIDE = 0x94u,
     GAME_MODE_STORY = 3u,
 };
@@ -611,11 +614,46 @@ static unsigned fighter_for_slot(unsigned s, uint32_t bone_ptr)
     return tag_actor_bank(physical_fighter_for_slot(s, bone_ptr));
 }
 
+static bool slot_matches_story_player(unsigned slot, uint8_t story_ch, uint8_t story_cos)
+{
+    if (slot >= FIGHTERS) return false;
+    if (*recomp_memory_u32(ADDR_SLOT_XPR_BASE + slot * SLOT_XPR_STRIDE) == 0u) return false;
+    const uint8_t och = *recomp_memory(ADDR_SLOT_INFO + slot * SLOT_INFO_STRIDE + 2u, 1u);
+    const uint8_t ocos = *recomp_memory(ADDR_SLOT_INFO + slot * SLOT_INFO_STRIDE + 3u, 1u);
+    return och == story_ch && ocos == story_cos;
+}
+
+/* Active model slot for side 0 or 1 from fighter_draw's own side table
+   (0x87ae50 visible, 0x87ae51 bank), or -1 when hidden/unset. */
+static int active_side_slot(unsigned side)
+{
+    if (side >= TEAMS) return -1;
+    if (*recomp_memory(ADDR_MATCH_SIDE_VISIBLE + side * MATCH_SIDE_STRIDE, 1u) == 0u)
+        return -1;
+    const unsigned slot = *recomp_memory(ADDR_MATCH_SIDE_BANK + side * MATCH_SIDE_STRIDE, 1u);
+    if (slot >= FIGHTERS ||
+        *recomp_memory_u32(ADDR_SLOT_XPR_BASE + slot * SLOT_XPR_STRIDE) == 0u)
+        return -1;
+    return (int)slot;
+}
+
+static unsigned story_human_team(void)
+{
+    const uint8_t h0 = *recomp_memory(ADDR_MATCH_SIDE_HUMAN, 1u);
+    const uint8_t h1 = *recomp_memory(ADDR_MATCH_SIDE_HUMAN + MATCH_SIDE_STRIDE, 1u);
+    if (h0 != 0u || h1 != 0u) return (h0 == 0u && h1 != 0u) ? 1u : 0u;
+    return *recomp_memory(ADDR_STORY_KEPT_SIDE, 1u) & 1u;
+}
+
 /* Story cutscenes place actors in script order rather than P1=0/P2=1 (for
    example Lei Fang's Bout 3 vs Gen Fu and Bout 4 vs Helena put Lei Fang in
    slot 1 and the opponent in slot 0). Route the story player to her human team
    and non-player cutscene actors to the opposing team so cutscenes keep the
-   player's swimsuit without overwriting her team state. */
+   player's swimsuit without overwriting her team state. DOA2U double-buffers
+   sides across slots 0/2 and 1/3 without clearing inactive slots' XPR pointers
+   or SLOT_INFO (and preloads the upcoming fight into the inactive slot mid-
+   cutscene via 0xc92c0), so mirror tie-breaking must inspect only active
+   cutscene sides rather than every non-zero XPR slot below s. */
 static unsigned menu_bank_for_draw(unsigned f, unsigned s, uint8_t ch, uint8_t costume)
 {
     if (*recomp_memory(ADDR_BATTLE_GAME_MODE, 1u) != GAME_MODE_STORY ||
@@ -623,16 +661,22 @@ static unsigned menu_bank_for_draw(unsigned f, unsigned s, uint8_t ch, uint8_t c
         return f;
     const uint8_t story_ch = *recomp_memory(ADDR_STORY_PLAYER_CHAR, 1u);
     const uint8_t story_cos = *recomp_memory(ADDR_STORY_PLAYER_COS, 1u);
-    const unsigned human_team =
-        (*recomp_memory(ADDR_MATCH_SIDE_HUMAN, 1u) == 0u &&
-         *recomp_memory(ADDR_MATCH_SIDE_HUMAN + MATCH_SIDE_STRIDE, 1u) != 0u) ? 1u : 0u;
+    const unsigned human_team = story_human_team();
     bool is_player = ch == story_ch && costume == story_cos;
-    if (is_player) {
-        for (unsigned o = 0; o < s; ++o) {
-            if (*recomp_memory_u32(ADDR_SLOT_XPR_BASE + o * SLOT_XPR_STRIDE) == 0u) continue;
-            const uint8_t och = *recomp_memory(ADDR_SLOT_INFO + o * SLOT_INFO_STRIDE + 2u, 1u);
-            const uint8_t ocos = *recomp_memory(ADDR_SLOT_INFO + o * SLOT_INFO_STRIDE + 3u, 1u);
-            if (och == story_ch && ocos == story_cos) { is_player = false; break; }
+    if (is_player && f > 0u) {
+        const int active0 = active_side_slot(0u);
+        const int active1 = active_side_slot(1u);
+        if (active0 >= 0 || active1 >= 0) {
+            if (active0 >= 0 && (unsigned)active0 != s &&
+                slot_matches_story_player((unsigned)active0, story_ch, story_cos))
+                is_player = false;
+        } else {
+            for (unsigned o = 0u; o < FIGHTERS; ++o) {
+                if (o == s || !slot_matches_story_player(o, story_ch, story_cos)) continue;
+                const uint32_t obone =
+                    *recomp_memory_u32(ADDR_SLOT_DRAW_CTX + o * SLOT_DRAW_CTX_STRIDE + 0x28u);
+                if (fighter_for_slot(o, obone) < f) { is_player = false; break; }
+            }
         }
     }
     const unsigned team = is_player ? human_team : (human_team ^ 1u);
@@ -643,6 +687,13 @@ unsigned recomp_costume_inject_menu_bank(unsigned fighter)
 {
     if (fighter >= FIGHTERS) return fighter;
     const unsigned resolved = tag_actor_bank(fighter);
+    const int active = active_side_slot(resolved);
+    if (active >= 0) {
+        const unsigned s = (unsigned)active;
+        const uint8_t ch = *recomp_memory(ADDR_SLOT_INFO + s * SLOT_INFO_STRIDE + 2u, 1u);
+        const uint8_t costume = *recomp_memory(ADDR_SLOT_INFO + s * SLOT_INFO_STRIDE + 3u, 1u);
+        return menu_bank_for_draw(resolved, s, ch, costume);
+    }
     for (unsigned s = 0; s < FIGHTERS; ++s) {
         if (*recomp_memory_u32(ADDR_SLOT_XPR_BASE + s * SLOT_XPR_STRIDE) == 0u) continue;
         const uint32_t bone_ptr = *recomp_memory_u32(ADDR_SLOT_DRAW_CTX + s * SLOT_DRAW_CTX_STRIDE + 0x28u);
