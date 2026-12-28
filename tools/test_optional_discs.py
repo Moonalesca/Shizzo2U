@@ -135,6 +135,7 @@ class DiscoveryTests(unittest.TestCase):
             with patch.object(optional_discs, "_doa3_supports_christie",
                               side_effect=lambda p: Path(p).resolve() == image.resolve()), \
                     patch("optional_discs._extra_volume_roots", return_value=[]), \
+                    patch("optional_discs.on_steamos", return_value=False), \
                     patch("optional_discs.Path.home", return_value=self.home):
                 found = optional_discs.discover_discs(
                     self.root, reference_iso=usa / "disc2.iso", needed=("doa3",), doa3_require_christie=True
