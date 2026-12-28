@@ -594,8 +594,9 @@ Online, two players need not have the same added costumes: one the other player
 lacks shows to them as a stock costume, and a message says what you are missing
 ([matchmaking](matchmaking.md)). An added costume whose bone lengths differ from
 that stock costume's can be picked only when both players have the same files,
-and an `r<id>.cat` replacement with its own bone lengths has to match before you
-can pair at all.
+and an `r<id>.cat` replacement with its own bone lengths, or another joint
+blending than the disc's, has to match before you can pair at all. DOA1U
+costumes work the same way.
 
 Setup imports the DOA3 Booster Pack and *Dead or Alive 1 Ultimate* (DOA1U)
 costumes from your DOA2U disc, and more from your own DOA3 and DOA4 discs if

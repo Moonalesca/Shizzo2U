@@ -902,12 +902,49 @@ static void test_big_xpr_shared_header(const char *root)
     recomp_mod_loader_shutdown();
 }
 
-/* A stock outfit replaced with its own bone lengths (CAT tag 8) changes the
-   fight, so it alone among costumes/ files splits players. */
+/* A disc whose fighter 5 wears one CAT as raw costume ID 2, with joint blending
+   0x30201, scrambled as the game's own CATs are. The executable is a section
+   with the two tables that name it. */
+static void make_costume_disc(const char *disc)
+{
+    static const uint8_t CAT[] = {
+        0x14, 0x12, 0x5a, 0x5a, 0x14, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00,
+        0x00, 0x00, 0x0b, 0x1c, 0x55, 0xd4, 0x7d, 0x06, 0xa9, 0xed, 0x7f, 0x40, 0x16, 0x0e, 0x5d, 0xd2, 0xd1, 0x6b,
+    };
+    enum { BASE = 0x10000, DATA = 0x693000, SECTION = 0x200, DATA_AT = 0x1000, ROW = 0x693800, DATA_BYTES = 0xd000 };
+    static uint8_t xbe[DATA_AT + DATA_BYTES], afs[64 + sizeof CAT];
+    char path[600];
+    memcpy(xbe, "XBEH", 4u);
+    put32(xbe + 0x104u, BASE);
+    put32(xbe + 0x11cu, 1u);
+    put32(xbe + 0x120u, BASE + SECTION);
+    put32(xbe + SECTION + 4u, DATA);
+    put32(xbe + SECTION + 12u, DATA_AT);
+    put32(xbe + SECTION + 16u, DATA_BYTES);
+    uint8_t *data = xbe + DATA_AT;
+    put32(data + (0x693b54u - DATA) + 8u * 5u, ROW);
+    put32(data + (ROW - DATA) + 4u * 2u, 7u << 16 | 6u); /* its XPR and CAT file IDs */
+    put32(data + (0x69f120u - DATA) + 4u * 7u, 1u << 16 | 2u); /* entry 1 of the third archive */
+    snprintf(path, sizeof path, "%s/doa2.xbe", disc);
+    write_file(path, xbe, sizeof xbe);
+    memcpy(afs, "AFS", 4u);
+    put32(afs + 4u, 2u);
+    put32(afs + 16u, 64u);
+    put32(afs + 20u, sizeof CAT);
+    memcpy(afs + 64u, CAT, sizeof CAT);
+    snprintf(path, sizeof path, "%s/doa2", disc); make_dir(path);
+    snprintf(path, sizeof path, "%s/doa2/datahdd2.afs", disc);
+    write_file(path, afs, sizeof afs);
+}
+
+/* A stock outfit replaced with its own bone lengths (CAT tag 8) or another joint
+   blending (tag 10) changes the fight, so it alone among costumes/ files splits
+   players. */
 static void test_costume_bones(const char *root)
 {
     char disc[512], mods[512], path[600];
     snprintf(disc, sizeof disc, "%s/bones-disc", root); make_dir(disc);
+    make_costume_disc(disc);
     snprintf(mods, sizeof mods, "%s/bones-mods", root); make_dir(mods);
     snprintf(path, sizeof path, "%s/m1", mods); make_dir(path);
     snprintf(path, sizeof path, "%s/m1/costumes", mods); make_dir(path);
@@ -930,9 +967,20 @@ static void test_costume_bones(const char *root)
         write_file(path, cat, sizeof cat);
         CHECK(recomp_mod_cat_bones(path) != bones);
     }
-    put32(cat + 0x20u, 9u); /* no tag 8 */
-    write_file(path, cat, sizeof cat);
-    CHECK(recomp_mod_cat_bones(path) == 0u && recomp_mod_loader_install(mods, disc) && recomp_mod_loader_digest() == 0u);
+    /* No tag 8: only a blending that is not the disc's splits players. */
+    static const struct { uint32_t value, tag; bool splits; } BLENDS[] = {
+        {0x30401u, 10u, true}, {0x30200u, 10u, true}, {0u, 9u, true}, {0x30201u, 10u, false},
+    };
+    for (unsigned i = 0u; i < sizeof BLENDS / sizeof BLENDS[0]; ++i) {
+        put32(cat + 0x1cu, BLENDS[i].value);
+        put32(cat + 0x20u, BLENDS[i].tag);
+        write_file(path, cat, sizeof cat);
+        CHECK(recomp_mod_cat_bones(path) == 0u && recomp_mod_loader_install(mods, disc));
+        CHECK((recomp_mod_loader_digest() != 0u) == BLENDS[i].splits);
+    }
+    /* Nothing to compare it with: only the same file pairs. */
+    CHECK(recomp_mod_loader_install(mods, mods) && recomp_mod_loader_digest() != 0u);
+    put32(cat + 0x1cu, 0u); put32(cat + 0x20u, 9u);
     /* Christie's outfits all set bones, so a replacement that sets none changes hers too. */
     snprintf(path, sizeof path, "%s/m1/costumes/20", mods); make_dir(path);
     snprintf(path, sizeof path, "%s/m1/costumes/20/r00.cat", mods);
