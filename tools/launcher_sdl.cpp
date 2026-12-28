@@ -497,6 +497,12 @@ Settings loadSettings(const std::string &path)
     return settings;
 }
 
+int hitVoicesChoice(const Settings &settings)
+{
+    return !settings.hit_voices ? 0
+        : settings.hit_voice_volume == "quiet" ? 1 : settings.hit_voice_volume == "loud" ? 3 : 2;
+}
+
 using SettingEntries = std::vector<std::pair<std::string, std::string>>;
 
 // The file is shared: the Windows launcher, the in-game PC SETTINGS page
@@ -2191,7 +2197,11 @@ struct Launcher {
             if (code == 0) {
                 const std::string tail = logTail("/private/import.log");
                 const bool voices = logged("DOA4 hit voices imported.");
-                const bool voices_saved = !voices || settleHitVoices(defaults[HIT_VOICES]);
+                bool voices_saved = true;
+                // The game or another launcher saved the setting during the import, so it is newer than this row.
+                if (!hit_voices_edited_during_task && logged("Kept the Hit Voices setting saved during the import."))
+                    choice[HIT_VOICES] = hitVoicesChoice(loadSettings(root + "/private/launcher.json"));
+                else if (voices) voices_saved = settleHitVoices(defaults[HIT_VOICES]);
                 const auto join = [](std::string &list, const char *separator, const char *name) {
                     list += (list.empty() ? "" : separator) + std::string(name);
                 };
@@ -3258,8 +3268,7 @@ int main(int argc, char **argv)
         if (settings.fps == kFpsValues[i]) launcher.choice[FPS] = i;
     launcher.choice[VRR] = settings.vrr ? 1 : 0;
     launcher.choice[SURROUND] = settings.surround ? 1 : 0;
-    launcher.choice[HIT_VOICES] = !settings.hit_voices ? 0
-        : settings.hit_voice_volume == "quiet" ? 1 : settings.hit_voice_volume == "loud" ? 3 : 2;
+    launcher.choice[HIT_VOICES] = hitVoicesChoice(settings);
     launcher.choice[SKIP_INTRO] = settings.skip_intro ? 1 : 0;
     launcher.choice[CHECK_UPDATES] = settings.check_updates ? 1 : 0;
     if (launcher.updater_available && settings.check_updates) launcher.startUpdate(true);

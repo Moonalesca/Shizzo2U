@@ -865,6 +865,12 @@ void recomp_christie_set_enabled(bool on)
     *recomp_memory_u32(ROW_SIZES + CHRISTIE * 4u) = SIZE_LIST;
 }
 
+bool recomp_christie_costume_file(uint16_t file_id, char *path, size_t size)
+{
+    uint32_t room;
+    return christie.enabled && file_id >= FIRST_COSTUME_ID && file_of(file_id, path, size, &room);
+}
+
 void recomp_christie_set_matched(bool on)
 {
     recomp_christie_set_enabled(on);

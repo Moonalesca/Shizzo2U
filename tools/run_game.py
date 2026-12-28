@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 import uuid
 
 from build_game import (ROOT, installed_version, on_steamos, program_manifest, runner_path,
@@ -342,6 +343,20 @@ def _can_write_pending_mods(label):
     return True
 
 
+def _take_install_lock(held):
+    """Enter the install lock into held, waiting out an import that has it. Returns the error that kept
+    it away for 3 seconds: an antivirus lets go sooner, a read-only folder never does."""
+    from game_process import christie_install_lock
+    for wait in (0.5,) * 6 + (None,):
+        try:
+            held.enter_context(christie_install_lock(ROOT))
+            return None
+        except OSError as error:
+            if wait is None:
+                return error
+            time.sleep(wait)
+
+
 def sync_pending_doa3_costumes(disc):
     """Import missing DOA3 disc costumes from a remembered DOA3 source before boot.
 
@@ -369,6 +384,15 @@ def sync_pending_doa3_costumes(disc):
         print(f"DOA3 costumes import exited with {code}; the game still plays.", file=sys.stderr, flush=True)
 
 
+def _doa4_import_pending(key, label, saved):
+    """Whether to import label from the saved disc now: an import that failed is not repeated at each start."""
+    if not optional_discs.doa4_import_failed(ROOT, key, saved):
+        return True
+    print(f"{label} skipped: the last import from {saved.name} failed. To try again, choose your DOA4 disc "
+          "with Import Disc in the launcher or the game's Jukebox.", file=sys.stderr, flush=True)
+    return False
+
+
 def sync_pending_doa4_extras(disc):
     """Import missing DOA4 costumes and Christie slope throws from a remembered DOA4 source before boot.
 
@@ -384,6 +408,10 @@ def sync_pending_doa4_extras(disc):
         return
     saved = optional_discs.remembered_discs(ROOT, needed=("doa4",)).get("doa4")
     if saved is None:
+        return
+    costumes_needed = costumes_needed and _doa4_import_pending("costumes", "DOA4 costumes", saved)
+    slopes_needed = slopes_needed and _doa4_import_pending("christie-slopes", "DOA4 slope throws", saved)
+    if not costumes_needed and not slopes_needed:
         return
     if not _can_write_pending_mods("DOA4 extras"):
         return
@@ -529,21 +557,27 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
             code = RELAUNCH
             # The game's soft reset relaunches its own XBE; a fresh runner is that cold boot.
             while code == RELAUNCH:
-                from game_process import christie_install_lock
                 with contextlib.ExitStack() as launch_lock:
                     try:
                         launch_lock.enter_context(optional_discs.start_lock(ROOT))
                     except OSError as error:
                         print(f"Start lock skipped: {error}; the game still plays.", file=sys.stderr, flush=True)
+                    lock_error = None
                     if not isolated:
-                        optional_discs.import_queued_extras(ROOT)
-                        sync_pending_doa3_costumes(disc)
-                        sync_pending_doa4_extras(disc)
-                    try:  # after the imports, which take it themselves
-                        launch_lock.enter_context(christie_install_lock(ROOT))
-                    except OSError as error:
-                        print(f"Import lock skipped: {error}; the game still plays.",
-                              file=sys.stderr, flush=True)
+                        with contextlib.ExitStack() as tried:  # the imports below take the lock themselves
+                            lock_error = _take_install_lock(tried)
+                        if lock_error is None:
+                            optional_discs.import_queued_extras(ROOT)
+                            sync_pending_doa3_costumes(disc)
+                            sync_pending_doa4_extras(disc)
+                    lock_error = lock_error or _take_install_lock(launch_lock)
+                    if lock_error is not None:
+                        import game_process
+                        if game_process.import_running(ROOT):
+                            raise ValueError("a disc import or build is still running, and the game could load its "
+                                             "unfinished files. Wait until it is done, then try again")
+                        print(f"Import lock skipped: {lock_error}; the game still plays. "
+                              "Unfinished disc imports wait for the next start.", file=sys.stderr, flush=True)
                     child = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                              env=settings_env(env, cli, saved, swimsuits), encoding="utf-8", errors="surrogateescape")
                 with child:

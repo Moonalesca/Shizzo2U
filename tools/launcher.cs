@@ -677,11 +677,9 @@ class LauncherForm : Form
             Index = Math.Max(0, Array.IndexOf(FpsValues, Game.Int(settings, "fps", 60))) };
 
         surround = Choice("Output", "5.1 plays the game's native surround mix", new[] { "Stereo", "5.1" }, Game.Bool(settings, "surround", false), 0, false, "Sound");
-        bool hitVoices = Game.Bool(settings, "hitVoices", true);
-        string hitVoiceVolume = Game.Str(settings, "hitVoiceVolume", "normal");
         voiceSetting = new Row { Label = "Hit Voices", Section = "DOA4 Hit Voices", Info = "Imported DOA4 hit grunts and KO voices in offline fights",
             Names = new[] { "Off", "Quiet", "Normal", "Loud" }, Default = 2,
-            Index = !hitVoices ? 0 : hitVoiceVolume == "quiet" ? 1 : hitVoiceVolume == "loud" ? 3 : 2 };
+            Index = HitVoicesIndex(settings) };
 
         intro = Choice("Intro Movies", "Skip jumps straight to the title screen at boot", new[] { "Play", "Skip" }, Game.Bool(settings, "skipIntro", false), 0, false, "Experience");
         unlock = Choice("Unlocks", "Earn offers only profile-earned items; Everything never overwrites your save", new[] { "Everything", "Earn" }, !Game.Bool(settings, "unlockAll", true), 0);
@@ -912,6 +910,12 @@ class LauncherForm : Form
         if (error != null) notice = error;
         else if (!quiet) notice = pending != null ? UpdateStatus() : "You have the latest version";
         Invalidate();
+    }
+
+    static int HitVoicesIndex(Dictionary<string, object> settings)
+    {
+        string volume = Game.Str(settings, "hitVoiceVolume", "normal");
+        return !Game.Bool(settings, "hitVoices", true) ? 0 : volume == "quiet" ? 1 : volume == "loud" ? 3 : 2;
     }
 
     // The game can update shared settings while this window is open.
@@ -1899,7 +1903,15 @@ class LauncherForm : Form
                 pages[JukeboxPage].Info = JukeboxStatus();
                 importCostumes.Info = CostumeImportInfo();
                 bool doa4Voices = lines.Any(l => l.Trim() == "DOA4 hit voices imported.");
-                if (code == 0 && (voices || (kind == "import" && doa4Voices)) && voiceSetting.Index == 0)
+                if (code == 0 && !hitVoicesEditedDuringTask &&
+                    lines.Any(l => l.Trim() == "Kept the Hit Voices setting saved during the import."))
+                {
+                    // The game or another launcher saved it, so it is newer than this row.
+                    bool readable;
+                    var latest = Game.LoadSettings(out readable);
+                    if (readable) voiceSetting.Index = HitVoicesIndex(latest);
+                }
+                else if (code == 0 && (voices || (kind == "import" && doa4Voices)) && voiceSetting.Index == 0)
                 {
                     // Turn Hit Voices on after import unless the player switched it off mid-task; save either way.
                     if (!hitVoicesEditedDuringTask) voiceSetting.Index = voiceSetting.Default;

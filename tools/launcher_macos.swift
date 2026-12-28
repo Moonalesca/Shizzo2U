@@ -102,6 +102,11 @@ func boolSetting(_ key: String, _ fallback: Bool) -> Bool {
 func stringSetting(_ key: String, _ fallback: String) -> String {
     settings[key] as? String ?? fallback
 }
+func hitVoicesIndex(_ saved: [String: Any]) -> Int {
+    guard (saved["hitVoices"] as? NSNumber)?.boolValue ?? true else { return 0 }
+    let volume = saved["hitVoiceVolume"] as? String
+    return volume == "quiet" ? 1 : volume == "loud" ? 3 : 2
+}
 func screenSetting() -> String {
     settings["screen"] as? String ?? (boolSetting("widescreen", true) ? "16:9" : "4:3")
 }
@@ -267,13 +272,9 @@ final class LauncherView: NSView {
                   ["Off", "On"], boolSetting("vrr", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
     let surround = Row("Output", "5.1 plays the game's native surround mix", ["Stereo", "5.1"],
                        boolSetting("surround", false) ? 1 : 0, defaultIndex: 0, section: "Sound")
-    let hitVoices: Row = {
-        let on = boolSetting("hitVoices", true)
-        let vol = stringSetting("hitVoiceVolume", "normal")
-        let idx = !on ? 0 : vol == "quiet" ? 1 : vol == "loud" ? 3 : 2
-        return Row("Hit Voices", "Imported DOA4 hit grunts and KO voices in offline fights",
-                   ["Off", "Quiet", "Normal", "Loud"], idx, defaultIndex: 2, section: "DOA4 Hit Voices")
-    }()
+    let hitVoices = Row("Hit Voices", "Imported DOA4 hit grunts and KO voices in offline fights",
+                        ["Off", "Quiet", "Normal", "Loud"], hitVoicesIndex(settings), defaultIndex: 2,
+                        section: "DOA4 Hit Voices")
     let importVoicesRow = Row("Import DOA4 Voices", "Choose your Dead or Alive 4 ISO; existing clip selections are kept", ["Choose ISO"], 0)
     let musicFolder = Row("Music Folder", "Open the user_music folder for your own MP3, WAV and FLAC songs; they appear in the Jukebox as USER",
                           ["Open"], 0)
@@ -1004,7 +1005,10 @@ final class LauncherView: NSView {
                     .map { String($0).trimmingCharacters(in: .whitespaces) }
                 let voicesImported = logText.contains("DOA4 hit voices imported.")
                 var voiceSaveNotice: String?
-                if voicesImported && hitVoices.index == 0 {
+                if !hitVoicesEditedDuringTask && logText.contains("Kept the Hit Voices setting saved during the import.") {
+                    // The game or another launcher saved it, so it is newer than this row.
+                    if let latest = readSettings() { hitVoices.index = hitVoicesIndex(latest) }
+                } else if voicesImported && hitVoices.index == 0 {
                     if !hitVoicesEditedDuringTask {
                         hitVoices.index = hitVoices.defaultIndex
                     } else if let error = saveHitVoicesOff() {

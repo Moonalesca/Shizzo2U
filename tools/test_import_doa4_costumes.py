@@ -528,6 +528,12 @@ class Doa4MeshPhysicsTests(unittest.TestCase):
 
 
 class Doa4LayoutTests(unittest.TestCase):
+    def test_a_missing_package_is_no_failure_of_the_disc(self):
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(costume_format, "np", None), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(import_doa4_costumes.main(["doa4.iso", "--out", out]),
+                             import_doa4_costumes.PACKAGES_EXIT)
+
     def test_host_mapping(self):
         self.assertEqual(import_doa4_costumes.host_of_doa4("hyt01"), "ein")
         self.assertEqual(import_doa4_costumes.host_of_doa4("kas06"), "kas")

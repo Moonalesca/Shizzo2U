@@ -474,7 +474,8 @@ class ImportAndCliTests(unittest.TestCase):
             self.assertEqual(
                 [c.args[0][1:] for c in run2.call_args_list],
                 [[str(self.root / "tools" / "import_christie.py"), str(doa3.resolve()),
-                  "--doa4", str(doa4), "--disc", str(self.root / "private" / "play-disc")]],
+                  "--doa4", str(doa4), "--disc", str(self.root / "private" / "play-disc"),
+                  "--replacing", optional_discs._christie_identity(self.root)]],
             )
 
     def test_doa3_usa_disc_skips_christie_with_notice_and_imports_other_assets(self):
@@ -734,7 +735,8 @@ class ImportAndCliTests(unittest.TestCase):
             out = io.StringIO()
             with patch.dict("sys.modules", {"numpy": Mock(), "PIL": None}), \
                     contextlib.redirect_stdout(out):
-                self.assertEqual(optional_discs._import_doa4_costumes(self.root, "doa4.iso", failed), 1)
+                self.assertNotEqual(optional_discs._import_doa4_costumes(self.root, "doa4.iso", failed), 0)
+            self.assertFalse(optional_discs.doa4_import_failed(self.root, "costumes", "doa4.iso"))
             self.assertEqual(failed.call_args_list[0].args[0],
                              [python, "-m", "pip", "install", "--only-binary", "pillow", "pillow>=11.2.1"])
             self.assertIn("Could not install Pillow", out.getvalue())
@@ -784,10 +786,10 @@ class ImportAndCliTests(unittest.TestCase):
         run = Mock(return_value=0)
         err = io.StringIO()
         with patch("game_process.game_running", return_value=True), contextlib.redirect_stderr(err):
-            self.assertEqual(optional_discs._import_doa3_costumes(self.root, "doa3.iso", run),
-                             optional_discs.RUNNING_EXIT)
-            self.assertEqual(optional_discs._import_doa4_costumes(self.root, "doa4.iso", run),
-                             optional_discs.RUNNING_EXIT)
+            for costumes, disc in ((optional_discs._import_doa3_costumes, "doa3.iso"),
+                                   (optional_discs._import_doa4_costumes, "doa4.iso")):
+                self.assertEqual(costumes(self.root, disc, run), optional_discs.RUNNING_EXIT)
+        self.assertFalse(optional_discs.doa4_import_failed(self.root, "costumes", "doa4.iso"))
         run.assert_not_called()
         self.assertEqual(receipt.read_bytes(), b"earlier import")
         self.assertIn("Close DOA2U", err.getvalue())
@@ -1020,6 +1022,14 @@ class ImportAndCliTests(unittest.TestCase):
             run.assert_called_once()
             self.assertEqual(queued(), {"doa3", "doa4"})
             self.assertFalse(optional_discs.doa3_costumes_failed(self.root, doa3.resolve()))
+        # NumPy could not be installed, such as offline: the same, for either disc.
+        for codes in ([optional_discs.PACKAGES_EXIT], [0, optional_discs.PACKAGES_EXIT]):
+            with patch("optional_discs._has_doa3_costumes", return_value=True):
+                self.assertIn("could not install", start(Mock(side_effect=codes)))
+            self.assertEqual(queued(), {"doa3", "doa4"} if len(codes) == 1 else {"doa4"})
+            self.assertFalse(optional_discs.doa3_costumes_failed(self.root, doa3.resolve()))
+            self.assertFalse(optional_discs.doa4_import_failed(self.root, "costumes", doa4))
+        optional_discs.queue_extras(self.root, doa3)
         # DOA3 ends, DOA4 is refused: only DOA4 stays.
         start(Mock(side_effect=[1, optional_discs.RUNNING_EXIT]))
         self.assertEqual(queued(), {"doa4"})
@@ -1039,6 +1049,22 @@ class ImportAndCliTests(unittest.TestCase):
         # An importer that breaks is done with too, or no start would get past it.
         self.assertIn("import failed (broken)", start(Mock(side_effect=ValueError("broken"))))
         self.assertEqual(queued(), set())
+
+    def test_queueing_a_disc_lets_its_failed_doa4_imports_run_again(self):
+        doa3, doa4 = self.base / "doa3.iso", self.base / "doa4.iso"
+        make_doa3_iso(doa3)
+        make_doa4_iso(doa4)
+        (self.root / "private").mkdir(parents=True, exist_ok=True)
+
+        def failed_after(disc):
+            for path in optional_discs.FAILED_DOA4.values():
+                (self.root / path).write_text(f"{doa4.resolve()}\n", encoding="utf-8")
+            optional_discs.queue_extras(self.root, disc)
+            return [key for key in optional_discs.FAILED_DOA4
+                    if optional_discs.doa4_import_failed(self.root, key, doa4)]
+
+        self.assertEqual(failed_after(doa4), [])
+        self.assertEqual(failed_after(doa3), ["costumes"])  # her slope throws come from both discs
 
     def test_a_start_goes_on_when_the_importing_one_died(self):
         script = ("import sys, time; sys.path.insert(0, sys.argv[1]); import optional_discs\n"
