@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+RUNNING_EXIT = 75  # an importer refused because the game runs (EX_TEMPFAIL): try it again later
 RUNNING_MESSAGE = "Close DOA2U before importing or building; the running game still uses the current files."
 
 

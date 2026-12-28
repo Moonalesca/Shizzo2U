@@ -529,13 +529,17 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
             code = RELAUNCH
             # The game's soft reset relaunches its own XBE; a fresh runner is that cold boot.
             while code == RELAUNCH:
-                if not isolated:
-                    optional_discs.import_queued_extras(ROOT)
-                    sync_pending_doa3_costumes(disc)
-                    sync_pending_doa4_extras(disc)
                 from game_process import christie_install_lock
                 with contextlib.ExitStack() as launch_lock:
                     try:
+                        launch_lock.enter_context(optional_discs.start_lock(ROOT))
+                    except OSError as error:
+                        print(f"Start lock skipped: {error}; the game still plays.", file=sys.stderr, flush=True)
+                    if not isolated:
+                        optional_discs.import_queued_extras(ROOT)
+                        sync_pending_doa3_costumes(disc)
+                        sync_pending_doa4_extras(disc)
+                    try:  # after the imports, which take it themselves
                         launch_lock.enter_context(christie_install_lock(ROOT))
                     except OSError as error:
                         print(f"Import lock skipped: {error}; the game still plays.",

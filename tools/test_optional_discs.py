@@ -784,8 +784,10 @@ class ImportAndCliTests(unittest.TestCase):
         run = Mock(return_value=0)
         err = io.StringIO()
         with patch("game_process.game_running", return_value=True), contextlib.redirect_stderr(err):
-            self.assertEqual(optional_discs._import_doa3_costumes(self.root, "doa3.iso", run), 1)
-            self.assertEqual(optional_discs._import_doa4_costumes(self.root, "doa4.iso", run), 1)
+            self.assertEqual(optional_discs._import_doa3_costumes(self.root, "doa3.iso", run),
+                             optional_discs.RUNNING_EXIT)
+            self.assertEqual(optional_discs._import_doa4_costumes(self.root, "doa4.iso", run),
+                             optional_discs.RUNNING_EXIT)
         run.assert_not_called()
         self.assertEqual(receipt.read_bytes(), b"earlier import")
         self.assertIn("Close DOA2U", err.getvalue())
@@ -975,12 +977,77 @@ class ImportAndCliTests(unittest.TestCase):
                 optional_discs.import_queued_extras(self.root, run)
             self.assertIn("once every DOA2U window is closed", out.getvalue())
             self.assertTrue(queued.exists())
-            # A queue that cannot be removed would import at every start, and must not stop this one.
+            # A queue that cannot be removed imports again at the next start, and must not stop this one.
             with patch("optional_discs.Path.unlink", side_effect=PermissionError("read-only")):
                 optional_discs.import_queued_extras(self.root, run)
         self.assertIn("read-only", out.getvalue())
         self.assertTrue(queued.exists())
         run.assert_not_called()
+
+    def test_a_queued_disc_leaves_the_queue_only_when_its_import_ends(self):
+        doa3, doa4 = self.base / "doa3.iso", self.base / "doa4.iso"
+        make_doa3_iso(doa3)
+        make_doa4_iso(doa4)
+        (self.root / "tools").mkdir(parents=True, exist_ok=True)
+        for name in ("import_doa3_costumes.py", "import_doa4_costumes.py"):
+            (self.root / "tools" / name).write_text("# stub\n", encoding="utf-8")
+        path = self.root / optional_discs.QUEUED_EXTRAS
+
+        def queued():
+            return set(json.loads(path.read_text(encoding="utf-8"))) if path.exists() else set()
+
+        def start(run):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                optional_discs.import_queued_extras(self.root, run)
+            return out.getvalue()
+
+        optional_discs.queue_extras(self.root, doa3)
+        optional_discs.queue_extras(self.root, doa4)
+        # Refused because the game runs: both stay, and the DOA3 disc does not count as a failed one.
+        run = Mock(return_value=optional_discs.RUNNING_EXIT)
+        self.assertIn("once every DOA2U window is closed", start(run))
+        run.assert_called_once()
+        self.assertEqual(queued(), {"doa3", "doa4"})
+        self.assertFalse(optional_discs.doa3_costumes_failed(self.root, doa3.resolve()))
+        # Cut off: the same.
+        with self.assertRaises(KeyboardInterrupt):
+            start(Mock(side_effect=KeyboardInterrupt))
+        self.assertEqual(queued(), {"doa3", "doa4"})
+        # DOA3 ends, DOA4 is refused: only DOA4 stays.
+        start(Mock(side_effect=[1, optional_discs.RUNNING_EXIT]))
+        self.assertEqual(queued(), {"doa4"})
+        self.assertTrue(optional_discs.doa3_costumes_failed(self.root, doa3.resolve()))
+
+        # The game's picker can queue a disc while another imports, and that one waits for the next start.
+        def pick_while_importing(_cmd):
+            self.assertEqual(queued(), {"doa4"})
+            script = ("import sys; sys.path.insert(0, sys.argv[1]); import optional_discs; "
+                      "optional_discs.queue_extras(sys.argv[2], sys.argv[3])")
+            subprocess.run([sys.executable, "-c", script, str(Path(optional_discs.__file__).parent),
+                            str(self.root), str(doa3)], check=True, timeout=60)
+            return 1
+
+        start(pick_while_importing)
+        self.assertEqual(queued(), {"doa3"})
+        # An importer that breaks is done with too, or no start would get past it.
+        self.assertIn("import failed (broken)", start(Mock(side_effect=ValueError("broken"))))
+        self.assertEqual(queued(), set())
+
+    def test_a_start_goes_on_when_the_importing_one_died(self):
+        script = ("import sys, time; sys.path.insert(0, sys.argv[1]); import optional_discs\n"
+                  "with optional_discs.start_lock(sys.argv[2]):\n"
+                  "    print('held', flush=True)\n"
+                  "    time.sleep(60)")
+        other = subprocess.Popen([sys.executable, "-c", script, str(Path(optional_discs.__file__).parent), str(self.root)],
+                                 stdout=subprocess.PIPE, text=True)
+        self.addCleanup(other.stdout.close)
+        self.addCleanup(other.kill)
+        self.assertEqual(other.stdout.readline().strip(), "held")
+        printed = Mock(side_effect=lambda *_a, **_k: other.kill())
+        with patch("optional_discs.print", printed, create=True), optional_discs.start_lock(self.root):
+            self.assertIsNotNone(other.wait(timeout=10))
+        printed.assert_called_once()
+        self.assertIn("Waiting for another start", printed.call_args.args[0])
 
     def test_two_importers_queue_without_losing_a_disc(self):
         doa3, doa4 = self.base / "doa3.iso", self.base / "doa4.iso"

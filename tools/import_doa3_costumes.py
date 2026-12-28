@@ -52,7 +52,7 @@ from costume_format import (
     safe_mod_dir,
 )
 from disc_source import detect, open_source
-from game_process import refuse_if_running
+from game_process import RUNNING_EXIT, refuse_if_running
 
 ROOT = Path(__file__).resolve().parents[1]
 BOOSTER_PATTERN = re.compile(r"^[a-z]{3}a[012]$")
@@ -1309,7 +1309,7 @@ def main(argv=None):
                         help="also import DOA3 Booster or disc costumes that duplicate stock DOA2U or DOA4 outfits")
     args = parser.parse_args(argv)
     if Path(args.out).resolve() == (ROOT / "mods").resolve() and refuse_if_running(ROOT):
-        return 1
+        return RUNNING_EXIT
 
     try:
         if args.folder:

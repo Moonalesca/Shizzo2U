@@ -20,7 +20,7 @@ import sys
 import tempfile
 
 from disc_source import detect, open_source, resolve_disc_file
-from game_process import RUNNING_MESSAGE, costume_publish_guard, game_running
+from game_process import RUNNING_EXIT, RUNNING_MESSAGE, costume_publish_guard, game_running
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -396,7 +396,7 @@ def _publish_costumes(root, present, publish):
     with costume_publish_guard(root) as game_closed:
         if not game_closed:
             print(RUNNING_MESSAGE, file=sys.stderr, flush=True)
-            return 1
+            return RUNNING_EXIT
         return 0 if missing and present(root) else publish()
 
 
@@ -1151,25 +1151,46 @@ EXTRA_ASSETS = {"doa3": ("christie", "costumes"), "doa4": ("christie-slopes", "c
 
 
 @contextlib.contextmanager
-def _queue_lock(root):
-    """One process at a time changes the queue, so none loses a disc another just added."""
-    path = (Path(root) / QUEUED_EXTRAS).with_suffix(".lock")
+def _file_lock(path, waiting=None):
+    """One process at a time; waiting is printed once while another has it. The OS frees it when its process ends."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "a+b") as lock:  # closing it frees the lock
-        if sys.platform == "win32":
+        if os.name == "nt":  # not sys.platform, which tests patch
             import msvcrt
             lock.seek(0)
+            mode = msvcrt.LK_NBLCK
             while True:
                 try:
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)  # tries for about 10 s, then raises
+                    msvcrt.locking(lock.fileno(), mode, 1)
                     break
                 except OSError as error:
                     if error.errno not in (errno.EDEADLOCK, errno.EACCES):  # not another process's lock
                         raise
+                if waiting:
+                    print(waiting, flush=True)
+                    waiting = None
+                mode = msvcrt.LK_LOCK  # tries for about 10 s, then raises
         else:
             import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                if waiting:
+                    print(waiting, flush=True)
+                fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+def _queue_lock(root):
+    """For changes to the queue, so none loses a disc another process just added. Never held over an import:
+    the game's picker takes it too."""
+    return _file_lock((Path(root) / QUEUED_EXTRAS).with_suffix(".lock"))
+
+
+def start_lock(root):
+    """Held from a start's imports until its game runs, so another start neither skips them nor plays over them."""
+    return _file_lock(Path(root) / "private/.start.lock",
+                      "Waiting for another start of the game, which may be importing a disc...")
 
 
 def _queued_extras(root):
@@ -1180,6 +1201,35 @@ def _queued_extras(root):
     if not isinstance(data, dict):
         return {}
     return {disc_id: path for disc_id, path in data.items() if disc_id in EXTRA_ASSETS and isinstance(path, str)}
+
+
+def _write_queue(root, queued):
+    """Under _queue_lock."""
+    target = Path(root) / QUEUED_EXTRAS
+    if not queued:
+        target.unlink(missing_ok=True)
+        return
+    # Closing the game ends this importer, which must not lose a disc queued before.
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=target.parent,
+                                     prefix=target.name, suffix=".tmp", delete=False) as temporary:
+        temporary.write(json.dumps(queued) + "\n")
+    try:
+        os.replace(temporary.name, target)
+    except BaseException:
+        os.unlink(temporary.name)
+        raise
+
+
+def _unqueue(root, disc_id, path):
+    """Drop a disc that is done with, unless the player has queued another one since."""
+    try:
+        with _queue_lock(root):
+            queued = _queued_extras(root)
+            if queued.get(disc_id) == path:
+                del queued[disc_id]
+                _write_queue(root, queued)
+    except OSError as error:
+        print(f"Warning: the queued {disc_id.upper()} disc imports again at the next start ({error}).", flush=True)
 
 
 def doa3_costumes_failed(root, path):
@@ -1237,18 +1287,8 @@ def queue_extras(root, path):
     if disc_id not in EXTRA_ASSETS:
         raise ValueError("Choose a Dead or Alive 3 or Dead or Alive 4 disc image")
     disc = str(validate_disc(disc_id, path))
-    target = Path(root) / QUEUED_EXTRAS
     with _queue_lock(root):
-        queued = {**_queued_extras(root), disc_id: disc}
-        # Closing the game ends this importer, which must not lose a disc queued before.
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=target.parent,
-                                         prefix=target.name, suffix=".tmp", delete=False) as temporary:
-            temporary.write(json.dumps(queued) + "\n")
-        try:
-            os.replace(temporary.name, target)
-        except BaseException:
-            os.unlink(temporary.name)
-            raise
+        _write_queue(root, {**_queued_extras(root), disc_id: disc})
     if disc_id == "doa4":
         return "Restart the game to add DOA4 costumes."
     retry_doa3_costumes(root)
@@ -1258,23 +1298,25 @@ def queue_extras(root, path):
 
 
 def import_queued_extras(root, run=subprocess.call):
-    """Import what queue_extras noted, again if it is already there. Failures warn; the game still starts."""
-    if not _queued_extras(root):
+    """Import what queue_extras noted, again if it is already there. Failures warn; the game still starts.
+
+    Call it under start_lock. A disc leaves the queue once its imports have ended, however they did: one that
+    fails must not hold up every start. It stays when they were cut off, or refused because the game runs."""
+    queued = _queued_extras(root)
+    if not queued:
         return
+    waits = "The queued disc imports once every DOA2U window is closed."
     try:
-        with _queue_lock(root):
-            queued = _queued_extras(root)
-            if game_running(root):
-                print("The queued disc imports once every DOA2U window is closed.", flush=True)
-                return
-            # Once: a disc that fails must not hold up every start after this one.
-            (Path(root) / QUEUED_EXTRAS).unlink(missing_ok=True)
+        if game_running(root):
+            print(waits, flush=True)
+            return
     except OSError as error:
         print(f"Warning: the queued disc import was skipped ({error}); the game still plays.", flush=True)
         return
     discs = {disc_id: Path(path) for disc_id, path in queued.items() if probe_disc(path) == disc_id}
     for disc_id in queued.keys() - discs.keys():
         print(f"Warning: the queued {disc_id.upper()} disc is gone or damaged; choose it again.", flush=True)
+        _unqueue(root, disc_id, queued[disc_id])
     if not discs:
         return
     # Christie imports from both discs at once, so a queued DOA3 disc keeps the saved DOA4 one's throws.
@@ -1294,8 +1336,11 @@ def import_queued_extras(root, run=subprocess.call):
             print(f"Importing {label} from {source.name}; this takes a few minutes...", flush=True)
             try:
                 code = importer(root, source, run, sources)
-            except OSError as error:
+            except Exception as error:  # any that got out would stop every start
                 code = error
+            if code == RUNNING_EXIT:
+                print(waits, flush=True)
+                return
             if code:
                 print(f"Warning: {label} import failed ({code}); the game still plays.", flush=True)
                 if disc_id == "doa3" and key == "costumes":
@@ -1303,7 +1348,9 @@ def import_queued_extras(root, run=subprocess.call):
                         (Path(root) / FAILED_DOA3_COSTUMES).write_text(f"{source}\n", encoding="utf-8", newline="\n")
                     except OSError:
                         pass
-    remember_discs(root, discs)
+        if disc_id in discs:
+            remember_discs(root, {disc_id: discs[disc_id]})
+            _unqueue(root, disc_id, queued[disc_id])
 
 
 def _is_doaxbv_folder(path):

@@ -901,7 +901,7 @@ class ImporterTests(unittest.TestCase):
             out = os.path.join(root, "private", "christie")
             with mock.patch.object(importer, "ROOT", root), \
                     mock.patch("game_process.refuse_if_running", return_value=True) as refuse:
-                self.assertEqual(importer.main(["doa3.iso", "--out", out]), 1)
+                self.assertEqual(importer.main(["doa3.iso", "--out", out]), 75)  # game_process.RUNNING_EXIT
             refuse.assert_called_once_with(root)
 
     def test_main_rechecks_running_game_under_lock_before_writing_outputs(self):
@@ -918,7 +918,7 @@ class ImporterTests(unittest.TestCase):
                     mock.patch.object(importer, "open_source", return_value=fake_src), \
                     mock.patch.object(importer, "convert", return_value=({"a.bin": b"data"}, {})), \
                     mock.patch.object(importer, "write_outputs") as write_out:
-                self.assertEqual(importer.main(["doa3.iso", "--disc", disc, "--out", out]), 1)
+                self.assertEqual(importer.main(["doa3.iso", "--disc", disc, "--out", out]), 75)
             self.assertEqual(refuse.call_count, 2)
             write_out.assert_not_called()
             self.assertTrue(os.path.isfile(os.path.join(root, "private", ".christie.lock")))
