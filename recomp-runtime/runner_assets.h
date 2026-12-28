@@ -18,6 +18,9 @@ void recomp_runner_assets_reset(void);
 /* Zeroed guest memory for this boot. The features' needs are fixed, so a
    full area stops the runner. */
 uint32_t recomp_runner_alloc(uint32_t size, uint32_t alignment);
+/* Same as recomp_runner_alloc, returning 0 instead of stopping if the area
+   cannot fit the request (for optional runtime assets). */
+uint32_t recomp_runner_try_alloc(uint32_t size, uint32_t alignment);
 
 /* ---- Sprites ---------------------------------------------------------- */
 

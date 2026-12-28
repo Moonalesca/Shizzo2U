@@ -33,6 +33,7 @@
 #include "costume_inject.h"
 #include "costume_picture.h"
 #include "extra_costumes.h"
+#include "fighter_props.h"
 #include "multi_cloth.h"
 #include "christie.h"
 #include "unlock_profile.h"
@@ -1062,6 +1063,7 @@ static void bootGuest()
     recomp_runner_assets_reset();
     recomp_big_xpr_reset();
     recomp_multi_cloth_reset();
+    recomp_fighter_props_reset();
     recomp_christie_install_assets();
     recomp_extra_costumes_install();
     recomp_live_costumes_install();
@@ -1082,6 +1084,7 @@ static void bootGuest()
     recomp_menu_quit_install();
     recomp_menu_categories_install(recomp_menu_picture_palette());
     recomp_live_tv_ui_install(recomp_menu_picture_palette());
+    recomp_fighter_props_install(recomp_disc_root_path);
     if (const char *card = std::getenv("RECOMP_DEDICATION_CARD"); card != nullptr && *card != '\0') {
         if (loadCard(card)) recomp_kernel_read_hook = noteRead;
         else std::fprintf(stderr, "recomp runner: dedication card is not a 24/32-bit BMP; skipped\n");

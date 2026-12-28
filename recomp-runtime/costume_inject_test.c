@@ -1066,6 +1066,68 @@ static int test_synctest_replay_redraws_same_present(void)
     return 0;
 }
 
+static int test_story_hand_props_passthrough(void)
+{
+    set_env_var("RECOMP_COSTUME_NATIVE_HANDS", "");
+    recomp_costume_inject_install();
+    setup_slot0(0x07u, 0u, 1u, 2u, 8u, 9u); /* Helena COS. 1 */
+
+    /* Populate stock Helena kind=8 locket (objs 35, 36, 38) and kind=3/0xfe bone-11 rose (obj 31). */
+    const uint32_t phys = ADDR_SLOT_PHYSICS;
+    const uint32_t k8_data = 0x00500000u;
+    const uint32_t r0_data = 0x00500100u;
+    const uint32_t r1_data = 0x00500140u;
+    *recomp_memory(phys + 0x05u, 1u) = 1u; /* 1 extra */
+    *recomp_memory(phys + 0x25f0u, 1u) = 8u; /* kind 8 */
+    *recomp_memory_u32_checked(phys + 0x25f0u + 0x10u) = k8_data;
+    *recomp_memory_u16_checked(k8_data + 0x02u) = 35u;
+    *recomp_memory_u16_checked(k8_data + 0x1au) = 36u;
+    *recomp_memory_u16_checked(k8_data + 0x32u) = 38u;
+
+    *recomp_memory(phys + 0x0bu, 1u) = 1u; /* 1 0xFE group */
+    *recomp_memory(phys + 0xf718u, 1u) = 3u; /* kind 3 */
+    *recomp_memory_u32_checked(phys + 0xf718u + 4u) = r0_data;
+    *recomp_memory_u32_checked(phys + 0xf718u + 8u) = r1_data;
+    *recomp_memory_u16_checked(r0_data) = 31u;
+    *recomp_memory(r0_data + 2u, 1u) = 0u;
+    *recomp_memory(r0_data + 3u, 1u) = 11u;
+    *recomp_memory_u16_checked(r1_data) = 31u;
+    *recomp_memory(r1_data + 2u, 1u) = 1u;
+    *recomp_memory(r1_data + 3u, 1u) = 11u;
+
+    const unsigned prop_objs[4] = {31u, 35u, 36u, 38u};
+    for (unsigned i = 0u; i < 4u; ++i) {
+        *recomp_memory_u32_checked(ADDR_SLOT_OBJECTS + prop_objs[i] * 4u) = obj_addr(prop_objs[i]);
+    }
+
+    RecompCostumePart parts[2];
+    float dummy_fist[9] = {0};
+    float dummy_skinned[24] = {0};
+    uint16_t dummy_idx[3] = {0, 1, 2};
+    RecompCostumeAsset asset = make_suit_asset(parts, dummy_fist, dummy_skinned, dummy_idx);
+    stub_asset = &asset;
+    stub_swap_counter = 60u;
+    submitted.count = 0u;
+
+    const float verts[9] = {0};
+    const RecompD3dPresenterDrawCommand draw = make_draw(verts, 3u, dummy_idx, 3u);
+
+    /* Every stock hand prop passes through unmodified (returns false, submits no suit draw). */
+    for (unsigned i = 0u; i < 4u; ++i) {
+        *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = obj_addr(prop_objs[i]);
+        CHECK(!recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &draw, NULL, NULL));
+    }
+    CHECK(submitted.count == 0u);
+
+    /* Body object still triggers normal swimsuit replacement. */
+    *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = obj_addr(2u);
+    CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &draw, NULL, NULL));
+    CHECK(submitted.count == 2u);
+
+    stub_asset = NULL;
+    return 0;
+}
+
 int main(void)
 {
     guest_ram = calloc(1u, TEST_RAM_SIZE);
@@ -1079,6 +1141,7 @@ int main(void)
     if (test_story_menu_bank_lookup_by_bone_bank() != 0) { free(guest_ram); return 1; }
     if (test_relight_consistent_across_trigger_materials() != 0) { free(guest_ram); return 1; }
     if (test_synctest_replay_redraws_same_present() != 0) { free(guest_ram); return 1; }
+    if (test_story_hand_props_passthrough() != 0) { free(guest_ram); return 1; }
     free(guest_ram);
     return 0;
 }

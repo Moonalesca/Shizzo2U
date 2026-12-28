@@ -608,6 +608,11 @@ if(UNIX)
     target_link_libraries(recomp_multi_cloth_test PRIVATE m)
 endif()
 add_test(NAME recomp-runtime-multi-cloth COMMAND recomp_multi_cloth_test)
+add_executable(recomp_fighter_props_test fighter_props.c fighter_props_test.c)
+if(UNIX)
+    target_link_libraries(recomp_fighter_props_test PRIVATE m)
+endif()
+add_test(NAME recomp-runtime-fighter-props COMMAND recomp_fighter_props_test)
 add_executable(recomp_suit_recipe_test suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c suit_recipe_test.c)
 add_test(NAME recomp-runtime-suit-recipe COMMAND recomp_suit_recipe_test)
 add_executable(recomp_suit_joints_test suit_joints.c body_joints.c suit_joints_test.c)
@@ -1395,7 +1400,7 @@ if(RECOMP_PROGRAM_DIR)
         input_model.c input_adapter.c input_host_win32.c input_bindings.c input_pulse_source.c
         synctest.c synctest_modules.c rollback.c netplay.c rebind.cpp cpu_costume.c big_xpr.c combo_hud.c frame_data.c frame_data_view.c
         costume_inject.c costume_asset.c costume_picture.cpp costume_menu.c costume_select.cpp costume_pose.c costume_teams.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
-        game_hud_text.c extra_costumes.c multi_cloth.c multi_cloth_load.c
+        game_hud_text.c extra_costumes.c fighter_props.c multi_cloth.c multi_cloth_load.c
         hit_voice.c ko_replay.c hold_feedback.c frame_meter.c spectator_stage.c
         unlock_profile.c pc_settings.c pc_settings_text.c button_config.c rebind_art.c controller_names.c select_memory.cpp
         pc_settings_store.cpp settings_file.cpp runner_assets.c menu_quit.c menu_categories.c quit_icon.c jukebox.c user_music.cpp jukebox_import.c jukebox_toast.c

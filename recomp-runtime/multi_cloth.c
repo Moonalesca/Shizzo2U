@@ -786,16 +786,21 @@ void recomp_multi_cloth_step_slot(unsigned bone_slot, unsigned phys_slot, bool f
     }
 }
 
-static void physics_init_hook(void)
+void recomp_multi_cloth_physics_init_with_base(RecompFunction base)
 {
     const uint32_t slot = kernel_arg(1u);
     const uint32_t phys_table = kernel_arg(2u);
-    sub_000587F0();
+    (base != NULL ? base : sub_000587F0)();
     if (slot >= RECOMP_MULTI_CLOTH_SLOTS) return;
     const char *mcl = find_mcl_for_phys(phys_table);
     if (mcl == NULL || !mc_load_mcl_file(slot, mcl)) {
         mc_clear_slot(slot);
     }
+}
+
+static void physics_init_hook(void)
+{
+    recomp_multi_cloth_physics_init_with_base(sub_000587F0);
 }
 
 void recomp_multi_cloth_render_task_with_base(RecompFunction base)
