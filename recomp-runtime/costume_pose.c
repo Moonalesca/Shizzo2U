@@ -645,11 +645,11 @@ static void rest_position(const RecompCostumePart *p, const float bind[16], uint
 static void match_chest_softness(RecompCostumeAsset *a)
 {
     enum { NEAREST = 6 };
-    a->chest_matched = true;
     size_t count = 0;
     for (uint32_t i = 0; i < a->part_count; ++i)
         if (!(a->parts[i].flags & 16u) && soft_chest_bind(&a->parts[i])) count += a->parts[i].vertex_count;
     float (*skin)[4] = count ? malloc(count * sizeof *skin) : NULL;
+    a->chest_matched = skin || !count; /* out of memory: try again next pose */
     if (!skin) return;
     count = 0;
     for (uint32_t i = 0; i < a->part_count; ++i) {
