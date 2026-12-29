@@ -43,6 +43,7 @@
 #include "select_memory.h"
 #include "sparring_dummy.h"
 #include "stage_variant_hud.h"
+#include "vs_cpu.h"
 #include "button_config.h"
 #include "runner_assets.h"
 #include "menu_categories.h"
@@ -303,6 +304,7 @@ static void pcSettingChanged(unsigned setting, unsigned choice, void *)
     case RECOMP_PC_TEXT_CHAT: recomp_live_chat_set_placement(choice); break;
     case RECOMP_PC_SPARRING_DUMMY: recomp_sparring_dummy_set_enabled(choice == 1u); break;
     case RECOMP_PC_STAGE_SELECT: applyStageSelect(choice); break;
+    case RECOMP_PC_VERSUS_CPU: recomp_vs_cpu_set_level(choice); break;
     case RECOMP_PC_DISPLAY_MODE: recomp_d3d_presenter_set_display_mode(choice); break;
     case RECOMP_PC_RESOLUTION:
     case RECOMP_PC_MSAA:
@@ -448,6 +450,8 @@ static void installPcSettings(bool online)
     recomp_select_memory_set_enabled(choices[RECOMP_PC_REMEMBER_PICKS] == 1u);
     recomp_sparring_dummy_set_online(online);
     recomp_sparring_dummy_set_enabled(choices[RECOMP_PC_SPARRING_DUMMY] == 1u);
+    recomp_vs_cpu_set_online(online);
+    recomp_vs_cpu_set_level(choices[RECOMP_PC_VERSUS_CPU]);
     applyStageSelect(choices[RECOMP_PC_STAGE_SELECT]);
     recomp_input_host_set_keyboard_port(choices[RECOMP_PC_KEYBOARD_PORT]);
     recomp_combo_hud_set_frame_data(hudScopeEnabled(choices[RECOMP_PC_FRAME_DATA], online));
@@ -690,6 +694,7 @@ static void setOnlineMode(bool online)
     recomp_select_memory_set_online(online);
     recomp_stage_select_set_online(online);
     recomp_sparring_dummy_set_online(online);
+    recomp_vs_cpu_set_online(online);
     recomp_ko_replay_set_online(online);
     // Frame data and hold feedback follow the player's Off / Sparring / Always scope.
     recomp_hold_feedback_set_online(online);
@@ -702,7 +707,8 @@ static void setOnlineMode(bool online)
     // Online, those rows apply when Live leaves DOA ONLINE, or at the next start
     // for a run that stays online; offline they apply at once.
     for (unsigned setting : {RECOMP_PC_CPU_COSTUMES, RECOMP_PC_FREE_CAMERA,
-                            RECOMP_PC_JUKEBOX_TOAST, RECOMP_PC_REMEMBER_PICKS}) {
+                            RECOMP_PC_JUKEBOX_TOAST, RECOMP_PC_REMEMBER_PICKS,
+                            RECOMP_PC_VERSUS_CPU}) {
         recomp_pc_settings_set_live(setting, !online);
         recomp_pc_settings_set_after_online(setting, online && liveSwitchable);
     }

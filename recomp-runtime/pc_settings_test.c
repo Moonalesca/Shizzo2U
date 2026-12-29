@@ -478,17 +478,17 @@ static void quick_plate(int x, int y, int width, bool selected)
 }
 static void quick_title(int x, int y, int width, uint32_t text) { (void)x; (void)y; (void)text; ++titles; title_width = (unsigned)width; }
 static int right_x_max;
-static char quick_left[8][40], quick_right[8][40], quick_desc[128]; /* each draw's row labels, values and description */
-static uint32_t right_text[8];
+static char quick_left[16][40], quick_right[16][40], quick_desc[128]; /* each draw's row labels, values and description */
+static uint32_t right_text[16];
 static void quick_text(uint32_t text, int x, int y, bool bright, unsigned align)
 {
     (void)y; (void)bright;
     if (align == 2u) {
-        if (right_texts < 8u) snapshot(quick_right[right_texts], text);
-        right_text[right_texts++ % 8u] = text;
+        if (right_texts < 16u) snapshot(quick_right[right_texts], text);
+        right_text[right_texts++ % 16u] = text;
         if (x > right_x_max) right_x_max = x;
     } else if (align == 0u) {
-        if (left_texts < 8u) snapshot(quick_left[left_texts], text);
+        if (left_texts < 16u) snapshot(quick_left[left_texts], text);
         ++left_texts;
     } else {
         ++centred_texts;
@@ -571,6 +571,7 @@ int main(void)
         recomp_pc_settings_choices(RECOMP_PC_TEXT_CHAT) == 4u &&
         recomp_pc_settings_choices(RECOMP_PC_SPARRING_DUMMY) == 2u &&
         recomp_pc_settings_choices(RECOMP_PC_STAGE_SELECT) == 2u &&
+        recomp_pc_settings_choices(RECOMP_PC_VERSUS_CPU) == 9u &&
         recomp_pc_settings_choices(99u) == 0u);
     expect("live rows", recomp_pc_settings_applies_now(RECOMP_PC_UNLOCKS) &&
         recomp_pc_settings_applies_now(RECOMP_PC_FREE_CAMERA) &&
@@ -585,6 +586,7 @@ int main(void)
         recomp_pc_settings_applies_now(RECOMP_PC_TEXT_CHAT) &&
         recomp_pc_settings_applies_now(RECOMP_PC_SPARRING_DUMMY) &&
         recomp_pc_settings_applies_now(RECOMP_PC_STAGE_SELECT) &&
+        recomp_pc_settings_applies_now(RECOMP_PC_VERSUS_CPU) &&
         !recomp_pc_settings_applies_now(RECOMP_PC_SCREEN) &&
         !recomp_pc_settings_applies_now(RECOMP_PC_SHARPEN) && !recomp_pc_settings_applies_now(RECOMP_PC_AO) &&
         !recomp_pc_settings_applies_now(RECOMP_PC_MSAA));
@@ -725,13 +727,14 @@ int main(void)
     hook(0x00091560u, picks_help, 3u);
     expect("remember picks help", strcmp(help_line(help_text), "Remembers your last fighter and stage selections.") == 0);
     recomp_pc_settings_set_after_online(RECOMP_PC_FREE_CAMERA, false);
-    /* Gameplay holds nine rows: Remember Picks, off, then Stage Select, on Wide Hero, then the disc import. */
+    /* Gameplay holds ten rows: Remember Picks, Stage Select, Versus CPU (Options, Level 1-8), then the disc import. */
     label_calls = 0u;
     hook(draw, &context, 1u);
-    expect("gameplay rows", label_list_counts[1] == 9u && value_count == 9u &&
+    expect("gameplay rows", label_list_counts[1] == 10u && value_count == 10u &&
         strcmp(label_str[6], "Remember Picks") == 0 && strcmp(value_str[6], "Off") == 0 &&
         strcmp(label_str[7], "Stage Select") == 0 && strcmp(value_str[7], "Wide Hero") == 0 &&
-        strcmp(label_str[8], "Costumes & Christie") == 0 && strcmp(value_str[8], "Import Disc") == 0);
+        strcmp(label_str[8], "Versus CPU") == 0 && strcmp(value_str[8], "Options") == 0 &&
+        strcmp(label_str[9], "Costumes & Christie") == 0 && strcmp(value_str[9], "Import Disc") == 0);
     wr16(CURSORS + 2u, 6u);
     step_delta = 1;
     hook(0x0011cfc0u, none, 2u);
@@ -745,6 +748,22 @@ int main(void)
     expect("stage select row", changed_setting == RECOMP_PC_STAGE_SELECT && changed_choice == 1u &&
         recomp_pc_settings_choice(RECOMP_PC_STAGE_SELECT) == 1u);
     wr16(CURSORS + 2u, 8u);
+    const uint32_t vs_cpu_help[3] = {19u, 8u, 0u};
+    hook(0x00091560u, vs_cpu_help, 3u);
+    expect("versus cpu help", strcmp(help_line(help_text),
+        "Offline Versus CPU level; Options uses game difficulty.") == 0);
+    static const char *const vs_cpu_values[9] = {"Level 1", "Level 2", "Level 3", "Level 4",
+        "Level 5", "Level 6", "Level 7", "Level 8", "Options"};
+    for (unsigned step = 0u; step < 9u; ++step) {
+        step_delta = 1;
+        hook(0x0011cfc0u, none, 2u);
+        step_delta = 0;
+        hook(draw, &context, 1u);
+        expect("versus cpu steps", changed_setting == RECOMP_PC_VERSUS_CPU && changed_choice == (step + 1u) % 9u &&
+            recomp_pc_settings_choice(RECOMP_PC_VERSUS_CPU) == (step + 1u) % 9u &&
+            strcmp(value_str[8], vs_cpu_values[step]) == 0);
+    }
+    wr16(CURSORS + 2u, 9u);
     changed_setting = 99u;
     step_delta = 1;
     hook(0x0011cfc0u, none, 2u);
@@ -754,7 +773,7 @@ int main(void)
     hook(0x0011cfc0u, none, 2u);
     confirm_pressed = 0u;
     expect("import row confirms", extras_imports == 1u && changed_setting == 99u);
-    const uint32_t import_help[3] = {19u, 8u, 0u};
+    const uint32_t import_help[3] = {19u, 9u, 0u};
     hook(0x00091560u, import_help, 3u);
     expect("import row help", strcmp(help_line(help_text), "Add DOA3 or DOA4 costumes and Christie from your own disc image.") == 0);
     extras_status = "Restart the game to add DOA4 costumes.";
@@ -1566,6 +1585,23 @@ int main(void)
         changed_choice == 0u);
     recomp_pc_settings_quick_close();
 
+    /* Quick Settings Gameplay omits Costumes & Christie and ends on Versus CPU (row 8). */
+    recomp_pc_settings_quick_open();
+    quick_press(0x2u), quick_press(0x2u), quick_press(0x2u); /* Gameplay */
+    quick_press(0x8u), quick_press(0x1u); /* wrap to last row: Versus CPU */
+    left_texts = right_texts = 0u;
+    recomp_pc_settings_quick_draw();
+    expect("quick gameplay rows", left_texts == 9u && right_texts == 9u &&
+        strcmp(quick_left[8], "Versus CPU") == 0 && strcmp(quick_right[8], "Options") == 0);
+    changed_setting = 99u;
+    quick_press(0x4u); /* Left wraps from Options to Level 8 */
+    expect("quick versus cpu wraps to level 8", changed_setting == RECOMP_PC_VERSUS_CPU &&
+        changed_choice == 8u && recomp_pc_settings_choice(RECOMP_PC_VERSUS_CPU) == 8u);
+    quick_press(0x8u); /* Right returns to Options */
+    expect("quick versus cpu returns to options", changed_setting == RECOMP_PC_VERSUS_CPU &&
+        changed_choice == 0u && recomp_pc_settings_choice(RECOMP_PC_VERSUS_CPU) == 0u);
+    recomp_pc_settings_quick_close();
+
     /* Audio's volumes show their numbers, stop at 0 and 100, and go to the
        game's profile byte and setter, as PC SETTINGS' do. */
     *recomp_memory(PROFILE + 0x1au, 1u) = 81u;
@@ -1642,7 +1678,7 @@ int main(void)
             recomp_pc_settings_quick_open();
             for (unsigned c = 0u; c < 6u; ++c) {
                 quick_press(0x8u);
-                for (unsigned row = 0u; row < 8u; ++row) {
+                for (unsigned row = 0u; row < 9u; ++row) {
                     quick_desc[0] = '\0';
                     recomp_pc_settings_quick_draw();
                     const unsigned length = (unsigned)strlen(quick_desc);

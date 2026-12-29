@@ -125,6 +125,9 @@ void choose(const Entries &entries, const RecompPcSettingsStore &store, std::uin
     choices[RECOMP_PC_TEXT_CHAT] = chat == "stretch" ? 1u : chat == "float" ? 2u : chat == "off" ? 3u : 0u;
     choices[RECOMP_PC_SPARRING_DUMMY] = boolean(entries, "sparringDummy2P", false) ? 1u : 0u;
     choices[RECOMP_PC_STAGE_SELECT] = boolean(entries, "classicStageSelect", false) ? 1u : 0u;
+    // Options is choice 0; an explicit Versus CPU level 1..8 is that choice.
+    const int vsCpu = integer(entries, "versusCpuLevel", 0);
+    choices[RECOMP_PC_VERSUS_CPU] = 1 <= vsCpu && vsCpu <= 8 ? static_cast<std::uint8_t>(vsCpu) : 0u;
 }
 
 void put(Entries *entries, const char *key, std::string value)
@@ -233,6 +236,10 @@ bool recomp_pc_settings_write(const std::string &path, const RecompPcSettingsSto
     put(&entries, "textChat", std::string("\"") + TEXT_CHATS[choices[RECOMP_PC_TEXT_CHAT] & 3u] + "\"");
     put(&entries, "sparringDummy2P", flag(choices[RECOMP_PC_SPARRING_DUMMY] == 1u));
     put(&entries, "classicStageSelect", flag(choices[RECOMP_PC_STAGE_SELECT] == 1u));
+    if (choices[RECOMP_PC_VERSUS_CPU] >= 1u && choices[RECOMP_PC_VERSUS_CPU] <= 8u)
+        put(&entries, "versusCpuLevel", std::to_string(choices[RECOMP_PC_VERSUS_CPU]));
+    else
+        put(&entries, "versusCpuLevel", "\"options\"");
     std::string out = "{";
     for (std::size_t i = 0u; i < entries.size(); ++i)
         out += (i == 0u ? "\"" : ",\"") + entries[i].first + "\":" + entries[i].second;
