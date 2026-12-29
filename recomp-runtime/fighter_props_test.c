@@ -2,6 +2,7 @@
 /* Unit tests for fighter_props.c (Helena Story locket + victory rose fallback). */
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE /* mkdtemp */
 #endif
 #include "fighter_props.h"
 
@@ -557,6 +558,34 @@ static int test_capacity_guards(void)
     return 0;
 }
 
+/* A header that ends 4 bytes into a material block: the loader must skip the
+   props, not read past the file (AddressSanitizer reports the read). */
+static int test_truncated_material_block(void)
+{
+    enum { SIZE = 112u, MDL = 20u, OBJ = 44u };
+    reset_arena(XBOX_RUNNER_ASSET_SIZE);
+    size_t cat_sz = 0u;
+    uint8_t *cat = build_synthetic_cat(&cat_sz, false);
+    uint8_t *xpr = (uint8_t *)calloc(1u, SIZE);
+    CHECK(xpr != NULL && cat != NULL);
+    put16(cat + 0x20u + 0xf0u, 0u); /* the rose is the only object */
+    put16(cat + 0x20u + 0x110u, 0u);
+    put32(xpr, 0x30525058u);
+    put32(xpr + 4u, SIZE);
+    put32(xpr + 8u, SIZE);
+    put32(xpr + 12u, 0x80000000u);
+    put32(xpr + 16u, 0x18u);
+    put32(xpr + MDL + 4u, 1u);
+    put32(xpr + MDL + 0x14u, OBJ);
+    memcpy(xpr + OBJ, "OBJ\0", 4u);
+    put32(xpr + OBJ + 8u, 1u);
+    put32(xpr + OBJ + 0x40u, 1u);
+    CHECK(!recomp_fighter_props_load_from_buffers(xpr, SIZE, cat, cat_sz));
+    free(xpr);
+    free(cat);
+    return 0;
+}
+
 static int test_disc_afs_install(void)
 {
     reset_arena(XBOX_RUNNER_ASSET_SIZE);
@@ -569,15 +598,15 @@ static int test_disc_afs_install(void)
     char root[256], doa2[280], afs_path[320];
 #ifdef _WIN32
     snprintf(root, sizeof root, "fighter_props_tmp_%d", _getpid());
-    _mkdir(root);
+    CHECK(_mkdir(root) == 0);
     snprintf(doa2, sizeof doa2, "%s\\DOA2", root);
-    _mkdir(doa2);
+    CHECK(_mkdir(doa2) == 0);
     snprintf(afs_path, sizeof afs_path, "%s\\datahdd2.afs", doa2);
 #else
-    snprintf(root, sizeof root, "/tmp/fighter_props_tmp_%d", (int)getpid());
-    mkdir(root, 0777);
+    snprintf(root, sizeof root, "/tmp/fighter_props_XXXXXX");
+    CHECK(mkdtemp(root) != NULL);
     snprintf(doa2, sizeof doa2, "%s/DOA2", root);
-    mkdir(doa2, 0777);
+    CHECK(mkdir(doa2, 0700) == 0);
     snprintf(afs_path, sizeof afs_path, "%s/datahdd2.afs", doa2);
 #endif
     FILE *f = fopen(afs_path, "wb");
@@ -627,6 +656,7 @@ int main(void)
     int rc = test_load_and_inject_missing_props();
     if (rc == 0) rc = test_empty_and_null_tables_and_skip_cases();
     if (rc == 0) rc = test_capacity_guards();
+    if (rc == 0) rc = test_truncated_material_block();
     if (rc == 0) rc = test_disc_afs_install();
     recomp_fighter_props_reset();
     free(g_ram);

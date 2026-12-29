@@ -479,7 +479,7 @@ static bool parse_prop_obj(const uint8_t *xpr, uint32_t hdr_size, uint32_t obj_o
             out->obj_hdr_bytes = (bp + 4u) - obj_off;
             return true;
         }
-        if (bp > hdr_size - 0x80u) return false;
+        if (hdr_size - bp < 0x80u) return false;
         const uint32_t nxt = rd32(xpr + bp + 4u);
         const uint32_t sc = rd32(xpr + bp + 0x64u);
         if (nxt < 0x80u || nxt > hdr_size - bp || sc > 4u ||

@@ -1084,7 +1084,9 @@ static void bootGuest()
     recomp_menu_quit_install();
     recomp_menu_categories_install(recomp_menu_picture_palette());
     recomp_live_tv_ui_install(recomp_menu_picture_palette());
-    recomp_fighter_props_install(recomp_disc_root_path);
+    if (!recomp_fighter_props_install(recomp_disc_root_path))
+        std::fprintf(stderr, "recomp runner: Helena's hand props are unavailable; "
+                             "added costumes show without them\n");
     if (const char *card = std::getenv("RECOMP_DEDICATION_CARD"); card != nullptr && *card != '\0') {
         if (loadCard(card)) recomp_kernel_read_hook = noteRead;
         else std::fprintf(stderr, "recomp runner: dedication card is not a 24/32-bit BMP; skipped\n");
