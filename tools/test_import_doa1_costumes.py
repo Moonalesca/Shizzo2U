@@ -176,6 +176,10 @@ class ImportTests(unittest.TestCase):
         add_pair(self.mods, "other", KASUMI, "00_1")
         self.run_import()
         self.assertEqual(self.files()["costumes/05/47.xpr"], before["costumes/05/00.xpr"])
+        # Or have taken every slot, its own too.
+        add_pair(self.mods, "other", KASUMI, "47")
+        self.run_import()
+        self.assertEqual(self.files()["costumes/05/47.xpr"], before["costumes/05/00.xpr"])
 
     def test_setup_converts_older_imports_again(self):
         self.run_import(only=["kas06", "tin02"])
@@ -188,7 +192,8 @@ class ImportTests(unittest.TestCase):
                 mock.patch.object(build_game, "run_costume_import", return_value=0) as run:
             build_game.update_doa1u_costumes()
             run.assert_not_called()
-            manifest.write_text(json.dumps({"stems": json.loads(manifest.read_text())["stems"]}))
+            stems = json.loads(manifest.read_text())["stems"]
+            manifest.write_text(json.dumps({"stems": {**stems, "--out=elsewhere": stems["kas06"]}}))
             build_game.update_doa1u_costumes()
         self.assertEqual(run.call_args.args[2][-3:], ["--only", "kas06", "tin02"])
         # A partial import leaves the others as they were; a whole one brings all up to date.

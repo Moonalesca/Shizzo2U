@@ -107,7 +107,8 @@ def installed(mod_dir):
     """Return {stem: "costumes/<fighter>/<name>"} of an earlier import."""
     try:
         stems = json.loads((Path(mod_dir) / MANIFEST_REL).read_text(encoding="utf-8"))["stems"]
-        return {stem: rel for stem, rel in stems.items() if re.fullmatch(r"costumes/\d\d/s?\d\d(_\d)?", rel)}
+        return {stem: rel for stem, rel in stems.items()
+                if re.fullmatch(r"[a-z]{3}\d\d", stem) and re.fullmatch(r"costumes/\d\d/s?\d\d(_\d)?", rel)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 
@@ -144,6 +145,9 @@ def plan_layout(rows, stock, mods_dir, previous):
 
     def place(stem, char_id, name):
         held[char_id] -= stem in previous
+        if name is None and stem in previous:  # other mods took its place and every other one
+            plan[stem] = previous[stem]
+            return
         if name is None or full(stem, char_id):
             print(f"{stem}: skipped, fighter {char_id:02d} has no room for another extra costume")
             return

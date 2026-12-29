@@ -101,11 +101,6 @@ class _Bend:
         share = (self.end - np.asarray(heights)) / (self.end - self.start)
         return np.floor(ON_PARENT * np.clip(share, 0, 1) + 0.5).astype(int)
 
-    def cut(self, verts, corners, heights):
-        for level in self.levels:
-            corners = _cut(verts, corners, heights, level)
-        return corners
-
 
 def _take(mesh, shift, cuts, wanted, weigh):
     """Cut triangles off a limb mesh. Returns [(material, corner vertices, weights)] in the joint's space.
