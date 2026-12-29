@@ -321,7 +321,7 @@ bool preview(unsigned slot, int offset, bool random, bool entering = false)
         if (p.position >= n) p.position = 0;
         // Entry runs on the game thread. Try one fallback for a broken suit,
         // then let the next visit continue instead of reading the whole disc.
-        if (entering && p.suitIndex < 0 && failures == 2) break;
+        if (entering && suit && p.suitIndex < 0 && failures == 2) break;
         if (offset < 0) pos = (pos - 1 + n) % n;
         else if (pos >= n) pos = 0;
     }
@@ -509,7 +509,7 @@ bool enter(unsigned slot, uint32_t menu, uint32_t record, uint8_t side,
     p.notice = nullptr;
     p.peeking = false;
     p.browsing = true;
-    if (!p.entryFailed) {
+    if (!p.entryFailed || !p.hasSuits) {
         p.filter = Filter::All;
         p.search.clear();
         filter(p);

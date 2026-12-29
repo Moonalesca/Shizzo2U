@@ -1661,6 +1661,29 @@ bool test_browser_filters()
         const auto last = stepList(2).suits[1];
         check(shows(last, "< DOA1U >", 2u, "COS. 3") && last.highlight == 1u, "Down from the last costume opens on it");
         check(!stepList(0x200).suits[1].browsing && record(0)[0] == 3u, "and Back returns to it");
+
+        /* Another player may hold the costume worn. */
+        record(0)[0] = 0u;
+        stubTakenOutfitGroup = 0;
+        const auto next = stepList(1).suits[1];
+        check(shows(next, "< DOA2U >", 2u, "COS. 1") && next.highlight == 1u && record(0)[0] == 1u,
+            "opens on the next free costume");
+        check(!stepList(0x100).suits[1].active && record(0)[0] == 1u, "and A wears that one");
+        for (unsigned i = 0u; i < 4u; ++i) stubOutfitEntries[i].group = i < 3u ? 0u : 3u;
+        costume_select::reset();
+        record(0)[0] = 0u;
+        check(stepList(1).suits[1].browsing && record(0)[0] == 3u, "however many are taken");
+        stepList(0x200);
+        stubOutfitEntryCount = 1u;
+        costume_select::reset();
+        record(0)[0] = 0u;
+        check(!stepList(1).suits[1].browsing, "nothing free to show");
+        stubTakenOutfitGroup = -1;
+        record(0)[0] = 0u;
+        check(stepList(1).suits[1].browsing, "and it opens once the costume is free again");
+        stepList(0x200);
+        stubOutfitEntryCount = 4u;
+        for (unsigned i = 0u; i < 4u; ++i) stubOutfitEntries[i].group = static_cast<uint8_t>(i);
     }
 
     costume_select::setOutfitProvider(nullptr);
