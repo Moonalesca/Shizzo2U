@@ -207,7 +207,8 @@ void run(Latest *latest)
         std::string activity = "{\"details\":\"" + details + "\"";
         if (!state.empty()) activity += ",\"state\":\"" + state + "\"";
         activity += ",\"timestamps\":{\"start\":" + std::to_string(started) + "}}";
-        if (pipe != NO_PIPE && activity != sent) {
+        /* Empty until the first set, which this thread can start ahead of. */
+        if (pipe != NO_PIPE && !details.empty() && activity != sent) {
             if (exchange(pipe, OP_FRAME, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"1\",\"args\":{\"pid\":" +
                     std::to_string(processId()) + ",\"activity\":" + activity + "}}")) {
                 sent = activity;

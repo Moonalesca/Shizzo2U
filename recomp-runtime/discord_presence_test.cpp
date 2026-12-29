@@ -58,7 +58,7 @@ int main()
     expect(!exchange(pair[0], OP_FRAME, "{}"), "a silent client fails the exchange");
     expect(Clock::now() - start < REPLY_TIMEOUT * 5, "a silent client does not block");
 
-    expect(sendFrame(pair[1], 2u, "{}") && !readFrames(pair[0], true), "a close frame is a refusal");
+    expect(sendFrame(pair[1], 2u, "") && !readFrames(pair[0], true), "a close frame is a refusal");
 
     closePipe(pair[1]);
     expect(!readFrames(pair[0], false), "a closed client is noticed with nothing to send");
