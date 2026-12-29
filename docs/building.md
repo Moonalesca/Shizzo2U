@@ -121,9 +121,9 @@ once the build succeeds.
 
 `./launcher.sh` opens the same menu as the Windows launcher: choose **DOA2
 Ultimate** or **DOA1 Ultimate** under **Title** on the **GAME** page, plus
-resolution, MSAA, SMAA, sharpening, ambient occlusion, lighting, widescreen and
-the intro skip on **VIDEO** and stereo or 5.1 on **AUDIO**. **Start Game** on
-the **GAME** page saves them to `private/launcher.json` and starts the chosen
+resolution, MSAA, SMAA, sharpening, ambient occlusion, lighting and widescreen on
+**VIDEO**, stereo or 5.1 on **AUDIO** and, for DOA2 Ultimate, the intro skip on
+**GAMEPLAY**. **Start Game** on the **GAME** page saves them to `private/launcher.json` and starts the chosen
 game. A `private/launcher-background.png` (or `.jpg` on macOS) replaces its
 backdrop. `./run_game.sh` starts the last chosen game with the saved choices,
 and `./run_game.sh --play --game doa1u` or

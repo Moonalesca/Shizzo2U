@@ -1180,7 +1180,7 @@ final class LauncherView: NSView {
         pages[LauncherView.jukeboxPage].info = jukeboxStatus()
         showGame()
         showCostumes()
-        var buildNotice: String?
+        var saveError: String?
         if exited && status == 0 {
             if let data = try? Data(contentsOf: settingsURL),
                let latest = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -1196,7 +1196,7 @@ final class LauncherView: NSView {
                         let vol = latest["hitVoiceVolume"] as? String ?? "normal"
                         hitVoices.index = vol == "quiet" ? 1 : vol == "loud" ? 3 : hitVoices.defaultIndex
                     } else if let error = saveHitVoicesOff() {
-                        buildNotice = "Build complete, but " + error
+                        saveError = error
                     }
                 }
             }
@@ -1204,10 +1204,14 @@ final class LauncherView: NSView {
             let buildLogText = (try? String(contentsOf: buildLogURL, encoding: .utf8)) ?? ""
             let withoutDoa1u = buildLogText.contains("Built without DOA1 Ultimate")
             let christieSkipped = buildLogText.contains("Skipping playable Christie")
-            notice = buildNotice ?? ((withoutDoa1u ? "Built without DOA1 Ultimate" : "Build complete")
-                + (christieSkipped ? ". Christie skipped (needs DOA3 Japan 3.1/Europe 3.2)"
+            let result = withoutDoa1u ? "Built without DOA1 Ultimate" : "Build complete"
+            if let error = saveError {
+                notice = result + "; " + error
+            } else {
+                notice = result + (christieSkipped ? ". Christie skipped (needs DOA3 Japan 3.1/Europe 3.2)"
                     : withoutDoa1u ? " (see private/build.log)"
-                    : ". Choose Play (or press F5) to start"))
+                    : ". Choose Play (or press F5) to start")
+            }
             if tab == LauncherView.gamePage { inPage = true; row = 0; scrollPx = 0 }
         } else {
             let tail = logTail()

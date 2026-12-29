@@ -2382,11 +2382,11 @@ struct Launcher {
             // A missing or failed DOA1U does not fail the build; build_game.py says so near the end of its output.
             const bool without_doa1u = logContains("/private/build.log", "Built without DOA1 Ultimate");
             const bool christie_skipped = logContains("/private/build.log", "Skipping playable Christie");
-            notice = !voices_saved ? std::string(kHitVoicesOffUnsaved)
-                : std::string(without_doa1u ? "Built without DOA1 Ultimate" : "Build complete")
-                    + (christie_skipped ? ". Christie skipped (needs DOA3 Japan 3.1/Europe 3.2)"
-                       : without_doa1u ? " (see private/build.log)"
-                       : ". Choose Play (or press F5) to start");
+            notice = std::string(without_doa1u ? "Built without DOA1 Ultimate" : "Build complete")
+                + (!voices_saved ? kHitVoicesOffSuffix
+                   : christie_skipped ? ". Christie skipped (needs DOA3 Japan 3.1/Europe 3.2)"
+                   : without_doa1u ? " (see private/build.log)"
+                   : ". Choose Play (or press F5) to start");
             if (menu == kGamePage) { in_page = true; row = kPlayRow; scroll_px = 0; }
         } else {
             const std::string tail = logTail();
