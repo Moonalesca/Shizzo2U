@@ -103,6 +103,8 @@
     "tools/test_xbe_info.py",
     "tools/desync_diff.py",
     "tools/test_desync_diff.py",
+    "tools/support_tools.py",
+    "tools/test_support_tools.py",
     "tools/xboxrecomp",
     "xbe/**",
     "tools/build_game.py",
