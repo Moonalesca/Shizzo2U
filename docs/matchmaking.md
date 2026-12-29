@@ -159,6 +159,11 @@ leaves the match with a message; a spectator in the room gets that message
 instead of the fight's records, until the next fight or, for Christie, until
 the fighter's list shows the same files for her.
 
+DOAXBV swimsuits are only drawn, so they need no agreement. On the same channel
+(first byte 5) each runner sends the suit number each of its player's girls
+wears, on every change and once a second. The others draw it over that player's
+fighter from their own disc.
+
 | Kind | From | Body | Answer |
 | --- | --- | --- | --- |
 | 9 RELAY | server | a paired player's body, up to 1,200 bytes | — |

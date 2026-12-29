@@ -715,7 +715,7 @@ class ImportAndCliTests(unittest.TestCase):
         self.assertFalse(optional_discs._has_christie_slope_throws(self.root))
         self.assertTrue(optional_discs._has_doa4_costumes(self.root))
 
-        # Older v1-v4 receipts trigger a re-import (stock variants in v2, Tengu wind tag 0x10 in v3, Helena bow overrides in v4, tin03 object pruning in v5).
+        # Older v1-v5 receipts trigger a re-import (stock variants in v2, Tengu wind tag 0x10 in v3, Helena bow overrides in v4, tin03 object pruning in v5, the same files on every CPU in v6).
         receipt = self.root / "mods" / optional_discs.DOA4_COSTUMES_RECEIPT
         receipt.write_text(json.dumps({"christie": True}) + "\n", encoding="utf-8")
         self.assertFalse(optional_discs._has_doa4_costumes(self.root))
@@ -724,6 +724,8 @@ class ImportAndCliTests(unittest.TestCase):
         receipt.write_text(json.dumps({"christie": True, "layout": 3}) + "\n", encoding="utf-8")
         self.assertFalse(optional_discs._has_doa4_costumes(self.root))
         receipt.write_text(json.dumps({"christie": True, "layout": 4}) + "\n", encoding="utf-8")
+        self.assertFalse(optional_discs._has_doa4_costumes(self.root))
+        receipt.write_text(json.dumps({"christie": True, "layout": 5}) + "\n", encoding="utf-8")
         self.assertFalse(optional_discs._has_doa4_costumes(self.root))
 
         # Legacy install without receipt still re-imports when old rNN stock replacements are present.

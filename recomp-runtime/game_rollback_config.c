@@ -243,6 +243,7 @@ const RecompGameRollbackConfig recomp_game_rollback_doa2u = {
         .lockstep_flags = 0x00f0a548u,
         .lockstep_player0 = 0x00f1a190u,
         .lockstep_player1 = 0x00f1a198u,
+        .lockstep_player0_side = 0x00f1a1a4u,
         .online_host_task = 0x00f1c93cu,
         .frontend_active_pad = 0x00df57bcu,
 
