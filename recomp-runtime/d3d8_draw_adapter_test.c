@@ -401,6 +401,12 @@ static int draw_tests(void)
     invoke(0x348240u, 6u, 4u, VERTICES, 24u);
     CHECK(submitted.data.draw.material_alpha_mode == RECOMP_D3D_MATERIAL_ALPHA_SELECT_DIFFUSE &&
         submitted.data.draw.material_alpha == 1.0f);
+    /* World-space unlit white vertices (e.g. DOA1U stage quads, FVF 0x102) also select white diffuse alpha. */
+    *recomp_memory_u32(DEVICE + 0x798u) = 0x102u;
+    invoke(0x348240u, 6u, 4u, VERTICES, 20u);
+    CHECK(submitted.data.draw.fvf == 0x102u &&
+        submitted.data.draw.material_alpha_mode == RECOMP_D3D_MATERIAL_ALPHA_SELECT_DIFFUSE &&
+        submitted.data.draw.material_alpha == 1.0f);
     *recomp_memory_u32(STAGES + 64u) = 4u;
     *recomp_memory_u32(DEVICE + 0x798u) = 0x144u;
     const uint32_t before = submits;
@@ -780,6 +786,12 @@ static int lighting_tests(void)
     CHECK(lit->normal_transforms[0][0] == 0.5f && lit->normal_transforms[0][10] == 0.25f);
     CHECK(lit->world_transforms[0][12] == 5.0f && lit->view[2] == -1.0f && lit->view[3] == 16.0f);
     CHECK(lit->stage[0] == 1.0f && lit->stage[1] == 1.0f && lit->stage[2] == 1.0f && lit->stage[3] == 1.0f);
+    /* SELECTARG2(DIFFUSE) alpha is the lit material alpha, not white. */
+    *recomp_memory_u32(STAGES + 64u) = 3u;
+    invoke(0x348240u, 5u, 3u, VERTICES, 32u);
+    CHECK(lit->enabled && lit->material_diffuse[3] == 0.25f && lit->stage[2] == 0.0f && lit->stage[3] == 1.0f &&
+        submitted.data.draw.material_alpha_mode == RECOMP_D3D_MATERIAL_ALPHA_NONE);
+    *recomp_memory_u32(STAGES + 64u) = 4u;
     /* SDK 0x34ff80 uploads direction, not position, for a directional light. */
     directional.desc.position[0] = NAN;
     recomp_guest_store(lights, &directional, sizeof directional);
@@ -1093,7 +1105,17 @@ static int lighting_tests(void)
     *recomp_memory_u32(STAGES + 128u + 64u) = 14u;
     *recomp_memory_u32(STAGES + 128u + 72u) = 2u;
     invoke(0x348240u, 5u, 3u, VERTICES, 32u);
-    CHECK(submitted.data.draw.has_reflection && !submitted.data.draw.reflection_color_only);
+    CHECK(submitted.data.draw.has_reflection && !submitted.data.draw.reflection_color_only &&
+        !submitted.data.draw.reflection_diffuse_alpha);
+    /* A modded costume's stage 0 takes alpha from diffuse alone: SELECTARG1(DIFFUSE), CURRENT. */
+    const uint32_t base_alpha[3] = {*recomp_memory_u32(STAGES + 64u), *recomp_memory_u32(STAGES + 72u),
+        *recomp_memory_u32(STAGES + 76u)};
+    *recomp_memory_u32(STAGES + 64u) = 2u;
+    *recomp_memory_u32(STAGES + 72u) = 0u;
+    *recomp_memory_u32(STAGES + 76u) = 1u;
+    invoke(0x348240u, 5u, 3u, VERTICES, 32u);
+    CHECK(submitted.data.draw.has_reflection && submitted.data.draw.reflection_diffuse_alpha);
+    for (uint32_t i = 0u; i < 3u; ++i) *recomp_memory_u32(STAGES + (i == 0u ? 64u : 68u + i * 4u)) = base_alpha[i];
     *recomp_memory_u32(STAGES + 128u + 6u * 4u) = 0x3f800000u;
     *recomp_memory_u32(STAGES + 128u + 5u * 4u) = 1u;
     invoke(0x348240u, 5u, 3u, VERTICES, 32u);
@@ -2124,7 +2146,22 @@ static int depth_bias_tests(void)
     if (setjmp(stopped) == 0) { invoke(0x348240u, 5u, 3u, VERTICES, 28u); return 1; }
     CHECK(strncmp(stop_reason, "d3d8:draw-depth-bias", 20u) == 0);
     CHECK(recomp_d3d8_state_set_simple(0x40384u, 0u));
-    const uint32_t invalid_units[] = {0x3f000000u, 0x7f800000u, 0x4f000000u};
+    /* DOA1U computes continuous float polygon offset units from camera distance. */
+    CHECK(recomp_d3d8_state_set_simple(0x40388u, 0x3f000000u)); /* +0.5f -> +1 */
+    invoke(0x348240u, 5u, 3u, VERTICES, 28u);
+    CHECK(submitted.data.draw.depth_bias == 1 && submitted.data.draw.slope_scaled_depth_bias == 0.0f);
+    /* Nearby fractional units share one value; whole units stay exact. */
+    const struct { uint32_t bits; int32_t units; } snapped[] = {
+        {0xc6720180u, -15360},  /* -15488.375f */
+        {0xc670a200u, -15360},  /* -15400.5f */
+        {0xc6720000u, -15488},  /* -15488.0f */
+    };
+    for (unsigned i = 0; i < sizeof snapped / sizeof snapped[0]; ++i) {
+        CHECK(recomp_d3d8_state_set_simple(0x40388u, snapped[i].bits));
+        invoke(0x348240u, 5u, 3u, VERTICES, 28u);
+        CHECK(submitted.data.draw.depth_bias == snapped[i].units);
+    }
+    const uint32_t invalid_units[] = {0x7f800000u, 0x4f000000u};
     for (unsigned i = 0; i < sizeof invalid_units / sizeof invalid_units[0]; ++i) {
         CHECK(recomp_d3d8_state_set_simple(0x40388u, invalid_units[i]));
         if (setjmp(stopped) == 0) { invoke(0x348240u, 5u, 3u, VERTICES, 28u); return 1; }
@@ -2197,6 +2234,44 @@ static int interp_snapshot_tests(void)
     /* Moving the mesh keeps the same draw identity across frames. */
     CHECK(submitted.data.draw.interp_source.vertex_address == source_same.vertex_address &&
         submitted.data.draw.interp_source.index_address == source_same.index_address);
+    /* A few vertices scattered over a long range are packed in their order, and
+       the draw records which ones it kept. */
+    CHECK(submitted.data.draw.interp_source.vertex_set == 0u);
+    const uint16_t scattered[6] = {70u, 3u, 40u, 40u, 3u, 9u};
+    const uint32_t stride = submitted.data.draw.vertex_stride;
+    for (uint32_t i = 0u; i < 6u; ++i) {
+        const float x = (float)scattered[i];
+        recomp_guest_store(source_same.vertex_address + scattered[i] * stride, &x, sizeof x);
+    }
+    recomp_guest_store(INDICES, scattered, sizeof scattered);
+    invoke(0x348450u, 5u, 6u, INDICES, 0u);
+    CHECK(submitted.data.draw.vertex_count == 4u && submitted.data.draw.index_count == 6u &&
+        submitted.data.draw.vertex_stride == stride);
+    const uint16_t packed[6] = {3u, 0u, 2u, 2u, 0u, 1u};
+    const float kept[4] = {3.0f, 9.0f, 40.0f, 70.0f};
+    CHECK(memcmp(captured_indices, packed, sizeof packed) == 0);
+    for (uint32_t i = 0u; i < 4u; ++i)
+        CHECK(memcmp((const uint8_t *)submitted.data.draw.vertex_bytes + i * stride, &kept[i], sizeof kept[i]) == 0);
+    const uint32_t kept_set = submitted.data.draw.interp_source.vertex_set;
+    CHECK(kept_set != 0u);
+    /* Other vertices in the same pattern keep the same indices but not the same set. */
+    const uint16_t moved[6] = {70u, 3u, 41u, 41u, 3u, 9u};
+    recomp_guest_store(INDICES, moved, sizeof moved);
+    invoke(0x348450u, 5u, 6u, INDICES, 0u);
+    CHECK(memcmp(captured_indices, packed, sizeof packed) == 0 &&
+        submitted.data.draw.interp_source.vertex_set != kept_set);
+    const uint16_t low[6] = {73u, 3u, 34u, 34u, 3u, 9u}, high[6] = {73u, 3u, 66u, 66u, 3u, 9u};
+    recomp_guest_store(INDICES, low, sizeof low);
+    invoke(0x348450u, 5u, 6u, INDICES, 0u);
+    const uint32_t low_set = submitted.data.draw.interp_source.vertex_set;
+    recomp_guest_store(INDICES, high, sizeof high);
+    invoke(0x348450u, 5u, 6u, INDICES, 0u);
+    CHECK(submitted.data.draw.interp_source.vertex_set != low_set);
+    /* A range that is mostly used is sent as it is. */
+    const uint16_t dense[6] = {4u, 3u, 14u, 14u, 3u, 9u};
+    recomp_guest_store(INDICES, dense, sizeof dense);
+    invoke(0x348450u, 5u, 6u, INDICES, 0u);
+    CHECK(submitted.data.draw.vertex_count == 12u && submitted.data.draw.interp_source.vertex_set == 0u);
     /* Pretransformed 2D draw leaves has_interp_transforms false. */
     *recomp_memory_u32(DEVICE + 0x798u) = 0x144u;
     invoke(0x348450u, 5u, 3u, INDICES, 0u);

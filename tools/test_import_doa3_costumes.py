@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import contextlib
 import io
 import json
 from pathlib import Path
@@ -174,6 +175,27 @@ class CostumeFormatTests(unittest.TestCase):
         asym[0x20 + rec2 + 6] = 25
         with self.assertRaises(ValueError):
             costume_format.check_physics_limits(bytes(asym))
+
+    @unittest.skipIf(costume_format.np is None, "numpy not installed")
+    def test_object_frames_does_not_rotate_shadow_prisms(self):
+        # Build a minimal DOA3 section-A .cat with HIGH (0xFE), LOW (0xF9), and SHADOW (0xF8)
+        # lists using distinct object indices (0..14, 15..29, 30..44).
+        high = bytes([costume_doa3.HIGH]) + bytes(range(0, 15))
+        low = bytes([costume_doa3.LOW]) + bytes(range(15, 30))
+        shadow = bytes([costume_doa3.SHADOW]) + bytes(range(30, 45))
+        body = high + low + shadow + b"\xff"
+        sec_a = bytearray(0x20)
+        struct.pack_into("<6I", sec_a, 0, 0, 0, 0x20, 1, 0, 0)
+        sec_a += body
+        cat = struct.pack("<5I", 1, 0x14, 0, 0, 0) + bytes(sec_a)
+        frames, W, groups = costume_doa3.object_frames(cat)
+        self.assertEqual(groups[costume_doa3.SHADOW], list(range(30, 45)))
+        # HIGH and LOW limbs receive W[bone], while dedicated SHADOW prisms stay unrotated.
+        for bone in (4, 6, 7, 8, 10, 12, 13, 14):
+            self.assertIn(bone, frames)
+            self.assertIn(15 + bone, frames)
+            self.assertNotIn(30 + bone, frames)
+            self.assertFalse(costume_format.np.allclose(W[bone], costume_format.np.eye(3)))
 
     def test_resolve_material_colors_ordered_kinds_and_unaffected_objects(self):
         from types import SimpleNamespace
@@ -625,6 +647,9 @@ class Doa3SkeletonAdaptationTests(unittest.TestCase):
         # Neck joint offset now measures target_neck_y (0.300) instead of old_neck_y (0.326).
         meas = dict(costume_doa4_rig.measure_stock_offsets(out_cat, out_xpr))
         self.assertAlmostEqual(float(meas[1][1]), target_neck_y, places=4)
+        # Given source offsets replace the measured ones; these leave nothing to stretch.
+        self.assertEqual(costume_doa3_physics.adapt_doa3_skeleton(
+            xpr, cat, target_offsets, source_offsets=target_offsets), (xpr, cat))
 
         # Chest top vertex (OBJ 0 vert 1) moved down from 0.326 to 0.300, and APV morph stayed in sync.
         objs = costume_format.parse_xpr(out_xpr)[3]
@@ -791,6 +816,12 @@ class Doa3SkeletonAdaptationTests(unittest.TestCase):
 
 
 class BoosterLayoutTests(unittest.TestCase):
+    def test_a_missing_package_is_no_failure_of_the_disc(self):
+        with tempfile.TemporaryDirectory() as out, mock.patch.object(costume_format, "np", None), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(import_doa3_costumes.main(["--doa3", "doa3.iso", "--out", out]),
+                             import_doa3_costumes.PACKAGES_EXIT)
+
     def test_booster_layout_with_doa4_leo03_present(self):
         stems = ["ayaa0", "ayaa1", "baya0", "baya1", "gena0", "gena1", "kasa0", "kora0", "goka0"]
         planned = import_doa3_costumes.plan_booster_layout(
@@ -1248,6 +1279,22 @@ class BoosterLayoutTests(unittest.TestCase):
                 turned = {1: -costume_format.np.eye(3)}
                 self.assertEqual(costume_doa3_physics.convert_physics(header + section, turned), section)
 
+    @unittest.skipIf(costume_format.np is None, "numpy not installed")
+    def test_kind5_rotates_normal_bias_with_its_nodes(self):
+        np = costume_format.np
+        # Record at 16, one node row at 64, chain header at 80 and one bias row at 92.
+        section = bytearray(struct.pack("<4I", 5, 16, 0xFF, 0) + bytes(100))
+        section[16] = 6
+        struct.pack_into("<I4x2I", section, 16 + 0x1C, 64, 80, 80)
+        struct.pack_into("<4f", section, 64, 1.0, 2.0, 3.0, 0.0)
+        struct.pack_into("<3I", section, 80, 1, 0, 92)
+        struct.pack_into("<HH3fI", section, 92, 0, 0, 4.0, 5.0, 6.0, 0)
+        struct.pack_into("<H", section, 112, 0xFFFF)
+        turn = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+        out = costume_doa3_physics.convert_physics(struct.pack("<5I", 0, 0, 20, 0, 0) + section, {6: turn})
+        self.assertEqual(struct.unpack_from("<3f", out, 64), (-2.0, 1.0, 3.0))
+        self.assertEqual(struct.unpack_from("<3f", out, 96), (-5.0, 4.0, 6.0))
+
     def test_folder_pairs_match_mixed_case_within_one_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp)
@@ -1320,6 +1367,36 @@ class BoosterLayoutTests(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertEqual((mods3 / "doa3-baya0" / "costumes" / "08" / "00.xpr").read_bytes(), b"V2X")
             self.assertEqual((mods3 / "doa3-baya1" / "costumes" / "08" / "00_1.xpr").read_bytes(), b"V1X")
+
+    def test_default_booster_refresh_keeps_opted_in_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            disc = Path(tmp) / "disc"
+            (disc / "DOA2").mkdir(parents=True)
+            stems = ("ayaa0", "kasa0", "kora0")
+            (disc / "DOA2" / "datadvd.afs").write_bytes(
+                _make_afs([(f"{s}.{ext}", b"D") for s in stems for ext in ("xpr", "cat")])
+            )
+            mods = Path(tmp) / "mods"
+
+            def files():
+                return {p.relative_to(mods).as_posix() for p in mods.rglob("*") if p.is_file()}
+
+            with mock.patch.object(import_doa3_costumes, "require_numpy"), \
+                 mock.patch.object(import_doa3_costumes, "load_stock_templates",
+                                   return_value=dict.fromkeys(("aya", "kas", "kor"), (b"tx", b"tc"))), \
+                 mock.patch.object(import_doa3_costumes, "run_parallel",
+                                   side_effect=lambda _f, ts, _j: [(t[0], b"X", b"C", None) for t in ts]):
+                self.assertEqual(
+                    import_doa3_costumes.import_booster(disc, mods, jobs=1, include_duplicates=True), 0)
+                before = files()
+                self.assertIn("doa3-kasa0/costumes/05/s05_1.xpr", before)
+                self.assertTrue(any(f.startswith("doa3-kora0/") for f in before))
+                self.assertEqual(import_doa3_costumes.import_booster(disc, mods, jobs=1), 0)
+                self.assertEqual(files(), before)
+                # A broken duplicate is cleaned up instead of failing the install check forever.
+                (mods / "doa3-kasa0/costumes/05/s05_1.cat").unlink()
+                self.assertEqual(import_doa3_costumes.import_booster(disc, mods, jobs=1), 0)
+            self.assertEqual(files(), {f for f in before if not f.startswith("doa3-kasa0/")})
 
     def test_split_mod_pair_count_non_leon_leo03_manifest_primary_and_interrupt_during_restore(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1511,7 +1588,9 @@ class BoosterLayoutTests(unittest.TestCase):
             "kas00", "kas01", "kas02", "kas03", "kas04", "kas05",
             "kas06", "kas07", "kas08", "kas10",
             "kas11", "kas12", "kas13", "kas14", "kas15", "kas16",
-            "kor00", "kor02", "kor04", "kor05", "kor09",
+            "gen00", "gen01", "hik00", "hik03", "jan00", "jan01", "jan02", "jan03", "jan04",
+            "kor00", "kor02", "kor04", "kor05", "kor07", "kor09",
+            "ryu00", "ryu01", "ryu02", "ryu03", "sam00", "sam01", "zac00", "zac01",
             "kte00", "kte01", "kte02",
             "nin00", "nin01", "nin02", "nin03",
             "tin00", "tin01", "tin02", "tin03",
@@ -1529,6 +1608,28 @@ class BoosterLayoutTests(unittest.TestCase):
             "aya00": ("aya", "costumes/13/s01_0"),
             "aya01": ("aya", "costumes/13/s01_1"),
             "kte00": ("ein", "costumes/03/00"),
+            "nin00": ("ein", "costumes/03/01"),
+            "nin01": ("ein", "costumes/03/02"),
+            "nin02": ("ein", "costumes/03/03"),
+            "nin03": ("ein", "costumes/03/04"),
+            "bas00": ("bas", "costumes/09/00"),
+            "bas01": ("bas", "costumes/09/01"),
+            "bas02": ("bas", "costumes/09/02"),
+            "bay01": ("leo", "costumes/08/00"),
+            "bay02": ("leo", "costumes/08/01"),
+            "bay03": ("leo", "costumes/08/02"),
+            "gen01": ("gen", "costumes/06/00"),
+            "hik03": ("hel", "costumes/07/00"),
+            "jan00": ("jan", "costumes/02/00"),
+            "jan02": ("jan", "costumes/02/00_1"),
+            "jan01": ("jan", "costumes/02/01"),
+            "jan03": ("jan", "costumes/02/01_1"),
+            "kor07": ("kor", "costumes/21/00"),
+            "ryu00": ("ryu", "costumes/04/00"),
+            "ryu01": ("ryu", "costumes/04/01"),
+            "ryu02": ("ryu", "costumes/04/01_1"),
+            "sam01": ("bay", "costumes/24/00"),
+            "zac01": ("zac", "costumes/00/00"),
         })
         # Dependency order: parents precede variants and hairstyles in ascending hair index.
         order = [stem for stem, _h, _r in planned]
@@ -1536,9 +1637,11 @@ class BoosterLayoutTests(unittest.TestCase):
         self.assertLess(order.index("kas08"), order.index("kas07"))
         self.assertLess(order.index("kas07"), order.index("kas06"))
 
-        # USA 3.0 disc (no kas11..kas16, no Booster dupes) yields the exact same default catalog.
-        usa_stems = [s for s in jp_stems if s not in ("aya03", "aya04", "tin03", "kas11", "kas12", "kas13", "kas14", "kas15", "kas16")]
-        self.assertEqual(import_doa3_costumes.plan_doa3_disc_layout(usa_stems), planned)
+        # USA 3.0 disc (no kas11..kas16, no Booster dupes) yields the same catalog but for hik03 and nin03.
+        usa_stems = [s for s in jp_stems if s not in ("aya03", "aya04", "tin03", "hik03", "nin03",
+                                                      "kas11", "kas12", "kas13", "kas14", "kas15", "kas16")]
+        self.assertEqual(import_doa3_costumes.plan_doa3_disc_layout(usa_stems),
+                         [p for p in planned if p[0] not in ("hik03", "nin03")])
 
     def test_disc_layout_include_duplicates_handles_usa_vs_jp_and_shares_stock_rows(self):
         usa_stems = [
@@ -1867,6 +1970,84 @@ class BoosterLayoutTests(unittest.TestCase):
             import json
             receipt = json.loads((mods / import_doa3_costumes.DOA3_DISC_RECEIPT).read_text(encoding="utf-8"))
             self.assertEqual(receipt["layout"], import_doa3_costumes.DOA3_DISC_LAYOUT)
+            self.assertNotIn("include_duplicates", receipt)
+
+    def test_disc_include_duplicates_recorded_in_receipt_and_serialized_across_writers(self):
+        import threading
+
+        with tempfile.TemporaryDirectory() as tmp:
+            doa3_dir = Path(tmp) / "doa3"
+            self._make_disc_dir(doa3_dir, ("kas08", "kas07", "kas06", "kas03", "kas02", "kas00"))
+            mods = Path(tmp) / "mods"
+            tmpls = {"kas": (b"tx", b"tc")}
+            with mock.patch.object(import_doa3_costumes, "require_numpy"), \
+                 mock.patch.object(import_doa3_costumes, "load_stock_templates", return_value=tmpls), \
+                 mock.patch.object(import_doa3_costumes, "run_parallel", side_effect=self._fake_disc_convert([])):
+                rc = import_doa3_costumes.import_doa3_disc(
+                    doa3_dir, tmp, mods, jobs=1, include_duplicates=True
+                )
+            self.assertEqual(rc, 0)
+            receipt_path = mods / import_doa3_costumes.DOA3_DISC_RECEIPT
+            receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+            self.assertEqual(receipt, {"layout": import_doa3_costumes.DOA3_DISC_LAYOUT, "include_duplicates": True})
+
+            # A partial --only refresh on a current-layout --include-duplicates install keeps the receipt.
+            with mock.patch.object(import_doa3_costumes, "require_numpy"), \
+                 mock.patch.object(import_doa3_costumes, "load_stock_templates", return_value=tmpls), \
+                 mock.patch.object(import_doa3_costumes, "run_parallel", side_effect=self._fake_disc_convert([])):
+                rc = import_doa3_costumes.import_doa3_disc(doa3_dir, tmp, mods, only=["kas08"], jobs=1)
+            self.assertEqual(rc, 0)
+            self.assertTrue(receipt_path.is_file())
+
+            # Concurrent writers serialize via _mod_write_lock so a second import cannot
+            # read a stale manifest and leave orphaned duplicate files on disk.
+            entered = threading.Event()
+            release = threading.Event()
+            events = []
+
+            def locked_parallel(_fn, tasks, _jobs):
+                stems = [t[0] for t in tasks]
+                events.append(("start", len(stems)))
+                if len(events) == 1:
+                    entered.set()
+                    release.wait(timeout=5.0)
+                events.append(("end", len(stems)))
+                return [(t[0], f"OX_{t[0]}".encode(), f"OC_{t[0]}".encode(), None) for t in tasks]
+
+            results = []
+            with mock.patch.object(import_doa3_costumes, "require_numpy"), \
+                 mock.patch.object(import_doa3_costumes, "load_stock_templates", return_value=tmpls), \
+                 mock.patch.object(import_doa3_costumes, "run_parallel", side_effect=locked_parallel):
+                t1 = threading.Thread(
+                    target=lambda: results.append(
+                        import_doa3_costumes.import_doa3_disc(doa3_dir, tmp, mods, jobs=1, include_duplicates=True)
+                    )
+                )
+                t2 = threading.Thread(
+                    target=lambda: results.append(
+                        import_doa3_costumes.import_doa3_disc(doa3_dir, tmp, mods, jobs=1, include_duplicates=False)
+                    )
+                )
+                t1.start()
+                self.assertTrue(entered.wait(timeout=5.0))
+                t2.start()
+                # t2 must block on _mod_write_lock until t1 releases and finishes publishing.
+                self.assertEqual(len(events), 1)
+                release.set()
+                t1.join(timeout=5.0)
+                t2.join(timeout=5.0)
+            self.assertEqual(results, [0, 0])
+            self.assertEqual(events[0][0], "start")
+            self.assertEqual(events[1][0], "end")
+            self.assertEqual(events[2][0], "start")
+            self.assertEqual(events[3][0], "end")
+            # Final default-only writer saw t1's manifest and cleaned up every duplicate file.
+            mod_dir = mods / "doa3-disc"
+            manifest = json.loads((mod_dir / "costumes/._doa3_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(set(manifest["stems"]), {"kas08", "kas07", "kas06"})
+            self.assertFalse((mod_dir / "costumes/05/s00_2.xpr").exists())
+            self.assertFalse((mod_dir / "costumes/05/s00_2h1.xpr").exists())
+            self.assertFalse((mod_dir / "costumes/05/s00_2h2.xpr").exists())
 
 
 if __name__ == "__main__":

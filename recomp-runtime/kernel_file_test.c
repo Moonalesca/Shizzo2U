@@ -385,6 +385,25 @@ static int test_refused_profile_mutation(void)
         recomp_runtime.registers.eax == 0xc0000022u && *recomp_memory_u32(out) == 0u);
 
     recomp_kernel_profile_mutation_hook = NULL;
+    /* Truncating a profile changes the host disk like a write, so rewinds across it must be refused. */
+    const uint32_t profile = open_guest_file(exist_guest, GENERIC_READ | GENERIC_WRITE, 1u);
+    passed &= check("profile opens", profile != 0u);
+    const uint32_t mutations = recomp_kernel_profile_mutations();
+    const uint32_t size_info = 0x2c000200u;
+    *recomp_memory_u32(size_info) = 1u;
+    *recomp_memory_u32(size_info + 4u) = 0u;
+    const uint32_t eof_args[] = {0u, profile, iosb, size_info, 8u, 20u /* FILE_END_OF_FILE_INFORMATION */};
+    memcpy(recomp_memory(stack, sizeof eof_args), eof_args, sizeof eof_args);
+    recomp_runtime.registers.esp = stack;
+    recomp_kernel_file(226u)(); /* NtSetInformationFile */
+    passed &= check("profile truncation succeeds", recomp_runtime.registers.eax == 0u);
+    passed &= check("profile truncation counts as a mutation",
+        recomp_kernel_profile_mutations() == mutations + 1u);
+    passed &= check("truncated profile closes", recomp_kernel_close_file(profile, 0u) == 0u);
+    WIN32_FILE_ATTRIBUTE_DATA truncated = {0};
+    passed &= check("profile truncated on the host",
+        GetFileAttributesExA(path, GetFileExInfoStandard, &truncated) && truncated.nFileSizeLow == 1u);
+
     recomp_kernel_file_reset();
     recomp_disc_root_path = saved_root;
     remove(created_host);
@@ -471,6 +490,190 @@ int recomp_kernel_file_test(void)
     passed &= check("flag survived a clean restore", !recomp_kernel_file_state_lost());
     passed &= test_disc_rewind(open, again);
     passed &= test_refused_profile_mutation();
+
+    /* Opt-in virtual-FS guard: d:\doa2.txt is visible by default and hidden when enabled. */
+    {
+        char disc_dir[MAX_PATH + 32];
+        char flag_file[MAX_PATH + 64];
+        if (GetTempPathA(MAX_PATH, disc_dir) != 0u) {
+            strcat(disc_dir, "recomp_kernel_doa2_flag_test");
+            CreateDirectoryA(disc_dir, NULL);
+            snprintf(flag_file, sizeof flag_file, "%s/doa2.txt", disc_dir);
+            FILE *ff = fopen(flag_file, "wb");
+            if (ff != NULL) {
+                fputs("1", ff);
+                fclose(ff);
+            }
+            const char *saved_root = recomp_disc_root_path;
+            const bool saved_hide = recomp_kernel_hide_doa2_flag;
+            recomp_disc_root_path = disc_dir;
+
+            static uint8_t open_guest[0x200];
+            const RecompMemoryRegion open_region = {0x2b100000u, sizeof open_guest, open_guest};
+            recomp_runtime_init(&open_region, 1u, NULL, 0u, NULL, 0u);
+            RecompFunction open_fn = recomp_kernel_file(202u);
+            passed &= check("NtOpenFile lookup", open_fn != NULL);
+            if (open_fn != NULL) {
+                const char *guest_name = "\\??\\D:\\doa2.txt";
+                const uint16_t name_len = (uint16_t)strlen(guest_name);
+                memcpy(recomp_memory(0x2b100100u, name_len + 1u), guest_name, name_len + 1u);
+                *recomp_memory_u16(0x2b1000e0u) = name_len;
+                *recomp_memory_u16(0x2b1000e2u) = name_len + 1u;
+                *recomp_memory_u32(0x2b1000e4u) = 0x2b100100u;
+                *recomp_memory_u32(0x2b1000c0u) = 0u;           /* RootDirectory */
+                *recomp_memory_u32(0x2b1000c4u) = 0x2b1000e0u;  /* ObjectName */
+                *recomp_memory_u32(0x2b1000c8u) = 0x40u;        /* OBJ_CASE_INSENSITIVE */
+
+                for (int hide = 0; hide <= 1; ++hide) {
+                    recomp_kernel_hide_doa2_flag = (hide != 0);
+                    *recomp_memory_u32(0x2b1000a0u) = 0u; /* FileHandle out */
+                    *recomp_memory_u32(0x2b100080u) = 0u; /* return addr */
+                    *recomp_memory_u32(0x2b100084u) = 0x2b1000a0u; /* FileHandle */
+                    *recomp_memory_u32(0x2b100088u) = 0x80100080u; /* DesiredAccess */
+                    *recomp_memory_u32(0x2b10008cu) = 0x2b1000c0u; /* ObjectAttributes */
+                    *recomp_memory_u32(0x2b100090u) = 0x2b1000b0u; /* IoStatusBlock */
+                    *recomp_memory_u32(0x2b100094u) = 1u;          /* ShareAccess */
+                    *recomp_memory_u32(0x2b100098u) = 0x20u;       /* OpenOptions */
+                    recomp_runtime.registers.esp = 0x2b100080u;
+                    open_fn();
+                    if (hide == 0) {
+                        passed &= check("doa2.txt visible by default", recomp_runtime.registers.eax == 0u);
+                        uint32_t h = *recomp_memory_u32(0x2b1000a0u);
+                        if (h != 0u) (void)recomp_kernel_close_file(h, 0u);
+                    } else {
+                        passed &= check("doa2.txt hidden when enabled",
+                            recomp_runtime.registers.eax == 0xc0000034u);
+                    }
+                }
+            }
+            recomp_disc_root_path = saved_root;
+            recomp_kernel_hide_doa2_flag = saved_hide;
+            remove(flag_file);
+            RemoveDirectoryA(disc_dir);
+        }
+    }
+
+    /* Profile save paths must not auto-create missing parent directories on
+       NtCreateFile(FILE_OPEN_IF), and FILE_CREATE on an existing directory
+       must report STATUS_OBJECT_NAME_COLLISION (XCreateSaveGame contract). */
+    {
+        char disc_dir[MAX_PATH + 32];
+        char p_storage[MAX_PATH + 64];
+        char p_part1[MAX_PATH + 80];
+        char p_udata[MAX_PATH + 96];
+        char p_title[MAX_PATH + 112];
+        char p_save[MAX_PATH + 128];
+        char p_meta[MAX_PATH + 144];
+        if (GetTempPathA(MAX_PATH, disc_dir) != 0u) {
+            strcat(disc_dir, "recomp_kernel_save_meta_test");
+            snprintf(p_storage, sizeof p_storage, "%s/.recomp-storage", disc_dir);
+            snprintf(p_part1, sizeof p_part1, "%s/partition1", p_storage);
+            snprintf(p_udata, sizeof p_udata, "%s/UDATA", p_part1);
+            snprintf(p_title, sizeof p_title, "%s/54430006", p_udata);
+            snprintf(p_save, sizeof p_save, "%s/408E2287C4E5", p_title);
+            snprintf(p_meta, sizeof p_meta, "%s/SaveMeta.xbx", p_save);
+            remove(p_meta);
+            RemoveDirectoryA(p_save);
+            CreateDirectoryA(disc_dir, NULL);
+            CreateDirectoryA(p_storage, NULL);
+            CreateDirectoryA(p_part1, NULL);
+            CreateDirectoryA(p_udata, NULL);
+            CreateDirectoryA(p_title, NULL);
+
+            const char *saved_root = recomp_disc_root_path;
+            recomp_disc_root_path = disc_dir;
+
+            static uint8_t create_guest[0x300];
+            const RecompMemoryRegion create_region = {0x2b200000u, sizeof create_guest, create_guest};
+            recomp_runtime_init(&create_region, 1u, NULL, 0u, NULL, 0u);
+            RecompFunction create_fn = recomp_kernel_file(190u);
+            passed &= check("NtCreateFile lookup", create_fn != NULL);
+            if (create_fn != NULL) {
+                const char *meta_guest =
+                    "\\Device\\Harddisk0\\partition1\\UDATA\\54430006\\408E2287C4E5\\SaveMeta.xbx";
+                const char *dir_guest =
+                    "\\Device\\Harddisk0\\partition1\\UDATA\\54430006\\408E2287C4E5";
+
+                /* 1. Probe missing save folder with FILE_OPEN_IF (3). */
+                uint16_t len = (uint16_t)strlen(meta_guest);
+                memcpy(recomp_memory(0x2b200140u, len + 1u), meta_guest, len + 1u);
+                *recomp_memory_u16(0x2b200120u) = len;
+                *recomp_memory_u16(0x2b200122u) = len + 1u;
+                *recomp_memory_u32(0x2b200124u) = 0x2b200140u;
+                *recomp_memory_u32(0x2b200100u) = 0u;
+                *recomp_memory_u32(0x2b200104u) = 0x2b200120u;
+                *recomp_memory_u32(0x2b200108u) = 0x40u;
+
+                *recomp_memory_u32(0x2b2000e0u) = 0u; /* FileHandle out */
+                *recomp_memory_u32(0x2b200080u) = 0u; /* ret */
+                *recomp_memory_u32(0x2b200084u) = 0x2b2000e0u; /* FileHandle */
+                *recomp_memory_u32(0x2b200088u) = 0x80100000u; /* GENERIC_READ | SYNCHRONIZE */
+                *recomp_memory_u32(0x2b20008cu) = 0x2b200100u; /* ObjectAttributes */
+                *recomp_memory_u32(0x2b200090u) = 0x2b2000f0u; /* IoStatusBlock */
+                *recomp_memory_u32(0x2b200094u) = 0u;          /* AllocationSize */
+                *recomp_memory_u32(0x2b200098u) = 4u;          /* FileAttributes */
+                *recomp_memory_u32(0x2b20009cu) = 0u;          /* ShareAccess */
+                *recomp_memory_u32(0x2b2000a0u) = 3u;          /* FILE_OPEN_IF */
+                *recomp_memory_u32(0x2b2000a4u) = 0x20u;       /* CreateOptions */
+                recomp_runtime.registers.esp = 0x2b200080u;
+                create_fn();
+                passed &= check("missing save parent returns STATUS_OBJECT_PATH_NOT_FOUND",
+                    recomp_runtime.registers.eax == 0xc000003au);
+                passed &= check("missing save parent not auto-created",
+                    GetFileAttributesA(p_save) == INVALID_FILE_ATTRIBUTES);
+
+                /* 2. Create save folder with FILE_CREATE (2) | FILE_DIRECTORY_FILE (1). */
+                len = (uint16_t)strlen(dir_guest);
+                memcpy(recomp_memory(0x2b200140u, len + 1u), dir_guest, len + 1u);
+                *recomp_memory_u16(0x2b200120u) = len;
+                *recomp_memory_u16(0x2b200122u) = len + 1u;
+                *recomp_memory_u32(0x2b2000e0u) = 0u;
+                *recomp_memory_u32(0x2b200088u) = 0x00100001u;
+                *recomp_memory_u32(0x2b2000a0u) = 2u; /* FILE_CREATE */
+                *recomp_memory_u32(0x2b2000a4u) = 1u; /* FILE_DIRECTORY_FILE */
+                recomp_runtime.registers.esp = 0x2b200080u;
+                create_fn();
+                passed &= check("save dir FILE_CREATE succeeds", recomp_runtime.registers.eax == 0u);
+                {
+                    uint32_t dh = *recomp_memory_u32(0x2b2000e0u);
+                    if (dh != 0u) (void)recomp_kernel_close_file(dh, 0u);
+                }
+
+                /* 3. Second FILE_CREATE on existing save folder collides. */
+                *recomp_memory_u32(0x2b2000e0u) = 0u;
+                recomp_runtime.registers.esp = 0x2b200080u;
+                create_fn();
+                passed &= check("existing save dir FILE_CREATE collides",
+                    recomp_runtime.registers.eax == 0xc0000035u);
+
+                /* 4. Now SaveMeta.xbx creation inside existing folder succeeds. */
+                len = (uint16_t)strlen(meta_guest);
+                memcpy(recomp_memory(0x2b200140u, len + 1u), meta_guest, len + 1u);
+                *recomp_memory_u16(0x2b200120u) = len;
+                *recomp_memory_u16(0x2b200122u) = len + 1u;
+                *recomp_memory_u32(0x2b2000e0u) = 0u;
+                *recomp_memory_u32(0x2b200088u) = 0xc0100000u; /* GENERIC_READ | GENERIC_WRITE */
+                *recomp_memory_u32(0x2b2000a0u) = 3u;          /* FILE_OPEN_IF */
+                *recomp_memory_u32(0x2b2000a4u) = 0x20u;
+                recomp_runtime.registers.esp = 0x2b200080u;
+                create_fn();
+                passed &= check("SaveMeta.xbx create succeeds once parent exists",
+                    recomp_runtime.registers.eax == 0u);
+                {
+                    uint32_t fh = *recomp_memory_u32(0x2b2000e0u);
+                    if (fh != 0u) (void)recomp_kernel_close_file(fh, 0u);
+                }
+            }
+            recomp_disc_root_path = saved_root;
+            remove(p_meta);
+            RemoveDirectoryA(p_save);
+            RemoveDirectoryA(p_title);
+            RemoveDirectoryA(p_udata);
+            RemoveDirectoryA(p_part1);
+            RemoveDirectoryA(p_storage);
+            RemoveDirectoryA(disc_dir);
+        }
+    }
 
 done:
     free(empty);

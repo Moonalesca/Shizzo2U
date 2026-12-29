@@ -1237,7 +1237,10 @@ class Matchmaker:
         return self.tv.handle_score(body, sender, now)
 
     def session_member(self, session, account):
-        """True when account hosts session or is present in it as a listed member or paired joiner."""
+        """True when account hosts session or is present in it as a listed member or paired joiner.
+        An account that logs on again with another build leaves the sessions of its old one."""
+        if account.digest != session.digest:
+            return False
         if session.host is account:
             return True
         return (account.kid == session.kid and (account.state & PRESENCE_SESSION) != 0 and
@@ -1276,6 +1279,7 @@ class Matchmaker:
             if account is not me and me.xuid in self.mutes.get(account.xuid, ()):
                 continue
             answers.append((header(CHAT_MSG) + account.nonce + payload, account.endpoint))
+        self.emit(LOG_DEBUG, f"chat {self.label(me)} kid={kid.hex()} bytes={len(clean)} recipients={len(answers) - 1}")
         return answers
 
     def live_members(self, body, nonce, sender, now):
@@ -1870,14 +1874,17 @@ class Matchmaker:
             return self.result(req, E_ACCESSDENIED, sender, nonce)
         if session is None or not self.may_join(me, session, now):
             self.emit(LOG_DEBUG, f"find {self.label(me)} kid={kid.hex()} found=0")
-            return self.result(req, E_INVALIDARG, sender, nonce)  # an invite-only session stays hidden
+            return self.result(req, E_INVALIDARG, sender, nonce)  # an invite-only or other-build session stays hidden
         self.emit(LOG_DEBUG, f"find {self.label(me)} kid={kid.hex()} found=1")
         return self.result(req, HRESULT_OK, sender, nonce, [session])
 
     def may_join(self, me, session, now=None):
         """A public slot is open (unreserved), me holds the waitlist reservation, me hosts it, or me holds a live invite.
+        Build digest must match so DOA1U and DOA2U (shared title ID) never see or join each other's sessions.
         Presence is the client's word, so it never opens a session; FIND only joins, so a
         player already in it does not need it."""
+        if session.digest != me.digest:
+            return False
         if session.host is me:
             return True
         if (now is not None and session.tv.reserved_xuid == me.xuid and session.tv.has_reservation(now)
@@ -2042,16 +2049,18 @@ class Matchmaker:
     def friend_row(self, me, xuid, now):
         other = self.accounts.get(xuid)
         flags = 0
+        same_build = other is not None and other.digest == me.digest
         if other is not None:
             if online(other, now):
                 flags |= FRIEND_ONLINE
-                if other.state & PRESENCE_SESSION:
+                if same_build and other.state & PRESENCE_SESSION:
                     flags |= FRIEND_PLAYING
                     session = self.sessions.get(other.kid)
                     if session is not None and session.open and self.may_join(me, session, now):
                         flags |= FRIEND_JOINABLE
-                elif other.spectating_kid in self.sessions:
-                    flags |= FRIEND_SPECTATING
+                elif same_build and other.spectating_kid in self.sessions:
+                    if self.sessions[other.spectating_kid].digest == me.digest:
+                        flags |= FRIEND_SPECTATING
             if (me.xuid, xuid) in self.requests:
                 flags |= FRIEND_SENT_REQUEST
             if (xuid, me.xuid) in self.requests:
@@ -2063,10 +2072,15 @@ class Matchmaker:
                 flags |= FRIEND_INVITE_ACCEPTED if invite.answer == 1 else FRIEND_INVITE_REJECTED
             invite = self.invites.get((xuid, me.xuid))
             if invite is not None and invite.answer is None:
-                flags |= FRIEND_RECEIVED_INVITE
-        if other is not None and other.state & PRESENCE_SESSION:
+                inv_session = self.sessions.get(invite.kid)
+                if inv_session is not None and inv_session.digest == me.digest:
+                    flags |= FRIEND_RECEIVED_INVITE
+        if same_build and other.state & PRESENCE_SESSION:
             kid = other.kid
-        elif other is not None and online(other, now) and other.spectating_kid in self.sessions:
+        elif flags & FRIEND_RECEIVED_INVITE:
+            kid = invite.kid  # the host may have another build now, but the session keeps its own
+        elif (same_build and online(other, now) and other.spectating_kid in self.sessions
+              and self.sessions[other.spectating_kid].digest == me.digest):
             kid = other.spectating_kid
         else:
             kid = bytes(8)
@@ -2134,7 +2148,7 @@ class Matchmaker:
             self.invites[(me.xuid, xuid)] = Invite(kid, None, now)
             self.dirty = True
             self.emit(LOG_INFO, f"invite {self.label(me)} -> {self.label(other)} kid={kid.hex()}")
-            pushes = self.push(xuid, 2, me.xuid, kid, now)
+            pushes = self.push(xuid, 2, me.xuid, kid, now) if other.digest == session.digest else []
         elif op == 5:  # revoke an invite
             invite = self.invites.get((me.xuid, xuid))
             if invite is None or invite.answer is not None:
@@ -2147,7 +2161,10 @@ class Matchmaker:
             pushes = self.push(xuid, 1, me.xuid, bytes(8), now)
         elif op == 6:  # answer an invite
             invite = self.invites.get((xuid, me.xuid))
-            if invite is None or invite.answer is not None or answer > 2 or (kid != bytes(8) and kid != invite.kid):
+            inv_session = self.sessions.get(invite.kid) if invite is not None else None
+            if (invite is None or invite.answer is not None or answer > 2
+                    or (kid != bytes(8) and kid != invite.kid)
+                    or inv_session is None or inv_session.digest != me.digest):
                 self.emit(LOG_INFO, f"friend op refused {self.label(me)} op=answer-invite target={self.label(other)} "
                                     f"hr=0x{E_INVALIDARG:08x} reason=no-invite")
                 return self.done(req, E_INVALIDARG, sender, nonce)
@@ -2507,6 +2524,14 @@ LIVE_CHECKS = {CHALLENGE: _fixed_body(CHALLENGE_BODY.size),
                CHAT: live_chat_ok, **TV_CHECKS}
 
 
+def wire_target(target, dual_stack):
+    """The sendto address for a (host, port) on the server's socket."""
+    if not dual_stack:
+        return target
+    # Windows' proactor drops a 2-tuple to an IPv6 socket's peer.
+    return (target[0] if ipv6(target) else "::ffff:" + target[0], target[1], 0, 0)
+
+
 class Server(asyncio.DatagramProtocol):
     def __init__(self, matchmaker, dual_stack=False):
         self.matchmaker = matchmaker
@@ -2521,10 +2546,7 @@ class Server(asyncio.DatagramProtocol):
         if (len(sender) >= 4 and sender[3] != 0) or "%" in sender[0]:
             return
         for packet, target in self.matchmaker.handle(data, normalize_sender(sender), self.loop.time()):
-            if self.dual_stack:
-                # Windows' proactor drops a 2-tuple to an IPv6 socket's peer.
-                target = (target[0] if ipv6(target) else "::ffff:" + target[0], target[1], 0, 0)
-            self.transport.sendto(packet, target)
+            self.transport.sendto(packet, wire_target(target, self.dual_stack))
 
 
 def bind_udp(address, port, dual_stack=False):
@@ -2560,7 +2582,7 @@ async def save_store(matchmaker, lock, now):
             matchmaker.dirty = True
 
 
-async def save_loop(matchmaker, lock, stop, transport=None):
+async def save_loop(matchmaker, lock, stop, transport=None, dual_stack=False):
     """Saves a changed store every STORE_SECONDS and runs 1 s sweeps for DOA TV timers, until stop is set."""
     loop = asyncio.get_running_loop()
     while True:
@@ -2572,7 +2594,7 @@ async def save_loop(matchmaker, lock, stop, transport=None):
         now = loop.time()
         if transport is not None and now - matchmaker.swept >= 1.0:
             for packet, target in matchmaker.sweep(now):
-                transport.sendto(packet, target)
+                transport.sendto(packet, wire_target(target, dual_stack))
         if matchmaker.dirty and now - matchmaker.stored >= STORE_SECONDS:
             await save_store(matchmaker, lock, now)
 
@@ -2611,7 +2633,7 @@ async def serve(address, port, relay_only, status_seconds, store=None, log_level
             signals.append(signum)
         except (NotImplementedError, RuntimeError):
             pass  # Windows' loop has none; Ctrl+C still cancels asyncio.run's task
-    saver = asyncio.create_task(save_loop(matchmaker, lock, stop, transport))
+    saver = asyncio.create_task(save_loop(matchmaker, lock, stop, transport, dual_stack))
     try:
         while True:
             try:

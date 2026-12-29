@@ -31,7 +31,7 @@ struct DumpRecord {
 };
 struct Dump {
     bool ok = false;
-    std::uint32_t reason = 0u, player = 0u, current = 0u, compared = 0u, peerFrame = 0u, rollbacks = 0u;
+    std::uint32_t sessionId = 0u, reason = 0u, player = 0u, current = 0u, compared = 0u, peerFrame = 0u, rollbacks = 0u;
     std::uint64_t local = 0u, peerHash = 0u;
     std::string digest;
     std::vector<RecompRamRange> kept, own;
@@ -55,10 +55,10 @@ static Dump readDump(const std::filesystem::path &path)
     char magic[4]{};
     std::uint32_t version = 0u, keptCount = 0u, ownCount = 0u, recordCount = 0u;
     char digest[64]{};
-    if (!take(magic, 4u) || std::memcmp(magic, "D2DS", 4u) != 0 || !u32(version) || version != 1u ||
-        !u32(out.reason) || !u32(out.player) || !u32(out.current) || !u32(out.compared) || !u64(out.local) ||
-        !u32(out.peerFrame) || !u64(out.peerHash) || !u32(out.rollbacks) || !take(digest, sizeof digest) ||
-        !u32(keptCount) || !u32(ownCount) || !u32(recordCount)) {
+    if (!take(magic, 4u) || std::memcmp(magic, "D2DS", 4u) != 0 || !u32(version) || version != 2u ||
+        !u32(out.sessionId) || !u32(out.reason) || !u32(out.player) || !u32(out.current) || !u32(out.compared) ||
+        !u64(out.local) || !u32(out.peerFrame) || !u64(out.peerHash) || !u32(out.rollbacks) ||
+        !take(digest, sizeof digest) || !u32(keptCount) || !u32(ownCount) || !u32(recordCount)) {
         return out;
     }
     out.digest.assign(digest, strnlen(digest, sizeof digest));
@@ -127,12 +127,30 @@ int main()
     ram[0x0087ae02u] = 0xa5u; // g_pause_menu_open (in own[])
     ram[0x00863a8cu] = 0x42u; // kept byte
 
+    // More spans than a packet holds: a change in any one still shows in exactly one hash.
+    RecompRamRange many[RECOMP_NETPLAY_SPANS * 5u + 2u];
+    const std::size_t manyCount = sizeof many / sizeof *many;
+    for (std::size_t i = 0u; i < manyCount; ++i)
+        many[i] = {static_cast<std::uint32_t>(0x1000u + 0x20u * i), static_cast<std::uint32_t>(0x1010u + 0x20u * i)};
+    std::uint64_t before[RECOMP_NETPLAY_SPANS]{}, after[RECOMP_NETPLAY_SPANS]{};
+    CHECK(RecompDesyncLog::hashSpans(ram.data(), ram.size(), many, manyCount, nullptr, 0u, before) ==
+        RECOMP_NETPLAY_SPANS);
+    for (const RecompRamRange &span : many) {
+        ram[span.start] = 1u;
+        RecompDesyncLog::hashSpans(ram.data(), ram.size(), many, manyCount, nullptr, 0u, after);
+        ram[span.start] = 0u;
+        std::size_t changed = 0u;
+        for (std::size_t i = 0u; i < RECOMP_NETPLAY_SPANS; ++i) changed += before[i] != after[i];
+        CHECK(changed == 1u);
+    }
+
     RecompDesyncLog log;
     std::uint32_t confirmedFrame = 0u;
     std::uint64_t confirmedHash = 0u;
 
     // Empty ring writes nothing.
     RecompDesyncDumpMeta meta{};
+    meta.sessionId = 0x1a2b3c4du;
     meta.session = 1u;
     meta.digest = "0123456789abcdef";
     CHECK(!log.writeDump(folder, meta, kept, keptCount, own, ownCount));
@@ -173,7 +191,8 @@ int main()
         CHECK(files[1].filename().string().find("-f32-p0-d2.bin") != std::string::npos);
         const Dump d1 = readDump(files[0]);
         const Dump d2 = readDump(files[1]);
-        CHECK(d1.ok && d1.reason == RECOMP_LIVE_END_DESYNC && d1.digest == "0123456789abcdef");
+        CHECK(d1.ok && d1.sessionId == 0x1a2b3c4du && d1.reason == RECOMP_LIVE_END_DESYNC &&
+            d1.digest == "0123456789abcdef");
         CHECK(d1.records.size() == 1u && d1.records[0].frame == 1u && d1.records[0].hash == hash1);
         CHECK(rehash(d1, d1.records[0]) == hash1);
         CHECK(d2.ok && d2.reason == RECOMP_LIVE_END_PEER_ENDED && d2.records.size() == 2u);

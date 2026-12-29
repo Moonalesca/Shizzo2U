@@ -27,10 +27,15 @@
 #include <time.h>
 #endif
 
+#include "xdk5849_config.h"
+
 enum { BUFFER_COUNT = 256, ROOT_SIZE = 0x24, SETTINGS_SIZE = 0xe0, PUBLIC_OFFSET = 0x1c };
 /* DSOUND 5849 full-HRTF tables: response bank, [61][31] map, 45-step center gains. */
-enum { HRTF_BANK = 0x36de70u, HRTF_BANK_SIZE = 0x115c0u, HRTF_MAP = 0x37f430u, HRTF_MAP_SIZE = 0xec6u,
-    CENTER_FRONT = 0x36dd00u, CENTER = 0x36ddb8u, CENTER_STEPS = 45 };
+#define HRTF_BANK (recomp_xdk5849_config()->dsound.hrtf_bank)
+#define HRTF_MAP (recomp_xdk5849_config()->dsound.hrtf_map)
+#define CENTER_FRONT (recomp_xdk5849_config()->dsound.center_front)
+#define CENTER (recomp_xdk5849_config()->dsound.center)
+enum { HRTF_BANK_SIZE = 0x115c0u, HRTF_MAP_SIZE = 0xec6u, CENTER_STEPS = 45 };
 typedef struct Buffer {
     uint32_t root, settings, references, flags;
     uint32_t data, size, owned, owned_size, format, channels, bits, align, rate, frequency;
@@ -51,6 +56,8 @@ typedef struct Buffer {
     uint32_t prefill_bytes;
     /* Names each restart of this buffer's playback for heard[]. */
     uint32_t generation;
+    /* Names this buffer among all created; 64 bits leave no padding for SyncTest to compare. */
+    uint64_t serial;
 } Buffer;
 static Buffer buffers[BUFFER_COUNT];
 static uint64_t active_mask[4], playing_mask[4], dirty_3d_mask[4];
@@ -91,11 +98,16 @@ typedef struct Heard {
     RecompDsoundBufferModel model;
     RecompHrtfVoice hrtf;
     uint32_t identity, generation;
+    uint64_t serial;
 } Heard;
 static Heard heard[BUFFER_COUNT];
 /* Names each buffer created in a slot for heard[]. Outside the rollback state,
    so a create run again gets a new name and SyncTest sees the same buffers. */
 static uint32_t identity[BUFFER_COUNT], identities;
+/* The last Buffer.serial given. Inside the rollback state, so a rewind that puts
+   an older buffer back in a slot also brings back its serial, which identity[]
+   cannot show, and a create run again saves the same bytes. */
+static uint64_t buffer_serial;
 /* Host-only flag set when reset_output or dispose runs during suppressed hidden
    frames, so a same-generation rollback restart still flushes stale host PCM. */
 static bool hidden_reset[BUFFER_COUNT];
@@ -143,7 +155,7 @@ static uint64_t game_pump_ms;
 /* The snapshot packs the live buffers: a header, then per buffer its slot, whether
    its HRTF voice follows, the Buffer bytes before the voice, the voice (only when
    not all zero, as in a 2D buffer) and the bytes after it. Dead slots are zero. */
-typedef struct BufferHead { uint32_t count, used; } BufferHead;
+typedef struct BufferHead { uint32_t count, used; uint64_t serial; } BufferHead;
 enum {
     VOICE_OFFSET = offsetof(Buffer, hrtf),
     AFTER_VOICE = VOICE_OFFSET + sizeof(RecompHrtfVoice),
@@ -188,8 +200,8 @@ void recomp_dsound_buffer_state_save(void *state)
             ++count;
         }
     }
+    const BufferHead head = {count, (uint32_t)(at - out - sizeof head), buffer_serial};
     recomp_dsound_output_unlock();
-    const BufferHead head = {count, (uint32_t)(at - out - sizeof head)};
     memcpy(out, &head, sizeof head);
 }
 void recomp_dsound_buffer_state_restore(const void *state)
@@ -199,6 +211,7 @@ void recomp_dsound_buffer_state_restore(const void *state)
     bool saved[BUFFER_COUNT] = {false};
     memcpy(&head, state, sizeof head);
     recomp_dsound_output_lock();
+    buffer_serial = head.serial;
     for (uint32_t i = 0u; i < head.count; ++i) {
         uint32_t record[2];
         memcpy(record, at, sizeof record), at += sizeof record;
@@ -261,7 +274,7 @@ void recomp_dsound_buffer_set_output_suppressed(bool suppressed)
     const bool resuming = output_suppressed && !suppressed;
     output_suppressed = suppressed;
     /* Reconcile voices after a rollback's hidden rerun frames: any slot whose
-       generation, identity, or hidden-frame reset diverged from what host output
+       generation, identity, serial, or hidden-frame reset diverged from what host output
        last heard drops its stale host PCM queue, and every live slot re-applies
        its restored routing on this owner thread. Unchanged voices keep playing. */
     if (resuming && frame_clock) {
@@ -271,6 +284,7 @@ void recomp_dsound_buffer_set_output_suppressed(bool suppressed)
             const bool alive = mask_test(active_mask, slot);
             if (heard[slot].identity != 0u &&
                 (!alive || had_hidden_reset || heard[slot].identity != identity[slot] ||
+                    heard[slot].serial != buffers[slot].serial ||
                     heard[slot].generation != buffers[slot].generation)) {
                 recomp_audio_output_reset_voice(slot);
                 heard[slot].identity = 0u;
@@ -684,11 +698,13 @@ static uint32_t heard_span(Buffer *buffer, uint64_t now, uint64_t wall, bool bac
     recomp_dsound_buffer_cursor(guest, now);
     /* A re-simulated frame neither plays nor moves output, which resumes at real time. */
     if (output_suppressed) return 0u;
-    if (h->identity != identity[buffer - buffers] || h->generation != buffer->generation ||
+    if (h->identity != identity[buffer - buffers] || h->serial != buffer->serial ||
+        h->generation != buffer->generation ||
         h->model.size_bytes != guest->size_bytes || h->model.block_align != guest->block_align ||
         h->model.loop_start_bytes != guest->loop_start_bytes ||
         h->model.loop_end_bytes != guest->loop_end_bytes || h->model.play_flags != guest->play_flags) {
         h->identity = identity[buffer - buffers];
+        h->serial = buffer->serial;
         h->generation = buffer->generation;
         h->model = *guest;
         h->model.last_ms = wall;
@@ -1224,7 +1240,7 @@ static void create_buffer_locked(void)
         .rate = rate, .frequency = rate, .headroom = (desc[1] & 0x382010u) ? 0u : 600u, .is3d = is3d,
         /* 3D defaults from the 5849 template at 0x3803B4. */
         .min_distance = 1.0f, .max_distance = 1000000000.0f, .distance_factor = 1.0f, .rolloff = 1.0f,
-        .pan_rear = -10000};
+        .pan_rear = -10000, .serial = ++buffer_serial};
     if (!buffer->root || !buffer->settings) { dispose(buffer); kernel_return(4u, RECOMP_DSOUND_OUT_OF_MEMORY); return; }
     mask_set(active_mask, slot);
     mask_clear(dirty_3d_mask, slot);
@@ -1233,7 +1249,7 @@ static void create_buffer_locked(void)
     buffer->mix = mix;
     memset(recomp_memory(buffer->root, ROOT_SIZE), 0, ROOT_SIZE);
     memset(recomp_memory(buffer->settings, SETTINGS_SIZE), 0, SETTINGS_SIZE);
-    write32(buffer->root, 0x46c1d8u);
+    write32(buffer->root, recomp_xdk5849_config()->dsound.buffer_vtable);
     write32(buffer->root + 4u, 1u);
     write32(buffer->root + 8u, recomp_dsound_current_device() - 8u);
     write32(buffer->root + 0x10u, read32(recomp_dsound_current_device()));
@@ -1443,19 +1459,31 @@ static void private_release(void)
 
 RecompFunction recomp_dsound_buffer_lookup_manual(uint32_t address)
 {
-    switch (address) {
-    case 0x365fbcu: return create_buffer;
-    case 0x363641u: return release; case 0x363b91u: return private_release;
-    case 0x365793u: return data; case 0x3648dau: return lock_buffer; case 0x36363cu: return unlock;
-    case 0x364802u: return play; case 0x364826u: return stop; case 0x36483eu: return stop_ex;
-    case 0x364882u: return status; case 0x36489eu: return position; case 0x3648beu: return seek;
-    case 0x364862u: return loop; case 0x365121u: return frequency;
-    case 0x3647aeu: return volume; case 0x3647cau: return headroom;
-    case 0x3647e6u: return mix_volumes; case 0x36513du: return mix_bins;
-    /* IDirectSoundBuffer 3D thunks verified in /DOA2.xbe (handle - 0x1C to CDirectSoundBuffer). */
-    case 0x365159u: return max_distance; case 0x36517du: return min_distance;
-    case 0x3651a1u: return position_3d; case 0x3651d6u: return velocity_3d;
-    case 0x36520bu: return distance_factor; case 0x36522fu: return rolloff;
-    default: return NULL;
-    }
+    if (address == 0u) return NULL;
+    const RecompXdk5849Config *cfg = recomp_xdk5849_config();
+    if (address == cfg->dsound.create_buffer) return create_buffer;
+    if (address == cfg->dsound.buf_release) return release;
+    if (address == cfg->dsound.buf_private_release) return private_release;
+    if (address == cfg->dsound.buf_data) return data;
+    if (address == cfg->dsound.buf_lock) return lock_buffer;
+    if (address == cfg->dsound.buf_unlock) return unlock;
+    if (address == cfg->dsound.buf_play) return play;
+    if (address == cfg->dsound.buf_stop) return stop;
+    if (address == cfg->dsound.buf_stop_ex) return stop_ex;
+    if (address == cfg->dsound.buf_status) return status;
+    if (address == cfg->dsound.buf_position) return position;
+    if (address == cfg->dsound.buf_seek) return seek;
+    if (address == cfg->dsound.buf_loop) return loop;
+    if (address == cfg->dsound.buf_frequency) return frequency;
+    if (address == cfg->dsound.buf_volume) return volume;
+    if (address == cfg->dsound.buf_headroom) return headroom;
+    if (address == cfg->dsound.buf_mix_volumes) return mix_volumes;
+    if (address == cfg->dsound.buf_mix_bins) return mix_bins;
+    if (address == cfg->dsound.buf_max_distance) return max_distance;
+    if (address == cfg->dsound.buf_min_distance) return min_distance;
+    if (address == cfg->dsound.buf_position_3d || address == cfg->dsound.buf_position_3d_alt) return position_3d;
+    if (address == cfg->dsound.buf_velocity_3d || address == cfg->dsound.buf_velocity_3d_alt) return velocity_3d;
+    if (address == cfg->dsound.buf_distance_factor) return distance_factor;
+    if (address == cfg->dsound.buf_rolloff) return rolloff;
+    return NULL;
 }

@@ -10,7 +10,7 @@ try:
 except ImportError:
     np = None
 
-from costume_format import require_numpy
+from costume_format import matmul, require_numpy
 
 
 def u32s(data, offset, count):
@@ -110,7 +110,7 @@ def world_matrices(xpr):
         m, obj, parent, _ = nodes[k]
         if obj not in out:
             local = np.reshape(m, (4, 4))
-            out[obj] = local if parent < 0 else local @ visit(parent)
+            out[obj] = local if parent < 0 else matmul(local, visit(parent))
         return out[obj]
 
     for k in range(len(nodes)):

@@ -3,12 +3,17 @@
 #include "overlay_hud.h"
 #include "overlay_hud_draw.h"
 #include "overlay_imgui_panel.h"
+#include "overlay_stage_select.h"
 #include "overlay_text.h"
 
 #include "imgui.h"
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <thread>
 
 namespace {
 
@@ -220,6 +225,11 @@ int main()
     };
     for (const auto &sz : sizes) {
         const float aspect = static_cast<float>(sz[0]) / static_cast<float>(sz[1]);
+        /* A new size rebuilds the fonts, which can outlast a snapshot on a busy PC: do that first. */
+        recomp_overlay_imgui_render(state, sz[0], sz[1], aspect, &empty_text,
+            stubInvalidateFonts, stubNewFrame, nullptr);
+        recomp_overlay_hud_publish_frame_data(&fd);
+        recomp_overlay_hud_publish_netplay(&ns);
         ImDrawData *dd = recomp_overlay_imgui_render(state, sz[0], sz[1], aspect, &empty_text,
             stubInvalidateFonts, stubNewFrame, nullptr);
         expect("combined frame data + netplay renders cleanly across resolutions",
@@ -228,6 +238,7 @@ int main()
 
     RecompOverlayText suits{};
     suits.suits[0].visible = true;
+    suits.suits[0].columns = RECOMP_SUIT_TILE_COLUMNS;
     // An empty title isolates the badge from the row's text. Look for filled
     // geometry inside the swimsuit, away from the rim and the SWIM lettering.
     // Single-side browsing docks the browser on the opposite box (x >= 329 at
@@ -257,8 +268,9 @@ int main()
     suits.suits[0].browsing = false;
     std::strcpy(suits.suits[0].title, "DOAXBV   < Alpha >  1/307");
     suits.suits[1].visible = suits.suits[1].browsing = true;
-    suits.suits[1].row_count = RECOMP_SUIT_ROWS;
-    std::strcpy(suits.suits[1].rows[0], "1   A very long synthetic swimsuit name");
+    suits.suits[1].columns = RECOMP_SUIT_TILE_COLUMNS_NARROW;
+    suits.suits[1].tile_count = RECOMP_SUIT_TILE_COLUMNS_NARROW * RECOMP_SUIT_TILE_ROWS;
+    std::strcpy(suits.suits[1].tiles[0].label, "A very long suit name");
     // When both sides have costume lists visible, the browsing side uses a
     // narrow left-margin drawer (width 132 at 640x480), leaving the right half
     // of its portrait box (x > 329 + 132 = 461, y in 96..288) unobstructed.
@@ -276,11 +288,12 @@ int main()
         const RecompOverlayText saved = suits;
         suits.suits[0].visible = suits.suits[0].browsing = true;
         suits.suits[1].visible = suits.suits[1].browsing = true;
-        suits.suits[0].row_count = suits.suits[1].row_count = 1;
+        suits.suits[0].tile_count = suits.suits[1].tile_count = RECOMP_SUIT_TILE_COLUMNS_NARROW;
+        suits.suits[0].columns = suits.suits[1].columns = RECOMP_SUIT_TILE_COLUMNS_NARROW;
         std::strcpy(suits.suits[0].title, "DOAXBV   WWWWWWWWWWWWWWWWWWWWWWWW   307");
         std::strcpy(suits.suits[1].title, "DOAXBV   WWWWWWWWWWWWWWWWWWWWWWWW   307");
-        std::strcpy(suits.suits[0].rows[0], "1   WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
-        std::strcpy(suits.suits[1].rows[0], "1   WWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");
+        std::strcpy(suits.suits[0].tiles[2].label, "WWWWWWWWWWWWWWWWWWWWWWW");
+        std::strcpy(suits.suits[1].tiles[2].label, "WWWWWWWWWWWWWWWWWWWWWWW");
         ImDrawData *dd = recomp_overlay_imgui_render(state, 640u, 480u, 4.f / 3.f, &suits,
             stubInvalidateFonts, stubNewFrame, nullptr);
         bool overflow = false;
@@ -294,7 +307,7 @@ int main()
                 if (v.pos.x > 391.f && v.pos.x < 455.f && v.pos.y >= 96.f && v.pos.y < 144.f)
                     drawerText = true;
             }
-        expect("dual-side drawer header and rows stay within drawer width", !overflow);
+        expect("dual-side drawer header and tiles stay within drawer width", !overflow);
         expect("dual-side drawer still draws clipped label text", drawerText);
 
         /* An unsupported opponent's native costume list has no swimsuit
@@ -304,6 +317,8 @@ int main()
         suits.suits[1].visible = false;
         suits.suits[1].browsing = false;
         suits.suits[1].native_list = true;
+        suits.suits[0].columns = RECOMP_SUIT_TILE_COLUMNS_NARROW;
+        suits.suits[0].tile_count = RECOMP_SUIT_TILE_COLUMNS_NARROW;
         dd = recomp_overlay_imgui_render(state, 640u, 480u, 4.f / 3.f, &suits,
             stubInvalidateFonts, stubNewFrame, nullptr);
         bool oppositePortraitCovered = false;
@@ -331,6 +346,48 @@ int main()
             for (const auto &v : dd->CmdLists[i]->VtxBuffer)
                 expect("costume rows stay on screen", v.pos.x >= 0 && v.pos.y >= 0 &&
                     v.pos.x < sz[0] && v.pos.y < sz[1]);
+    }
+
+    /* Each ready picture is copied into its own cell once, and drawn from it. */
+    {
+        struct Upload { unsigned count; uint32_t x, y; uint8_t first; bool fails; } upload{};
+        recomp_overlay_set_picture_source([](uint32_t picture, uint8_t *rgba) {
+            rgba[0] = static_cast<uint8_t>(picture);
+            return picture != 9u;
+        });
+        state.picture_texture = 1234u;
+        state.upload_user = &upload;
+        state.upload_picture = [](void *user, uint32_t x, uint32_t y, const uint8_t *rgba) {
+            auto &u = *static_cast<Upload *>(user);
+            u = {u.count + 1u, x, y, rgba[0], u.fails};
+            return !u.fails;
+        };
+        RecompOverlayText pictures{};
+        pictures.suits[1].visible = pictures.suits[1].active = pictures.suits[1].browsing = true;
+        pictures.suits[1].columns = RECOMP_SUIT_TILE_COLUMNS;
+        pictures.suits[1].tile_count = 2u;
+        pictures.suits[1].tiles[0].picture = 9u; /* not ready */
+        pictures.suits[1].tiles[1].picture = 5u;
+        auto images = [&] {
+            unsigned count = 0u;
+            ImDrawData *dd = recomp_overlay_imgui_render(state, 1280u, 720u, 16.f / 9.f, &pictures,
+                stubInvalidateFonts, stubNewFrame, nullptr);
+            for (int i = 0; dd && i < dd->CmdListsCount; ++i)
+                for (const auto &command : dd->CmdLists[i]->CmdBuffer)
+                    if (command.ElemCount && command.GetTexID() == 1234u) ++count;
+            return count;
+        };
+        expect("a ready picture draws and a pending one does not", images() == 1u && upload.count == 1u);
+        expect("side 2's second tile has cell 13", upload.x == 5u * RECOMP_OVERLAY_PICTURE_WIDTH &&
+            upload.y == RECOMP_OVERLAY_PICTURE_HEIGHT && upload.first == 5u);
+        expect("a picture is copied once", images() == 1u && upload.count == 1u);
+        pictures.suits[1].tiles[1].picture = 6u;
+        upload.fails = true;
+        expect("a failed copy draws no picture", images() == 0u && upload.count == 2u);
+        upload.fails = false;
+        expect("a new page replaces it", images() == 1u && upload.count == 3u && upload.first == 6u);
+        state.upload_picture = nullptr;
+        recomp_overlay_set_picture_source(nullptr);
     }
 
     /* Photo mode / hide suppresses both HUD panels completely */
@@ -401,6 +458,9 @@ int main()
     for (const auto &c : sv_cases) {
         const RecompOverlayHudLayout l = recomp_overlay_hud_compute_layout(
             static_cast<float>(c.w), static_cast<float>(c.h), c.aspect, false, false, false, false);
+        /* As above: rebuild the fonts before the snapshot starts to age. */
+        recomp_overlay_imgui_render(state, c.w, c.h, c.aspect, &suits, stubInvalidateFonts, stubNewFrame, nullptr);
+        recomp_overlay_hud_publish_stage_variant(&sv);
         ImDrawData *dd = recomp_overlay_imgui_render(state, c.w, c.h, c.aspect, &empty_text,
             stubInvalidateFonts, stubNewFrame, nullptr);
         expect("stage variant pill emits draw commands",
@@ -489,6 +549,113 @@ int main()
         expect("random hint pill skipped when wider than narrow HUD", dd_rh_narrow == nullptr);
     }
     recomp_overlay_hud_publish_random_hint(nullptr);
+
+
+    /* Shattered Glass Stage Select (23 stages + variant pills + online countdown) */
+    RecompOverlayStageSelect ss{};
+    ss.visible = true;
+    ss.style = RECOMP_STAGE_SELECT_SHATTERED;
+    ss.online = true;
+    ss.cursor = 4u;
+    ss.player_slot = 0u;
+    ss.input_style = RECOMP_OVERLAY_INPUT_XBOX;
+    ss.count = 23u;
+    ss.countdown_sec = 14;
+    for (uint8_t i = 0u; i < 23u; ++i) {
+        ss.entries[i].entry_id = i < 21u ? i : (i == 21u ? 22u : 21u);
+        ss.entries[i].variant_count = (i == 4u || i == 9u) ? 2u : (i == 8u || i == 21u ? 4u : 1u);
+        ss.entries[i].is_tag_arena = (i >= 16u && i <= 20u);
+    }
+    /* The fonts rebuild for this size, which can outlast a snapshot on a busy PC: do that first. */
+    recomp_overlay_imgui_render(state, 1920u, 1080u, 16.0f / 9.0f, &suits,
+        stubInvalidateFonts, stubNewFrame, nullptr);
+    recomp_overlay_stage_select_publish(&ss);
+    expect("stage select marks overlay active", recomp_overlay_imgui_has_content(&empty_text));
+    ImDrawData *dd_ss = recomp_overlay_imgui_render(state, 1920u, 1080u, 16.0f / 9.0f, &empty_text,
+        stubInvalidateFonts, stubNewFrame, nullptr);
+    expect("shattered glass stage select renders draw commands",
+        dd_ss != nullptr && dd_ss->CmdListsCount > 0 && dd_ss->TotalVtxCount > 300);
+
+    /* Wide Hero: every list length and screen shape stays inside the window, and
+       the card samples the scene only while the cursor row is the stage behind it. */
+    ss.style = RECOMP_STAGE_SELECT_WIDE_HERO;
+    state.scene = 0x1234u;
+    const auto sceneDraws = [&](uint32_t w, uint32_t h) {
+        const float aspect = static_cast<float>(w) / static_cast<float>(h);
+        recomp_overlay_imgui_render(state, w, h, aspect, &empty_text, stubInvalidateFonts, stubNewFrame, nullptr);
+        std::this_thread::sleep_for(std::chrono::milliseconds(16)); /* the live scene fades in over time */
+        recomp_overlay_stage_select_publish(&ss);
+        ImDrawData *dd = recomp_overlay_imgui_render(state, w, h, aspect, &empty_text,
+            stubInvalidateFonts, stubNewFrame, nullptr);
+        expect("wide hero renders", dd != nullptr && dd->TotalVtxCount > 300);
+        int found = 0;
+        for (int l = 0; dd != nullptr && l < dd->CmdListsCount; ++l) {
+            for (const ImDrawCmd &cmd : dd->CmdLists[l]->CmdBuffer) {
+                if (cmd.GetTexID() == static_cast<ImTextureID>(0x1234u)) {
+                    ++found;
+                    ImVec2 p0(1e9f, 1e9f), p1(-1e9f, -1e9f), t0(1e9f, 1e9f), t1(-1e9f, -1e9f);
+                    for (unsigned i = 0u; i < cmd.ElemCount; ++i) {
+                        const ImDrawVert &v = dd->CmdLists[l]->VtxBuffer[
+                            cmd.VtxOffset + dd->CmdLists[l]->IdxBuffer[cmd.IdxOffset + i]];
+                        p0 = ImVec2(std::min(p0.x, v.pos.x), std::min(p0.y, v.pos.y));
+                        p1 = ImVec2(std::max(p1.x, v.pos.x), std::max(p1.y, v.pos.y));
+                        t0 = ImVec2(std::min(t0.x, v.uv.x), std::min(t0.y, v.uv.y));
+                        t1 = ImVec2(std::max(t1.x, v.uv.x), std::max(t1.y, v.uv.y));
+                    }
+                    const float card = (p1.x - p0.x) / (p1.y - p0.y);
+                    const float shown = aspect * (t1.x - t0.x) / (t1.y - t0.y);
+                    expect("the card keeps the scene's proportions", std::abs(shown / card - 1.0f) < 0.005f);
+                }
+                expect("wide hero clips to the window", cmd.ClipRect.x >= 0.0f && cmd.ClipRect.y >= 0.0f &&
+                    cmd.ClipRect.z <= static_cast<float>(w) && cmd.ClipRect.w <= static_cast<float>(h));
+            }
+        }
+        return found;
+    };
+    const uint8_t counts[4] = {23u, 7u, 6u, 1u};
+    for (const auto &sz : sizes) {
+        for (uint8_t count : counts) {
+            ss.count = count;
+            ss.cursor = static_cast<uint8_t>(count - 1u);
+            expect("no scene before the preview loads", sceneDraws(sz[0], sz[1]) == 0);
+        }
+    }
+    ss.count = 23u;
+    ss.cursor = 4u;
+    ss.preview_live = true;
+    expect("live scene fills the card", sceneDraws(1920u, 1080u) == 1);
+    expect("live scene fills the card at 32:9", sceneDraws(5120u, 1440u) == 1);
+    ss.preview_live = false;
+    expect("no scene while a stage loads", sceneDraws(1920u, 1080u) == 0);
+
+    /* Stage Select and the costume browser keep to their own textures, even with both published. */
+    {
+        ss.preview_live = true;
+        state.stage_atlas = 0x5678u;
+        state.upload_picture = [](void *, uint32_t, uint32_t, const uint8_t *) { return true; };
+        RecompOverlayText browser{};
+        browser.suits[1].visible = browser.suits[1].active = browser.suits[1].browsing = true;
+        browser.suits[1].columns = RECOMP_SUIT_TILE_COLUMNS;
+        browser.suits[1].tile_count = 2u;
+        browser.suits[1].tiles[1].picture = 6u; /* still in its cell from the page above */
+        const auto draws = [&](const RecompOverlayText &text, uint64_t texture) {
+            recomp_overlay_stage_select_publish(&ss);
+            ImDrawData *dd = recomp_overlay_imgui_render(state, 1920u, 1080u, 16.0f / 9.0f, &text,
+                stubInvalidateFonts, stubNewFrame, nullptr);
+            for (int i = 0; dd != nullptr && i < dd->CmdListsCount; ++i)
+                for (const ImDrawCmd &cmd : dd->CmdLists[i]->CmdBuffer)
+                    if (cmd.ElemCount != 0u && cmd.GetTexID() == static_cast<ImTextureID>(texture)) return true;
+            return false;
+        };
+        expect("stage select draws only its own pictures",
+            draws(empty_text, state.stage_atlas) && !draws(empty_text, state.picture_texture));
+        expect("the costume browser draws only its own pictures", draws(browser, state.picture_texture) &&
+            !draws(browser, state.stage_atlas) && !draws(browser, state.scene));
+        state.upload_picture = nullptr;
+        state.stage_atlas = 0u;
+    }
+    state.scene = 0u;
+    recomp_overlay_stage_select_clear();
 
     recomp_overlay_imgui_shutdown(state, stubShutdown, nullptr);
     expect("shutdown resets state", !state.ready && state.context == nullptr && state.font_body == nullptr);

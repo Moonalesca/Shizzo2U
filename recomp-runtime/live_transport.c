@@ -43,6 +43,7 @@
 #include "live_session.h"
 #include "matchmaker_wire.h"
 #include "netplay_wire.h"
+#include "xdk5849_config.h"
 
 /* live_xapi.h declares this with the rest of the guest's thunks; it is
    declared beside its definition so the shared Live headers stay unchanged. */
@@ -79,6 +80,9 @@ enum {
        stalls at frame 0, so we repeat those exact bytes every
        LIVE_LOCKSTEP_START_MS while at frame 0 until the opponent answers. */
     LIVE_LOCKSTEP_AGAIN_MS = 8u,
+    /* As many batches as the lockstep's own pad ring holds: every one the
+       other side can still ask for. */
+    LIVE_LOCKSTEP_KEPT = 16,
     LIVE_LOCKSTEP_START_MS = 100u,
     /* Punching: repeat to both endpoints this often, and relay after this long. */
     LIVE_PUNCH_MS = 100u,
@@ -154,6 +158,7 @@ enum {
        that tells the other runner this one plays Opus voice. */
     GUEST_VOICE = 4u,
     GUEST_VOICE_HEAD = 3u,
+    GUEST_CONTENT = 2u, /* a kind-4 body's first byte for content, where voice has its version */
     GUEST_HEADER = 4u + 1u + 4u + 2u,
     /* The largest guest datagram the relay can carry: the server allows a
        whole request of LIVE_MATCH_BYTES, and the addressee and this header
@@ -278,6 +283,9 @@ typedef struct LivePeer {
     /* The last lockstep batch, until it has gone out again (size 0). */
     uint64_t again_ms;
     LiveQueued again;
+    /* The last batches sent, for a side still in the lockstep once this one's
+       session has begun (peer_answer_batch). */
+    LiveQueued batches[LIVE_LOCKSTEP_KEPT];
     /* The last lockstep START (type 9, batch 0xffffffff) this side sent for
        the current match, repeated at session frame 0 until the opponent sends
        a session packet (size 0 once answered, superseded, or cleared). */
@@ -401,6 +409,9 @@ static bool replaying(void)
 {
     return recomp_live_rollback_active() && recomp_live_rollback_hidden();
 }
+
+static RecompLiveContentHandler content_handler;
+static RecompLiveGuestFilter guest_filter;
 
 static LivePeer *peer_find(uint32_t virtual_ina)
 {
@@ -637,6 +648,37 @@ static void peer_send_again(LivePeer *peer)
     peer->again.size = 0u;
 }
 
+/* Answers the lockstep's request for a batch (its number with the top bit set)
+   for the game, which no longer runs the lockstep in a session. The side that
+   reached the session first would otherwise leave the other waiting for a
+   batch that was lost, until both give up. */
+static void peer_answer_batch(LivePeer *peer, const uint8_t *data, size_t size)
+{
+    if (peer == NULL || size < 0xfu || (get32(data + 3u + 8u) & 0x80000000u) == 0u) return;
+    if (peer->state != PEER_INTRODUCED || !(peer->relay || peer->connected)) return;
+    const uint32_t batch = get32(data + 3u + 8u) & 0x7fffffffu;
+    const LiveQueued *sent = &peer->batches[batch % LIVE_LOCKSTEP_KEPT];
+    /* The id is the lockstep's own, so an earlier one's batch never answers. */
+    if (sent->size == 0u || memcmp(sent->data + 3u, data + 3u, 8u) != 0 || get32(sent->data + 3u + 8u) != batch) return;
+    ++peer->sent_types[log_type(sent->data, sent->size)];
+    peer_send(peer, sent->port, sent->data, sent->size);
+}
+
+/* The host's start leaves out its first batch, numbered by the delay it names
+   (online_lockstep_host_start 0x29c7b0, DOA1U 0x799b0): with one frame a batch
+   the host begins past it, and sends its pads, still zero, only when asked. */
+static void peer_keep_first_batch(LivePeer *peer, uint16_t port, const uint8_t *data, size_t size)
+{
+    if (size != 0xfu + 20u || data[2] != 9u || get32(data + 3u + 8u) != 0xffffffffu || data[3u + 0x10u] != 1u) return;
+    const uint8_t delay = data[3u + 0x11u];
+    LiveQueued *first = &peer->batches[delay % LIVE_LOCKSTEP_KEPT];
+    memcpy(first->data, data, 3u + 8u);
+    put32(first->data + 3u + 8u, delay);
+    memset(first->data + 0xfu, 0, 20u);
+    first->port = port;
+    first->size = (uint16_t)size;
+}
+
 static void peer_queue(LivePeer *peer, uint16_t port, const uint8_t *data, size_t size)
 {
     if (peer == NULL || size > LIVE_GUEST_BYTES) return;
@@ -803,7 +845,10 @@ static void queue_guest(uint32_t virtual_ina, uint16_t port, const uint8_t *data
     /* In a session the rollback replaces the game's lockstep, and a type-9
        lockstep datagram would reset its batch and stall state on whichever
        frame it arrived, so the guest never sees one. */
-    if (session_frame() != UINT32_MAX && size > 2u && data[2] == 9u) return;
+    if (session_frame() != UINT32_MAX && size > 2u && data[2] == 9u) {
+        peer_answer_batch(peer_find(virtual_ina), data, size);
+        return;
+    }
     /* Count here, not when the guest reads it: the queue also holds packets the
        guest drops unread or never reads. */
     LivePeer *peer = peer_find(virtual_ina);
@@ -870,14 +915,14 @@ static bool direct_stale(const LivePeer *peer)
 
 /* This side's session is over, but the opponent's still sends: the connection dropped as the
    match ended, and the tail's packets were lost. Say the last pads and the goodbye again, or
-   the opponent waits out its timeout and removes a player who is still connected. A side in
-   its next session waits at frame 0 for this one, and must not hear the old goodbye. */
+   the opponent waits out its timeout and removes a player who is still connected. */
 static void answer_ended(LivePeer *peer, const uint8_t *payload, size_t size)
 {
     const uint64_t now = netplay_now_ms();
     if (live.rollback_bound || peer->virtual_ina != live.ended_ina || live.ended_goodbye.size == 0u ||
         size < RECOMP_NETPLAY_HEADER_BYTES || get32(payload) != MAGIC ||
-        get32(payload + 4) == 0u || now >= live.ended_until_ms || now < live.ended_next_ms)
+        get32(payload + 34) != get32(live.ended_goodbye.data + 4) ||
+        now >= live.ended_until_ms || now < live.ended_next_ms)
         return;
     live.ended_next_ms = now + 100u;
     if (live.ended_pads.size != 0u) peer_send(peer, live.guest_port, live.ended_pads.data, live.ended_pads.size);
@@ -909,6 +954,12 @@ static void peer_packet(const uint8_t *raw, size_t size, const RecompNetAddr *fr
     if (peer == NULL || peer->state != PEER_INTRODUCED) return;
     const uint8_t *payload = raw + GUEST_HEADER;
     const size_t payload_size = size - GUEST_HEADER;
+    if (raw[4] == GUEST_VOICE && payload_size > 1u && payload[0] == GUEST_CONTENT) {
+        if (content_handler != NULL && payload_size <= 1u + RECOMP_LIVE_CONTENT_BYTES &&
+            (relayed || on_path(peer, from)))
+            content_handler(virtual_ina, payload + 1u, payload_size - 1u);
+        return;
+    }
     if (raw[4] == GUEST_VOICE) {
         /* Host audio only: it needs the path or the relay like a game
            datagram, but proves nothing about the route and keeps no peer alive. */
@@ -1833,6 +1884,32 @@ int recomp_live_transport_voice_receive(uint32_t *virtual_ina, uint8_t *data, si
     return (int)copied;
 }
 
+void recomp_live_transport_set_content_handler(RecompLiveContentHandler handler) { content_handler = handler; }
+void recomp_live_transport_set_guest_filter(RecompLiveGuestFilter filter) { guest_filter = filter; }
+uint32_t recomp_live_transport_local(void) { return live.local_ina; }
+
+bool recomp_live_transport_content_send(uint32_t virtual_ina, const uint8_t *data, size_t size)
+{
+    _Static_assert(RECOMP_LIVE_CONTENT_BYTES + 1u <= LIVE_RELAY_BYTES, "content fits the relay");
+    uint8_t body[1u + RECOMP_LIVE_CONTENT_BYTES];
+    LivePeer *peer = peer_find(virtual_ina);
+    if (!live.open || replaying() || peer == NULL || peer->state != PEER_INTRODUCED ||
+        !(peer->relay || peer->connected) || size == 0u || size > RECOMP_LIVE_CONTENT_BYTES)
+        return false;
+    body[0] = GUEST_CONTENT;
+    memcpy(body + 1u, data, size);
+    peer_send_kind(peer, live.guest_port, GUEST_VOICE, body, size + 1u);
+    return true;
+}
+
+unsigned recomp_live_transport_peers(uint32_t *virtual_inas, unsigned capacity)
+{
+    unsigned count = 0u;
+    for (unsigned i = 0u; i < LIVE_PEERS && count < capacity; ++i)
+        if (live.peers[i].state == PEER_INTRODUCED) virtual_inas[count++] = live.peers[i].virtual_ina;
+    return count;
+}
+
 int recomp_live_transport_guest_send(uint32_t virtual_ina, uint16_t port, const uint8_t *data, size_t size)
 {
     if (!live.open || virtual_ina == 0u) return -1;
@@ -1859,6 +1936,14 @@ int recomp_live_transport_guest_send(uint32_t virtual_ina, uint16_t port, const 
             peer->start.size = 0u;
         }
     }
+    const bool batch = lockstep_batch(data, size);
+    if (batch) {
+        LiveQueued *kept = &peer->batches[get32(data + 3u + 8u) % LIVE_LOCKSTEP_KEPT];
+        memcpy(kept->data, data, size);
+        kept->port = port;
+        kept->size = (uint16_t)size;
+    }
+    peer_keep_first_batch(peer, port, data, size);
     if (!peer->relay && !peer->connected) {
         /* No path yet: the datagram waits until the peer answers a punch. */
         peer_queue(peer, port, data, size);
@@ -1868,7 +1953,7 @@ int recomp_live_transport_guest_send(uint32_t virtual_ina, uint16_t port, const 
        place ahead of the lockstep's next batch, stop or start. */
     if (size > 2u && data[2] == 9u) peer_send_again(peer);
     peer_send(peer, port, data, size);
-    if (lockstep_batch(data, size)) {
+    if (batch) {
         memcpy(peer->again.data, data, size);
         peer->again.port = port;
         peer->again.size = (uint16_t)size;
@@ -1945,12 +2030,9 @@ static void rollback_send(const RecompNetplay *net, const uint8_t *packet, size_
     if (!live.rollback_bound || size > RECOMP_NETPLAY_MAX_PACKET) return;
     live.ended_until_ms = netplay_now_ms() + LIVE_ENDED_MS;
     if (size >= 4u && get32(packet) != SPANS_MAGIC) {
-        const bool pads = get32(packet) == MAGIC;
-        LiveRollbackPacket *kept = pads ? &live.ended_pads : &live.ended_goodbye;
-        if (pads || size >= kept->size) { /* a D2EN's copy without its reason does not replace it */
-            memcpy(kept->data, packet, size);
-            kept->size = (uint16_t)size;
-        }
+        LiveRollbackPacket *kept = get32(packet) == MAGIC ? &live.ended_pads : &live.ended_goodbye;
+        memcpy(kept->data, packet, size);
+        kept->size = (uint16_t)size;
     }
     LivePeer *peer = peer_for_send(live.rollback_ina);
     if (peer == NULL) return;
@@ -2057,6 +2139,30 @@ void recomp_live_transport_frame_begin(void)
     /* Shown frames never replay, so without this a second rewind to the frame
        last replayed would resume past what the first run handed out. */
     live.replay_frame = UINT32_MAX;
+}
+
+void recomp_live_transport_restore_after(uint32_t frame)
+{
+    if (live.log_head == 0u) return;
+    const uint32_t count = live.log_head < LIVE_RECV_LOG ? live.log_head : LIVE_RECV_LOG;
+    const uint32_t first = live.log_head < LIVE_RECV_LOG ? 0u : live.log_head % LIVE_RECV_LOG;
+    /* Walk newest to oldest so prepending preserves order and a full guest queue
+       drops the oldest restored entries instead of evicting newer unread packets. */
+    for (uint32_t i = count; i > 0u; --i) {
+        const uint32_t slot = (first + i - 1u) % LIVE_RECV_LOG;
+        LiveLogEntry *entry = &live.log[slot];
+        if (entry->size == 0u || entry->frame <= frame) continue;
+        if (live.guest_count < LIVE_GUEST_QUEUE) {
+            live.guest_head = (uint16_t)((live.guest_head + LIVE_GUEST_QUEUE - 1u) % LIVE_GUEST_QUEUE);
+            ++live.guest_count;
+            LiveGuestPacket *dest = &live.guest[live.guest_head];
+            dest->virtual_ina = entry->virtual_ina;
+            dest->port = entry->port;
+            dest->size = entry->size;
+            memcpy(dest->data, live.log_data[slot], entry->size);
+        }
+        entry->size = 0u;
+    }
 }
 
 void recomp_live_transport_session_begin(void)
@@ -2196,7 +2302,9 @@ static void live_recvfrom(void)
     /* A frame run again after a rewind receives the same datagrams, so it
        drops the same ones. */
     while ((size = recomp_live_transport_guest_receive(data, sizeof data, &virtual_ina, &port)) >= 0 &&
-        !recomp_live_game_datagram_ok(data, (size_t)size)) {
+        (!recomp_live_game_datagram_ok(data, (size_t)size) ||
+            (guest_filter != NULL && !guest_filter(virtual_ina, data, (size_t)size)))) {
+        if (recomp_live_game_datagram_ok(data, (size_t)size)) continue; /* the filter's choice */
         /* The game's own empty replies come every second; keep the line for real rejections. */
         if (recomp_live_game_datagram_expected_drop(data, (size_t)size)) continue;
         static uint32_t said; /* one line per type */
@@ -2211,6 +2319,7 @@ static void live_recvfrom(void)
         kernel_return(6u, 0xffffffffu);
         return;
     }
+    recomp_live_game_datagram_clean_names(data, (size_t)size);
     const size_t copied = (size_t)size < length ? (size_t)size : length;
     if (copied != 0u) memcpy(recomp_memory(buffer, copied), data, copied);
     if (from != 0u) {
@@ -2259,17 +2368,17 @@ static void live_inaddr_to_xnaddr(void)
 
 RecompFunction recomp_live_transport_lookup(uint32_t guest_address)
 {
-    switch (guest_address) {
-    case 0x00381019u: return live_socket;
-    case 0x00381054u: return live_bind;
-    case 0x0038103au: return live_ioctlsocket;
-    case 0x00381024u: return live_closesocket;
-    case 0x0038102fu: return live_shutdown;
-    case 0x003810a2u: return live_recvfrom;
-    case 0x003810c0u: return live_sendto;
-    case 0x003814d3u: return live_wsa_last_error;
-    case 0x00380f9fu: return live_xnaddr_to_inaddr;
-    case 0x00381109u: return live_inaddr_to_xnaddr;
-    default: return NULL;
-    }
+    if (guest_address == 0u) return NULL;
+    const RecompXdk5849Config *cfg = recomp_xdk5849_config();
+    if (guest_address == cfg->live.wsa_socket) return live_socket;
+    if (guest_address == cfg->live.wsa_bind) return live_bind;
+    if (guest_address == cfg->live.wsa_ioctlsocket) return live_ioctlsocket;
+    if (guest_address == cfg->live.wsa_closesocket) return live_closesocket;
+    if (guest_address == cfg->live.wsa_shutdown) return live_shutdown;
+    if (guest_address == cfg->live.wsa_recvfrom) return live_recvfrom;
+    if (guest_address == cfg->live.wsa_sendto) return live_sendto;
+    if (guest_address == cfg->live.wsa_get_last_error) return live_wsa_last_error;
+    if (guest_address == cfg->live.xnet_xnaddr_to_inaddr) return live_xnaddr_to_inaddr;
+    if (guest_address == cfg->live.xnet_inaddr_to_xnaddr) return live_inaddr_to_xnaddr;
+    return NULL;
 }

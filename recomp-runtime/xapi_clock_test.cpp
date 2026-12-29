@@ -76,8 +76,10 @@ int main()
     check("restored", recomp_xapi_performance_counter() == before);
     check("restored frame", recomp_xapi_frame_clock_enabled());
 
+    recomp_xapi_frame_clock_set_late(true);
     recomp_xapi_frame_clock_set_enabled(false);
     check("disabled", !recomp_xapi_frame_clock_enabled());
+    check("off forgets a late frame", !recomp_xapi_frame_clock_late());
     check("host clock resumes", recomp_xapi_performance_counter() >= before);
 
     // On again mid-run: the frame clock starts at the real clock, never behind it.

@@ -29,6 +29,7 @@ LIVE_TASK_REQUESTS = 16,
 /* Results the game branches on, not HRESULTs. */
 enum {
     LIVE_TASK_RUNNING = 0,
+    LIVE_TASK_STRINGS_REJECTED = 1, /* XOnlineStringVerify: GetResults says which */
     LIVE_TASK_SUCCESS = 0x001500f0u,
     LIVE_TASK_RESULTS = 0x001500f1u, /* friends enumerate: GetLatest now */
     /* Startup tasks stay alive: online_logoff (0x2a4010) continues the
@@ -37,6 +38,7 @@ enum {
     LIVE_TASK_LOGON_SUCCESS = 0x001510f0u,
     LIVE_E_INVALIDARG = 0x80150005u,
     LIVE_E_FAIL = 0x80004005u,
+    LIVE_E_OFFENSIVE_TEXT = 0x80157102u,
 };
 
 /* Task kinds: which guest out-pointers a finished task fills and whether its
@@ -74,6 +76,7 @@ typedef struct LiveTask {
     uint32_t board; /* a leaderboard's; a stat write's or read's first, for the log */
     uint32_t stat_count;
     uint32_t stat_ids; /* the leaderboard's requested id list (shorts) */
+    uint32_t rejected; /* string verify: bit i for string i */
     uint32_t final;
     uint64_t next_ms; /* friends enumerate: when its next query is due */
     bool complete;

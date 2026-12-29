@@ -61,6 +61,7 @@ CAT_LIMIT = 0xC0000
 PHYSICS_POOL_LIMIT = 0xC800
 MAX_EXTRA_SLOTS = 48
 MAX_CHAIN_LINKS = 16
+SLOT_OBJECTS = 128  # g_fighter_slot_objects (0x00eb34a0) is u32[4][128]
 
 
 def u32(data, offset):
@@ -79,6 +80,23 @@ def require_numpy():
     if np is None:
         raise ImportError("numpy is required to convert costumes; install it with: pip install numpy")
     return np
+
+
+def matmul(a, b):
+    """`a @ b` without the matrix library, whose last bit depends on the CPU.
+
+    Netplay takes costumes for the same only when their files are identical.
+    """
+    out = a[:, 0, None] * b[0]
+    for k in range(1, len(b)):
+        out = out + a[:, k, None] * b[k]
+    return out
+
+
+def remap_model_object(model, obj):
+    """Map an original combined DOA4 object index to the pruned output index."""
+    mapping = getattr(model, "obj_map", None)
+    return obj if mapping is None else mapping[obj]
 
 
 def rgba8(color):
