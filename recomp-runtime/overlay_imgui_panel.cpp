@@ -456,7 +456,7 @@ void drawCameraControlsDock(const RecompOverlayCameraHud &hud, float width, floa
 
 /* The stock COS. tabs are about 54 x 18 at 480p. Draw the suit as geometry
    so the badge works with both Roboto and ImGui's fallback font. */
-void drawSwimBadge(ImDrawList *dl, ImVec2 pos, float width, float s, bool selected)
+void drawSwimBadge(ImDrawList *dl, ImVec2 pos, float width, float s, bool selected, bool costumesOnly)
 {
     const ImVec2 end(pos.x + width, pos.y + 18.f * s);
     const ImU32 fill = selected ? IM_COL32(5, 52, 111, 255) : IM_COL32(54, 59, 68, 255);
@@ -472,12 +472,14 @@ void drawSwimBadge(ImDrawList *dl, ImVec2 pos, float width, float s, bool select
         point(14, 2), point(13, 6), point(12, 9), point(14, 12), point(11, 14),
         point(10, 16), point(8, 16), point(7, 14), point(4, 12), point(6, 9), point(5, 6),
     };
-    dl->AddConcavePolyFilled(suit, IM_ARRAYSIZE(suit), selected ? kGoldCol : kBrightCol);
+    if (!costumesOnly) dl->AddConcavePolyFilled(suit, IM_ARRAYSIZE(suit), selected ? kGoldCol : kBrightCol);
     ImFont *font = ImGui::GetFont();
     ImVec2 label;
-    const float size = recomp_overlay_hud_fit_font_size(font, 13.f * s, 0.7f, width - 20.f * s, "SWIM", &label);
-    dl->AddText(font, size, ImVec2(pos.x + (width + 14.f * s - label.x) * 0.5f,
-        pos.y + (18.f * s - size) * 0.5f), kBrightCol, "SWIM");
+    const char *const text = costumesOnly ? "ALL" : "SWIM";
+    const float icon = costumesOnly ? 0.f : 14.f * s;
+    const float size = recomp_overlay_hud_fit_font_size(font, 13.f * s, 0.7f, width - 6.f * s - icon, text, &label);
+    dl->AddText(font, size, ImVec2(pos.x + (width + icon - label.x) * 0.5f,
+        pos.y + (18.f * s - size) * 0.5f), kBrightCol, text);
 }
 
 /* Copies a tile's picture into its cell the first time it is ready. */
@@ -551,7 +553,7 @@ void drawSuitSlots(RecompOverlayImgui &state, const RecompOverlayText &text, con
             dl->AddRectFilled(ImVec2(rx, top), ImVec2(rx + rw, top + height * scale), bg, 3.f * scale);
             const float badgeWidth = badge ? 54.f * sx : 0.f;
             if (badge) drawSwimBadge(dl, ImVec2(rx, top + (height - 18.f) * scale * 0.5f),
-                badgeWidth, scale, slot.active);
+                badgeWidth, scale, slot.active, slot.costumes_only);
             const float maxTextWidth = rw - badgeWidth - 16.f * scale;
             if (maxTextWidth <= 0.f) return;
             const float size = recomp_overlay_hud_fit_font_size(font, px * scale, 0.55f,
