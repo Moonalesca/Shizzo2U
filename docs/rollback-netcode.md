@@ -617,7 +617,7 @@ run (with collision suffixes if two launches share the same second): each
 confirmed check frame this side still holds (up to
 eight), as the kept spans' bytes exactly as hashed, with the own spans
 zeroed, beside their hashes, the span tables, the session id and the build digest (format 2, in
-`RecompDesyncLog::writeDump`, `netplay_desync_dump.cpp`). Each is about 120 KB a frame. A
+`RecompDesyncLog::writeDump`, `netplay_desync_dump.cpp`). Each is about 39 KB a frame. A
 failed write is logged and play goes on. With both players' dumps from one
 match,
 
@@ -695,11 +695,20 @@ A finished Live match leaves more. Players who had just fought stayed in sync
 with each other, but failed the frame-30 check against a fresh runner whose
 match-load history differed. Every match load advances the
 music rotation (`0x879bf0`), and only the choice of music reads it, so it stays
-out of the hash, as does offline 2P Versus's stage rotation (`0x8783b5`). The
+out of the hash, as does offline 2P Versus's stage rotation (`0x8783b5`).
+Returning winners and rematches also skip `select_init_new_match_online`, so
+post-match win/draw counts (`g_match_result_counts`, `0x87cfb4`-`0x87cfb9`,
+read only by the offline Versus scoreboard `0xbde80`) and the post-match
+counter byte (`0x87d49c`, offline wrap only) stay out of the hash, along with
+the back-buffer size and aspect globals (`0x877ea0`, `0x8783b8`, `0x87d3b0`)
+and the 74 KB draw-only matrix scratch buffer before `g_spectator_view_mode`
+(`0x863a8c`-`0x875c0f`). The
 round start also zeroes the KO replay's position (`0x87d25c`, `0x87ae2c`),
 which every replay leaves at 299; the four hurtbox buffers, whose unused
-slots keep the last fight's values; and fighters 2 and 3's bone banks, which
-a Tag match leaves behind. The attack hitbox radii (`0x87d408`-`0x87d480`)
+slots keep the last fight's values; all four fighters' bone position banks
+(`0x8783f0`, `0x8793f0`) so frame 0 does not shift pre-handshake positions into
+frame 1; fighters 2 and 3's second bone bank; `0x87d3d0` selection scratch; and
+unused `g_player_pick_costumes` slots (`0x87d3b8`) in Single Battle. The attack hitbox radii (`0x87d408`-`0x87d480`)
 are live fight state, so the round start zeroes them and they stay checked, like
 the other attack and body collision slots.
 
@@ -739,7 +748,7 @@ in 15,600 frames, about 10,400 of them with the rollback window open, and
 every check matched. After the first, a check took 0.01 to 0.06 ms, and
 saves spent about 0.06 ms a frame hashing the pages they copy. Saves and rewinds later switched to marking pages stale for
 `recomp_snapshots_hash` (0.1 to 0.6 ms every 30 frames, or 4 to 6 ms on a
-64 MB first pass). Live sessions now bypass that scan and hash only the 32
+64 MB first pass). Live sessions now bypass that scan and hash only the 15
 kept fight pages directly from live RAM via `recomp_snapshots_hash_ranges`
 (~8 us per check, bit-identical to `recomp_snapshots_hash`), while
 `recomp_snapshots_hash` remains available for whole-RAM callers with moving
