@@ -86,6 +86,12 @@ func jukeboxStatus() -> String {
 func importedDiscsSummary() -> String {
     let fm = FileManager.default
     var imported: [String] = []
+    if fm.fileExists(atPath: root.appendingPathComponent("mods/doa1ps1-costumes/costumes/._doa1ps1_manifest.json").path) {
+        imported.append("DOA1")
+    }
+    if fm.fileExists(atPath: root.appendingPathComponent("mods/doa2hc-costumes/costumes/._doa2hc_manifest.json").path) {
+        imported.append("DOA2HC")
+    }
     if fm.fileExists(atPath: root.appendingPathComponent("jukebox/doa3/tracks.txt").path)
         || fm.fileExists(atPath: root.appendingPathComponent("mods/.doa3-costumes.json").path)
         || fm.fileExists(atPath: root.appendingPathComponent("private/christie/christie.bin").path) {
@@ -345,7 +351,7 @@ final class LauncherView: NSView {
     let gameRow = Row("Title", "Choose which Dead or Alive Ultimate game to launch", ["DOA2 Ultimate", "DOA1 Ultimate"],
                       stringSetting("game", "doa2u") == "doa1u" ? 1 : 0, defaultIndex: 0)
     let chooseGame = Row("Disc 2 ISO", "", ["Choose ISO"], 0)
-    let importDiscRow = Row("Import Disc", "Choose or drop a DOA3, DOA4, DOAXBV, or Dimensions disc to import soundtracks, costumes, Christie, hit voices, and swimsuits",
+    let importDiscRow = Row("Import Disc", "Choose or drop a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, DOAXBV, or Dimensions disc to import its music and extras",
                             ["Choose Disc"], 0)
     let updateRow = Row("Release Check", updaterAvailable ? "Choose Check to look for a newer release"
                         : "Updates are for the release ZIP; this is a source checkout", ["Check"], 0, section: "Release Updates")
@@ -662,7 +668,7 @@ final class LauncherView: NSView {
     func chooseImportDisc() {
         guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
         let panel = NSOpenPanel()
-        panel.message = "Choose a Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc image or extracted folder"
+        panel.message = "Choose a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc image or extracted folder"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
@@ -705,7 +711,7 @@ final class LauncherView: NSView {
                 return
             }
             switch lastLine {
-            case "doa3", "doa4", "doaxbv", "doad":
+            case "doa3", "doa4", "doaxbv", "doad", "playstation":
                 if self.doa1uSelected {
                     self.notice = "Soundtrack and costume imports are for DOA2 Ultimate; switch Title to DOA2 Ultimate first"
                 } else {
@@ -723,9 +729,9 @@ final class LauncherView: NSView {
                 if isCardImageExtension(path) {
                     self.notice = "Choose a decrypted Dead or Alive Dimensions .cci or .3ds image to import."
                 } else if fallbackToBuild {
-                    self.notice = "\(name) is not Disc 2 or a Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc."
+                    self.notice = "\(name) is not Disc 2 or a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc."
                 } else {
-                    self.notice = "Choose a Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc to import."
+                    self.notice = "Choose a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc to import."
                 }
             }
         }
@@ -1051,6 +1057,8 @@ final class LauncherView: NSView {
                 let christieRegionNote = lines.contains("Note: playable Christie requires a DOA3 Japan (3.1) or Europe (3.2) disc.")
                 if let doaxSuitsOnly = doaxSuitsOnly {
                     notice = doaxSuitsOnly
+                } else if let playstation = lines.last(where: { $0.hasSuffix("costumes imported. Open Character Select to wear them.") }) {
+                    notice = playstation
                 } else if logText.contains("Warning: DOA4 soundtrack and hit voices need FFmpeg") {
                     var failed: [String] = []
                     if lines.contains(where: { $0.contains("Warning: DOA4 costumes") }) { failed.append("costumes") }

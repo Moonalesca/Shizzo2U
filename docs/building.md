@@ -207,7 +207,8 @@ dropped on the launcher are detected with `tools/import_soundtrack.py --detect`:
 Disc 2 starts a build, and DOA3, DOA4, DOAXBV or Dimensions imports its
 soundtrack and supported extras (DOA3 costumes and Christie, DOA4 hit voices,
 costumes and slope throws, DOAXBV swimsuits; DOA4 imports on Linux require `ffmpeg`
-with the `xma1` decoder installed on the system running the launcher). The launcher draws crisp TrueType text
+with the `xma1` decoder installed on the system running the launcher). PlayStation
+DOA and DOA2: Hardcore discs import their costumes. The launcher draws crisp TrueType text
 with the system sans-serif font through `tools/stb_truetype.h`, falling back
 to SDL's built-in font when none is installed.
 

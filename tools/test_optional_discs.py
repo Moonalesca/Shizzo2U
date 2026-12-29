@@ -1339,6 +1339,21 @@ class ImportAndCliTests(unittest.TestCase):
             optional_discs.import_costumes(self.root, doa4_iso, run=Mock(return_value=0), output=io.StringIO()), 0)
         self.assertTrue(optional_discs._has_doa4_costumes(self.root))
 
+        # PlayStation discs go to their own importers, which check the disc themselves.
+        ps1_cue, ps2_iso = self.base / "doa1.cue", self.base / "doa2.iso"
+        ps1_cue.write_bytes(b"")
+        ps2_iso.write_bytes(bytes(16 * 2048) + b"\x01CD001\x01\0PLAYSTATION".ljust(2048, b" "))
+        for disc, script in ((ps1_cue, "import_doa1ps1_costumes.py"), (ps2_iso, "import_doa2_costumes.py")):
+            run = Mock(return_value=0)
+            self.assertEqual(optional_discs.import_costumes(self.root, disc, run=run, output=io.StringIO()), 1)
+            run.assert_not_called()  # not in this install
+            (self.root / "tools" / script).write_bytes(b"")
+            for code in (0, 1):
+                run, out = Mock(return_value=code), io.StringIO()
+                self.assertEqual(optional_discs.import_costumes(self.root, disc, run=run, output=out), code)
+                self.assertEqual(run.call_args.args[0][1:3], [str(self.root / "tools" / script), str(disc.resolve())])
+                self.assertEqual("costumes imported." in out.getvalue(), code == 0)
+
         # Unsupported discs and missing paths fail cleanly.
         out = io.StringIO()
         self.assertEqual(optional_discs.import_costumes(self.root, doa2u_iso, output=out), 1)

@@ -1545,14 +1545,49 @@ def _has_swimsuit_archives(path):
         source.close()
 
 
+def playstation_costumes(path):
+    """(title, importer script) for a PlayStation or PlayStation 2 disc image, else None."""
+    if path.suffix.lower() in (".cue", ".bin"):
+        return "PlayStation DOA", "import_doa1ps1_costumes.py"
+    try:
+        with open(path, "rb") as image:
+            image.seek(16 * 2048)
+            volume = image.read(40)
+    except OSError:  # a folder
+        return None
+    if volume[1:6] == b"CD001" and volume[8:19] == b"PLAYSTATION":
+        return "DOA2: Hardcore", "import_doa2_costumes.py"
+    return None
+
+
+def _import_playstation_costumes(root, path, title, script, run, out):
+    if not (root / "tools" / script).is_file():
+        print(f"{title} costume importer is not available in this install.", file=out, flush=True)
+        return 1
+    disc_dir = _christie_disc_dir(root)
+    if resolve_disc_file(disc_dir, "DOA2/datahdd2.afs") is None:
+        print(f"Build the game first, then import {title} costumes.", file=out, flush=True)
+        return 1
+    print(f"Importing {title} costumes from {path.name}...", file=out, flush=True)
+    code = _publish_costumes(root, lambda _root: False, lambda: run_costume_import(root, run, [
+        str(root / "tools" / script), str(path), "--disc", str(disc_dir), "--out", str(root / "mods")]))
+    if code == 0:
+        print(f"{title} costumes imported. Open Character Select to wear them.", file=out, flush=True)
+    return code
+
+
 def import_costumes(root, path, *, run=subprocess.call, output=None):
-    """Import DOA3 or DOA4 costumes, or save a DOAXBV disc for swimsuits."""
+    """Import DOA3, DOA4 or PlayStation DOA costumes, or save a DOAXBV disc for swimsuits."""
     root = Path(root)
     out = sys.stdout if output is None else output
     target = Path(path)
     if not target.exists():
         print(f"{path} was not found.", file=out, flush=True)
         return 1
+
+    playstation = playstation_costumes(target)
+    if playstation is not None:
+        return _import_playstation_costumes(root, target.resolve(), *playstation, run, out)
 
     disc_id = probe_disc(target)
     if disc_id is None and _is_doaxbv_folder(target):
@@ -1572,7 +1607,8 @@ def import_costumes(root, path, *, run=subprocess.call, output=None):
 
     if disc_id not in ("doa3", "doa4", "doaxbv"):
         print(
-            "Choose a Dead or Alive 3, Dead or Alive 4, or Dead or Alive Xtreme Beach Volleyball disc.",
+            "Choose a Dead or Alive (PlayStation), Dead or Alive 2: Hardcore, Dead or Alive 3, Dead or Alive 4, "
+            "or Dead or Alive Xtreme Beach Volleyball disc.",
             file=out,
             flush=True,
         )
@@ -1646,7 +1682,7 @@ def main(argv=None):
     group.add_argument("--plan", action="store_true", help="Report imported, auto-found, and missing optional discs")
     group.add_argument("--check", nargs=2, metavar=("DISC_ID", "PATH"), help="Validate PATH as DISC_ID (doa3, doa4, doaxbv or doad)")
     group.add_argument("--queue-extras", metavar="PATH", help="Import PATH's costumes and Christie when the game next starts")
-    group.add_argument("--import-costumes", metavar="PATH", help="Import DOA3/DOA4 costumes or set a DOAXBV disc for swimsuits")
+    group.add_argument("--import-costumes", metavar="PATH", help="Import DOA3, DOA4 or PlayStation DOA costumes or set a DOAXBV disc for swimsuits")
     parser.add_argument("--iso", type=Path, help="Reference Disc 2 ISO to search beside")
     fmt = parser.add_mutually_exclusive_group()
     fmt.add_argument("--json", action="store_true", help="Print plan as JSON")

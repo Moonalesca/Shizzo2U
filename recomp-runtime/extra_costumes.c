@@ -736,7 +736,9 @@ static RecompCostumeSource detect_manifest_source(const char *xpr_path, const ch
     snprintf(target_rel, sizeof target_rel, "costumes/%02u/%s", character, stem);
 
     static const struct { const char *name; RecompCostumeSource source; } manifests[] = {
+        { "._doa1ps1_manifest.json", RECOMP_COSTUME_SOURCE_DOA1 },
         { "._doa1_manifest.json", RECOMP_COSTUME_SOURCE_DOA1U },
+        { "._doa2hc_manifest.json", RECOMP_COSTUME_SOURCE_DOA2HC },
         { "._doa3_manifest.json", RECOMP_COSTUME_SOURCE_DOA3 },
         { "._doa4_manifest.json", RECOMP_COSTUME_SOURCE_DOA4 },
     };
@@ -879,6 +881,28 @@ static void publish_row(unsigned c)
     else *recomp_memory(ID_COUNT + c, 1u) = row->stock_count;
 }
 
+/* Slots in the order their costumes are listed: each game's together, oldest game first,
+   whatever order they were imported in. Costumes of no known game come last. */
+static void order_slots(unsigned c, uint8_t order[SLOTS])
+{
+    static const uint8_t GAMES[] = {RECOMP_COSTUME_SOURCE_DOA1, RECOMP_COSTUME_SOURCE_DOA1U,
+        RECOMP_COSTUME_SOURCE_DOA2HC, RECOMP_COSTUME_SOURCE_DOA3, RECOMP_COSTUME_SOURCE_DOA4};
+    uint8_t rank[SLOTS];
+    for (unsigned slot = 0u; slot < SLOTS; ++slot) {
+        char stem[20], key[48];
+        snprintf(stem, sizeof stem, "%02u", slot);
+        snprintf(key, sizeof key, "costumes/%02u/%s.xpr", c, stem);
+        const char *xpr = recomp_mod_replacement(key);
+        snprintf(key, sizeof key, "costumes/%02u/%s.cat", c, stem);
+        const RecompCostumeSource game = detect_manifest_source(xpr, recomp_mod_replacement(key), c, stem, NULL, 0u);
+        for (rank[slot] = 0u; rank[slot] < sizeof GAMES && GAMES[rank[slot]] != game;) ++rank[slot];
+    }
+    unsigned count = 0u;
+    for (unsigned g = 0u; g <= sizeof GAMES; ++g)
+        for (unsigned slot = 0u; slot < SLOTS; ++slot)
+            if (rank[slot] == g) order[count++] = (uint8_t)slot;
+}
+
 static void install_row(unsigned c)
 {
     CostumeRow *row = &rows[c];
@@ -912,7 +936,10 @@ static void install_row(unsigned c)
     }
 
     /* Standalone extra rows: costumes/<cc>/<slot>[_<col>][h<h>]. */
-    for (unsigned slot = 0u; slot < SLOTS && row->added < SLOTS; ++slot) {
+    uint8_t order[SLOTS];
+    order_slots(c, order);
+    for (unsigned at = 0u; at < SLOTS && row->added < SLOTS; ++at) {
+        const unsigned slot = order[at];
         RecompCostumeUnit unit = {.character = (uint8_t)c, .group = RECOMP_COSTUME_STANDALONE};
         const unsigned first = row->added;
         for (unsigned col = 0u; col < MAX_COLS && row->added < SLOTS; ++col) {

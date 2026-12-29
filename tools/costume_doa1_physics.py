@@ -19,6 +19,7 @@ from costume_format import cat_section_end, f32s, u32
 
 TURN = 0x10000            # DOA1U's full circle
 CHAIN_BYTES = 0x64
+NEARLY_FIXED = TURN // 8   # a PlayStation link that may turn less than this
 CARRY = 0.5               # share of last frame's movement a link keeps, from stock rigid chains
 STRAND_CARRY = 0.3        # the same, from stock Kasumi's skirt strands
 STRAND_GRAVITY = 0.02
@@ -65,11 +66,43 @@ def _allowed(angle, low, high):
     return min((min(max(a, low), high) for a in turns), key=lambda c: min(abs(c - a) for a in turns))
 
 
+def _sprung_angle(aim, start, force, spring, low, high):
+    """Where a PlayStation link comes to rest between its pull towards `aim` and its spring back to `start`."""
+    angle, speed = start, 0.0
+    for _ in range(600):
+        speed = 0.75 * (speed + force * np.sin(aim - angle) + spring * (start - angle))
+        angle = min(max(angle + speed, low), high)
+    return angle
+
+
+def _sprung_pose(chain, pull, aim):
+    """rest_pose for the PlayStation game, which turns every link from the bone by X, then Z."""
+    unit = TURN / (2 * np.pi)
+    turn_x, turn_z, spring = chain.spring
+    turn_x, turn_z = turn_x / unit, turn_z / unit
+    y, z = abs(pull[1]), abs(pull[2])
+    # The game adds 32 * force in mm / stiffness to a speed counted in 1/4096 turns.
+    scale = 32000 * 2 * np.pi / 4096 / chain.stiffness
+    joint, rotation, out = np.zeros(3), np.eye(3), []
+    for i, link in enumerate(chain.links):
+        if i:
+            joint = joint + rotation @ link.pos
+        limits = np.array(link.limits) / unit
+        # Each link springs back to the angles of the link before it.
+        turn_x = _sprung_angle(aim[0], turn_x, scale * (y + z), spring, *limits[:2])
+        turn_z = _sprung_angle(aim[1], turn_z, scale * (abs(pull[0]) + y + z), spring, *limits[2:])
+        rotation = _rot_x(turn_x) @ _rot_z(turn_z)
+        out.append((rotation, joint))
+    return out
+
+
 def rest_pose(chain):
-    """[(rotation, joint relative to the root)] per link while a DOA1U fighter stands still."""
+    """[(rotation, joint relative to the root)] per link while a DOA1 fighter stands still."""
     pull = -np.array([0.0, chain.gravity, 0.0]) - chain.bias
     x = np.arctan2(-pull[2], -pull[1]) if pull[1] and pull[2] else 0.0
     z = np.arctan2(pull[0], np.hypot(pull[1], pull[2])) if pull[0] else 0.0
+    if chain.spring is not None:
+        return _sprung_pose(chain, pull, (x, z))
     unit = TURN / (2 * np.pi)
     joint, rotation, before, out = np.zeros(3), np.eye(3), (0.0, 0.0), []
     for i, link in enumerate(chain.links):
@@ -83,9 +116,10 @@ def rest_pose(chain):
     return out
 
 
-def _record(links, bone, length, root, axis, gravity, stiffness, carry, wind, anchor=0, vertex=0):
+def _record(links, bone, length, root, axis, gravity, stiffness, carry, wind, anchor=0, vertex=0,
+            longest=LONGEST_STEP):
     """Kind-1 chain record; the caller fills the id, position and index offsets at +0x4C."""
-    values = portable([length, gravity, stiffness, carry, *root, 0, *axis, 0, 1, 0, wind, LONGEST_STEP])
+    values = portable([length, gravity, stiffness, carry, *root, 0, *axis, 0, 1, 0, wind, longest])
     return struct.pack("<4B16f8I", links, bone, anchor, 1, *values, 32 * vertex, 0, 0, 0, 0, 0, 0, 0)
 
 
@@ -102,6 +136,11 @@ def _rigid_chain(chain, links, pose, root, frame, positions, chest, placed):
     force = np.linalg.norm(up + chain.bias)
     # DOA1U's spring answers in about sqrt(stiffness) frames, DOA2U's in length / (K * force).
     stiffness = float(np.clip(length / (np.sqrt(chain.stiffness) * force), 0.3, 1.2))
+    longest = LONGEST_STEP
+    if chain.spring is not None and np.ptp(links[-1].limits[:2]) < NEARLY_FIXED:
+        # DOA2U has no angle limits, so force keeps a wing from swinging through the body.
+        stiffness, longest = 0.3, 4 * length
+        force = 2 * length / stiffness
     axis = frame @ (stiffness * (force * direction + up))
     direction = frame @ direction
     unturn = link_frame(direction).T
@@ -111,7 +150,7 @@ def _rigid_chain(chain, links, pose, root, frame, positions, chest, placed):
                             portable(unturn @ (frame @ joint - i * length * direction)))
     record = _record(count, chain.bone, length, frame @ root, axis, 2 * (1 - CARRY) * stiffness * chain.gravity,
                      stiffness, CARRY, 0.4 if count == 1 else 1.0,
-                     anchor=0 if chain.vertex is None else chest, vertex=chain.vertex or 0)
+                     anchor=0 if chain.vertex is None else chest, vertex=chain.vertex or 0, longest=longest)
     return record, struct.pack(f"<{count}H", *(link.obj for link in links)), b"", b""
 
 

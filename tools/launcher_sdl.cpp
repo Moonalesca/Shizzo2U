@@ -105,7 +105,7 @@ const Row kRows[] = {
     {"Release Check", 1, false, "Release Updates", "Checks GitHub for a newer release and installs it"},
     {"Check at Startup", 2, true, nullptr, "Looks for a newer release automatically when the launcher opens"},
     {"Title", 2, false, nullptr, "Choose which Dead or Alive Ultimate game to launch"},
-    {"Import Disc", 1, false, nullptr, "Choose or drop a DOA3, DOA4, DOAXBV, or Dimensions disc to import soundtracks, costumes, Christie, hit voices, and swimsuits"},
+    {"Import Disc", 1, false, nullptr, "Choose or drop a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, DOAXBV, or Dimensions disc to import its music and extras"},
     {"Disc 2 ISO", 1, false, nullptr, ""}, // its information is the build status
     {"Start Game", 1, false, nullptr, "Saves your settings and launches the game (F5 or Start from any page)"},
 };
@@ -1095,6 +1095,10 @@ struct Launcher {
     {
         std::error_code ec;
         std::vector<std::string> imported;
+        if (std::filesystem::is_regular_file(root + "/mods/doa1ps1-costumes/costumes/._doa1ps1_manifest.json", ec))
+            imported.emplace_back("DOA1");
+        if (std::filesystem::is_regular_file(root + "/mods/doa2hc-costumes/costumes/._doa2hc_manifest.json", ec))
+            imported.emplace_back("DOA2HC");
         if (std::filesystem::is_regular_file(root + "/jukebox/doa3/tracks.txt", ec)
             || std::filesystem::is_regular_file(root + "/mods/.doa3-costumes.json", ec)
             || std::filesystem::is_regular_file(root + "/private/christie/christie.bin", ec))
@@ -1804,7 +1808,7 @@ struct Launcher {
         if (picking != Disc::None) return;
         if (hasTask() || installing) { notice = "Wait for the current task to finish"; return; }
         static SDL_DialogFileFilter iso[] = {{"Xbox disc image", "iso;xiso"}, {"All files", "*"}};
-        static SDL_DialogFileFilter import_disc[] = {{"DOA disc images", "iso;xiso;cci;3ds;afs;ssw"}, {"All files", "*"}};
+        static SDL_DialogFileFilter import_disc[] = {{"DOA disc images", "iso;xiso;cue;cci;3ds;afs;ssw"}, {"All files", "*"}};
         picking = disc;
         const SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, window);
@@ -1814,7 +1818,7 @@ struct Launcher {
             SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, "Dead or Alive Ultimate Disc 2 ISO");
         else
             SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING,
-                "Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc");
+                "Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc");
         SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, discChosen, nullptr, props);
         SDL_DestroyProperties(props);
     }
@@ -1867,7 +1871,7 @@ struct Launcher {
             notice = text;
             return;
         }
-        if (last == "doa3" || last == "doa4" || last == "doaxbv" || last == "doad") {
+        if (last == "doa3" || last == "doa4" || last == "doaxbv" || last == "doad" || last == "playstation") {
             if (doa1uSelected()) notice = "Soundtrack and costume imports are for DOA2 Ultimate; switch Title to DOA2 Ultimate first";
             else startDiscImport(path);
         } else if (last == "doa2u" && fallback) {
@@ -1880,9 +1884,9 @@ struct Launcher {
                 ? "That is a Disc 2 folder; choose your Disc 2 .iso or .xiso on the Game page to build."
                 : "That is your Disc 2 ISO; choose Disc 2 ISO above to build the game.";
         } else if (fallback) {
-            notice = name + " is not Disc 2 or a Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc.";
+            notice = name + " is not Disc 2 or a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc.";
         } else {
-            notice = "Choose a Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc to import.";
+            notice = "Choose a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc to import.";
         }
     }
 
@@ -1931,8 +1935,8 @@ struct Launcher {
             startDetect(normalizeDiscPick(path), false);
             return;
         }
-        if (info.type != SDL_PATHTYPE_FILE || (!isIsoExtension(path) && !isCardImageExtension(path))) {
-            notice = "Drop a Disc 2 .iso/.xiso, a DOA3/DOA4/DOAXBV disc image or folder, or a decrypted Dimensions .cci/.3ds";
+        if (info.type != SDL_PATHTYPE_FILE || (!isIsoExtension(path) && !isCardImageExtension(path) && !endsWithIgnoreCase(path, ".cue"))) {
+            notice = "Drop a Disc 2 .iso/.xiso, a PlayStation DOA .cue/.iso, a DOA3/DOA4/DOAXBV disc image or folder, or a decrypted Dimensions .cci/.3ds";
             return;
         }
         startDetect(path, true);
@@ -2277,7 +2281,8 @@ struct Launcher {
                 const std::string doa3_status = logLastLineWithPrefix("/private/import.log", "DOA3 soundtrack imported; ");
                 const std::string doa4_status = logLastLineWithPrefix("/private/import.log", "DOA4 soundtrack imported; ");
                 const bool christie_region_note = logged("Note: playable Christie requires a DOA3 Japan (3.1) or Europe (3.2) disc.");
-                if (tail.rfind("DOAXBV swimsuits disc set to ", 0) == 0) {
+                if (tail.rfind("DOAXBV swimsuits disc set to ", 0) == 0
+                    || tail.find("costumes imported. Open Character Select") != std::string::npos) {
                     notice = utf8Truncate(tail, 140);
                 } else if (logged("Warning: DOA4 soundtrack and hit voices need FFmpeg")) {
                     std::string failed;

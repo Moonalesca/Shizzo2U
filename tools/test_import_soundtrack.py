@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import contextlib
+import io
 import json
 import os
 import struct
@@ -2005,6 +2007,17 @@ class JukeboxSyncTests(unittest.TestCase):
         self.assertIn(f"DOAXBV swimsuits disc set to {suits_dir.name}.", buf.getvalue())
         self.assertEqual((root / "private" / "doaxbv-path.txt").read_text(encoding="utf-8").strip(),
                          str(suits_dir.resolve()))
+
+    def test_playstation_discs_import_their_costumes(self):
+        cue = Path(self.enterContext(tempfile.TemporaryDirectory())) / "Dead or Alive.cue"
+        cue.write_bytes(b"")
+        for args, code, imports in ((["--detect"], 0, 0), ([], 75, 1)):
+            out = io.StringIO()
+            with mock.patch.object(soundtrack.sys, "argv", ["import_soundtrack.py", str(cue), "--refresh", *args]), \
+                    mock.patch.object(soundtrack.optional_discs, "import_costumes", return_value=75) as run, \
+                    contextlib.redirect_stdout(out):
+                self.assertEqual(soundtrack.main(), code)
+            self.assertEqual((run.call_count, out.getvalue()), (imports, "" if imports else "playstation\n"))
 
 
 if __name__ == "__main__":

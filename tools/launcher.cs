@@ -714,6 +714,10 @@ class LauncherForm : Form
     {
         var imported = new List<string>();
         string jukebox = Game.Jukebox();
+        if (File.Exists(Path.Combine(Game.Root, "mods", "doa1ps1-costumes", "costumes", "._doa1ps1_manifest.json")))
+            imported.Add("DOA1");
+        if (File.Exists(Path.Combine(Game.Root, "mods", "doa2hc-costumes", "costumes", "._doa2hc_manifest.json")))
+            imported.Add("DOA2HC");
         if (File.Exists(Path.Combine(jukebox, "doa3", "tracks.txt"))
             || File.Exists(Path.Combine(Game.Root, "mods", ".doa3-costumes.json"))
             || File.Exists(Path.Combine(Game.Private("christie"), "christie.bin")))
@@ -807,7 +811,7 @@ class LauncherForm : Form
         chooseGame = new Row { Label = "Disc 2 ISO", Info = SourceName(), Action = "game" };
         updateRow = new Row { Label = "Release Check", Section = "Release Updates", Info = UpdateStatus(), Action = "update" };
         checkAtStart = Choice("Check at Startup", "Looks for a newer release automatically when the launcher opens", new[] { "Off", "On" }, Game.Bool(settings, "checkUpdates", true), 1, true);
-        importRow = new Row { Label = "Import Disc", Info = "Choose or drop a DOA3, DOA4, DOAXBV, or Dimensions disc to import soundtracks, costumes, Christie, hit voices, and swimsuits", Action = "import" };
+        importRow = new Row { Label = "Import Disc", Info = "Choose or drop a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, DOAXBV, or Dimensions disc to import its music and extras", Action = "import" };
 
         pages = new[] {
             new Page { Name = "Game", Info = "", Rows = new[] {
@@ -1942,7 +1946,7 @@ class LauncherForm : Form
                 : "That is your Disc 2 ISO; choose Disc 2 ISO above to build the game.";
             return;
         }
-        if (game != "doa3" && game != "doa4" && game != "doaxbv" && game != "doad") { notice = "Choose a Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc to import."; return; }
+        if (game != "doa3" && game != "doa4" && game != "doaxbv" && game != "doad" && game != "playstation") { notice = "Choose a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc to import."; return; }
         StartImport(path);
     }
 
@@ -1967,7 +1971,7 @@ class LauncherForm : Form
         timer.Start();
     }
 
-    // doa2u, doa3, doa4, doaxbv, doad or unknown, from the disc's files.
+    // doa2u, doa3, doa4, doaxbv, doad, playstation or unknown, from the disc's files.
     string DetectDisc(string iso)
     {
         if (Game.Python == null) return "unknown";
@@ -2069,7 +2073,9 @@ class LauncherForm : Form
                     l.StartsWith("DOA4 soundtrack imported; restart the game") ||
                     l.StartsWith("DOA4 soundtrack imported; build the game"));
                 bool christieRegionNote = lines.Any(l => l.Trim() == "Note: playable Christie requires a DOA3 Japan (3.1) or Europe (3.2) disc.");
+                string playstation = lines.Select(l => l.Trim()).LastOrDefault(l => l.EndsWith("costumes imported. Open Character Select to wear them."));
                 if (doaxSuitsOnly != null) notice = doaxSuitsOnly;
+                else if (playstation != null) notice = playstation;
                 else if (lines.Any(l => l.Contains("Warning: DOA4 soundtrack and hit voices need FFmpeg")))
                 {
                     var failed = new List<string>();
@@ -2332,7 +2338,7 @@ class LauncherForm : Form
         else if (r.Action == "import")
         {
             if (build != null || installing || detecting) { notice = "Wait for the current task to finish"; return; }
-            using (var dialog = new OpenFileDialog { Title = "Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc", Filter = "DOA disc images|*.iso;*.xiso;*.cci;*.3ds;datahdd.afs;datadvd.afs;bgm.afs;snd.afs;bgm.ssw|All files|*.*" })
+            using (var dialog = new OpenFileDialog { Title = "Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc", Filter = "DOA disc images|*.iso;*.xiso;*.cue;*.cci;*.3ds;datahdd.afs;datadvd.afs;bgm.afs;snd.afs;bgm.ssw|All files|*.*" })
                 if (dialog.ShowDialog(this) == DialogResult.OK) ImportDisc(NormalizeDiscPick(dialog.FileName));
         }
         else if (r.Action == "voice-editor")
@@ -2465,7 +2471,7 @@ class LauncherForm : Form
     static string Dropped(DragEventArgs e)
     {
         var files = e.Data.GetData(DataFormats.FileDrop) as string[];
-        return files != null && files.Length > 0 && (Game.IsIso(files[0]) || Game.IsCardImage(files[0]) || Directory.Exists(files[0]) || IsDiscArchiveFile(files[0])) ? files[0] : null;
+        return files != null && files.Length > 0 && (Game.IsIso(files[0]) || Game.IsCardImage(files[0]) || files[0].EndsWith(".cue", StringComparison.OrdinalIgnoreCase) || Directory.Exists(files[0]) || IsDiscArchiveFile(files[0])) ? files[0] : null;
     }
     protected override void OnDragEnter(DragEventArgs e) { if (Dropped(e) != null) e.Effect = DragDropEffects.Copy; }
     protected override void OnDragDrop(DragEventArgs e)
@@ -2475,7 +2481,7 @@ class LauncherForm : Form
         string path = NormalizeDiscPick(rawPath);
         DetectDiscAsync(path, delegate (string game)
         {
-            if (game == "doa3" || game == "doa4" || game == "doaxbv" || game == "doad")
+            if (game == "doa3" || game == "doa4" || game == "doaxbv" || game == "doad" || game == "playstation")
             {
                 if (Doa1uSelected) notice = "Soundtrack and costume imports are for DOA2 Ultimate; switch Title to DOA2 Ultimate first";
                 else ImportDisc(path, game);
