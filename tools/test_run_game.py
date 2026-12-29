@@ -59,7 +59,7 @@ try {
     if ($_.Exception.GetBaseException() -isnot [IO.IOException]) { throw }
 }
 # A second game changed its own setting while the launcher was open.
-[IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{"sparringDummy2P":' + ($env:RECOMP_LAUNCHER_TEST_LAST -eq '1').ToString().ToLowerInvariant() + '}')
+[IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{"sparringDummy2P":' + ($env:RECOMP_LAUNCHER_TEST_LAST -eq '1').ToString().ToLowerInvariant() + ',"versusCpuLevel":' + $(if ($env:RECOMP_LAUNCHER_TEST_LAST -eq '1') { '8' } else { '"options"' }) + '}')
 foreach ($name in 'gameRow', 'resolution', 'msaa', 'smaa', 'sharpen', 'ao', 'lighting', 'screen', 'renderer', 'vrr', 'fps', 'surround', 'intro', 'unlock', 'cpuCostumes', 'freeCamera', 'uiUpscale', 'mainMenu', 'swimsuits', 'startFavorite', 'dedication', 'stageSelect') {
     $row = $type.GetField($name, [Reflection.BindingFlags]'NonPublic, Instance').GetValue($form)
     $row.Index = if ($env:RECOMP_LAUNCHER_TEST_LAST -eq '1') { $row.Names.Length - 1 } else { 0 }
@@ -93,6 +93,7 @@ $json = (New-Object Web.Script.Serialization.JavaScriptSerializer).Serialize($ty
                     saved = saved_settings()
                 choices = json.loads((root / "private/launcher.json").read_text())
                 self.assertEqual(choices["sparringDummy2P"], last)
+                self.assertEqual(choices["versusCpuLevel"], 8 if last else "options")
                 self.assertEqual(choices["dedicationCard"], not last)
                 self.assertEqual(choices["classicStageSelect"], last)
                 self.assertEqual((choices["swimsuits"], choices["swimsuit_start_favorite"]), (last, last))

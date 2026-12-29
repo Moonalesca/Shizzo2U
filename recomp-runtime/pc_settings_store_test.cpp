@@ -61,7 +61,8 @@ int main()
         c[RECOMP_PC_JUKEBOX_TOAST] == 1u && c[RECOMP_PC_NETPLAY_DELAY] == 0u &&
         c[RECOMP_PC_REMEMBER_PICKS] == 0u && c[RECOMP_PC_KEYBOARD_PORT] == 0u &&
         c[RECOMP_PC_FPS] == 0u && c[RECOMP_PC_VOICE_CHAT] == 0u && c[RECOMP_PC_TEXT_CHAT] == 0u &&
-        c[RECOMP_PC_SPARRING_DUMMY] == 0u && c[RECOMP_PC_STAGE_SELECT] == 0u);
+        c[RECOMP_PC_SPARRING_DUMMY] == 0u && c[RECOMP_PC_STAGE_SELECT] == 0u &&
+        c[RECOMP_PC_VERSUS_CPU] == 0u);
 
     // A launcher's file, with keys the page does not own.
     write(path, "{\"height\":2160,\"msaa\":32,\"smaa\":false,\"sharpen\":\"medium\",\"lighting\":\"per-pixel\",\"widescreen\":true,\"screen\":\"2560:1080\","
@@ -239,6 +240,32 @@ int main()
     recomp_pc_settings_write(path, store, again);
     expect("stage select saved", read(path).find("\"classicStageSelect\":false") != std::string::npos);
     expect("stage select read", recomp_pc_settings_read(path, store, again) && again[RECOMP_PC_STAGE_SELECT] == 0u);
+
+    // Versus CPU is Options (0) unless the file asks for Level 1..8, saved as that integer.
+    write(path, "{\"versusCpuLevel\":\"options\"}");
+    expect("versus cpu options read", recomp_pc_settings_read(path, store, again) && again[RECOMP_PC_VERSUS_CPU] == 0u);
+    for (std::uint8_t level = 1u; level <= 8u; ++level) {
+        write(path, "{\"versusCpuLevel\":" + std::to_string(level) + "}");
+        expect("versus cpu level read", recomp_pc_settings_read(path, store, again) &&
+            again[RECOMP_PC_VERSUS_CPU] == level);
+    }
+    for (const char *other : {"{\"versusCpuLevel\":0}", "{\"versusCpuLevel\":-1}",
+             "{\"versusCpuLevel\":9}", "{\"versusCpuLevel\":\"bogus\"}", "{\"versusCpuLevel\":true}"}) {
+        write(path, other);
+        again[RECOMP_PC_VERSUS_CPU] = 5u;
+        expect("versus cpu invalid is options", recomp_pc_settings_read(path, store, again) &&
+            again[RECOMP_PC_VERSUS_CPU] == 0u);
+    }
+    again[RECOMP_PC_VERSUS_CPU] = 7u;
+    recomp_pc_settings_write(path, store, again);
+    expect("versus cpu level written", read(path).find("\"versusCpuLevel\":7") != std::string::npos);
+    expect("versus cpu level round trip", recomp_pc_settings_read(path, store, again) &&
+        again[RECOMP_PC_VERSUS_CPU] == 7u);
+    again[RECOMP_PC_VERSUS_CPU] = 0u;
+    recomp_pc_settings_write(path, store, again);
+    expect("versus cpu options written", read(path).find("\"versusCpuLevel\":\"options\"") != std::string::npos);
+    expect("versus cpu options round trip", recomp_pc_settings_read(path, store, again) &&
+        again[RECOMP_PC_VERSUS_CPU] == 0u);
 
     // Frame rate round trips each value exactly; any other saved value is 60 fps.
     for (unsigned choice = 0u; choice < RECOMP_PC_FPS_COUNT; ++choice) {

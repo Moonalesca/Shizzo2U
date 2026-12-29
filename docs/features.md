@@ -197,8 +197,11 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   Set **Gameplay > Main Menu** to **Original** in the launcher to list every mode
   in one row as on the Xbox, followed by PC Settings, Jukebox and Quit Game.
 - **Versus against the CPU (1 controller).** Normal and Tag Versus can be
-  played solo against the CPU using a single controller (at the CPU difficulty
-  from Options). You pick both sides' fighters: yours first, then the CPU's.
+  played solo against the CPU using a single controller. You pick both sides'
+  fighters: yours first, then the CPU's. Choose **PC SETTINGS > Gameplay >
+  Versus CPU** (or **QUICK SETTINGS > Gameplay > Versus CPU** while paused) to
+  follow your global Options difficulty (**Options**, default) or pick an
+  explicit CPU level (**Level 1**–**Level 8**) without affecting other modes.
 - **Christie, from your own DOA3 disc.** DOA2U's disc still lists DOA3's
   Christie and carries two of her costumes, but not her moves. After building
   the game, choose **Game > Import Disc** (or drop your DOA3 ISO onto the
@@ -565,6 +568,7 @@ profile).
 | | Dedication | Show, Hide | Immediately |
 | | Remember Picks | Off, On | Immediately offline (after DOA ONLINE if online) |
 | | Stage Select | Wide Hero, Original | Immediately |
+| | Versus CPU | Options, Level 1–Level 8 | Immediately offline (after DOA ONLINE if online) |
 | | Costumes & Christie | Import Disc: pick your DOA3 or DOA4 disc image (Christie needs a Japanese or European DOA3 disc) | Next launch, which imports them first |
 | **HUD** | Life Bar | Default, 16 colours, Custom | Immediately |
 | | Fight HUD | Original, Damage, Stun Meter, Both | Immediately |

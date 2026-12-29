@@ -1350,10 +1350,20 @@ Sparring). The frontend's hand-off (`0xd87c0`, which copies game mode
 `0x878392` to the battle's `0x87cfa0`) gets game mode 5 back, so the fight
 keeps Versus's rounds, time and win tally. The hand-off sets the player flag
 `0x8783a8` to 0 for one human, and with 0 the round's end runs the arcade
-ladder, so it is set to Versus's 1. The game then leaves the CPU level
-(`0x87d0d4`) alone; it comes from Story's level table (`0x692438`, 11 bouts per
-difficulty) at the Options difficulty and the fifth bout: 1, 5, 6 and 7 from
-Easy to Very Hard. After a fight, CHARACTER enters the character select
+ladder, so it is set to Versus's 1. The game then leaves the CPU level (`0x87d0d4`) alone, and
+`battle_reset_match_state` leaves `g_battle_opponent_index` (`0x8783ec`) at 0,
+which `cpu_ai_task` (`0x120e0`) reads each frame to pick the `0x1b`-byte AI
+parameter row under `g_battle_difficulty` (1 in Versus, matching Sparring and
+COM Battle). PC SETTINGS' **Versus CPU** row (`Options` or `Level 1`–`Level 8`,
+saved as `versusCpuLevel` in `private/launcher.json`; default `Options`) picks
+the level (`0`–`7`): `Options` reads Story's level table (`0x692438`, 11 bouts
+per difficulty) at the Options difficulty and the fifth bout (1, 5, 6 and 7
+from Easy to Very Hard), and `Level 1`–`Level 8` set levels 0–7 directly. Both
+`0x87d0d4` and `0x8783ec` are written together, matching
+`battle_set_cpu_level_setting` (`0xc6010`) and Sparring's COM Lv. 1–8
+(`0x28ad20`). Quick Settings changes update both live during a paused offline
+Versus vs CPU match, AGAIN re-applies them, returning to the main menu or
+Normal/Tag clears `0x8783ec` to 0, and DOA ONLINE leaves the hooks inactive. After a fight, CHARACTER enters the character select
 (`0x138e10`) as Sparring again. AGAIN restarts the fight without the frontend:
 the post-match menu resets `0x8783a8` to 0 for one human and calls `0x121580`,
 which wipes any non-human side's picks when its human-side bitmask (`0x87cfb0`)
