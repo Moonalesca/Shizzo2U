@@ -1082,7 +1082,11 @@ def _sync_doa4(source_path, settings_before, *, refresh=False, ffmpeg_error=None
                     print(HIT_VOICES_KEPT, flush=True)
                 elif not voices_were_present:
                     optional_discs.enable_hit_voices(root)
+            elif player_saved or _settings_stamp(root) != settings_before:
+                print(HIT_VOICES_KEPT, flush=True)
         except OSError as error:
+            if player_saved or _settings_stamp(root) != settings_before:
+                print(HIT_VOICES_KEPT, flush=True)
             print(f"Warning: DOA4 hit voices import failed ({error}); soundtrack was still imported.", flush=True)
         else:
             if code == 0:
