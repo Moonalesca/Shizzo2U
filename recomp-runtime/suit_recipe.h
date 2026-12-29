@@ -44,8 +44,14 @@ uint32_t recomp_suit_pack_girl_count(const RecompSuitPack *pack);
 const RecompSuitPackGirl *recomp_suit_pack_girl(const RecompSuitPack *pack, uint32_t index);
 uint32_t recomp_suit_pack_suit_count(const RecompSuitPack *pack);
 const RecompSuitPackSuit *recomp_suit_pack_suit(const RecompSuitPack *pack, uint32_t index);
-/* The suit's recipe, malloc'd; false if the pack cannot be read. */
+/* The suit's recipe, malloc'd; false if the pack cannot be read or the entry
+   is a cross-character refit (use recomp_suit_pack_refit_sources). */
 bool recomp_suit_pack_recipe(RecompSuitPack *pack, uint32_t index, uint8_t **recipe, size_t *size);
+/* When pack[index] is a cross-character refit of a girl-exclusive suit,
+   returns true and sets *body_source (native recipe for the target girl's
+   body) and *suit_source (native recipe of the exclusive suit). */
+bool recomp_suit_pack_refit_sources(const RecompSuitPack *pack, uint32_t index,
+    uint32_t *body_source, uint32_t *suit_source);
 
 /* Original DOAXBV owner character for a DOAXBV suit ID (1..328), or -1 if
    outside the known DOAXBV catalog (never guessed):

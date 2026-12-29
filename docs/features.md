@@ -224,8 +224,8 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   clears the active profile's entries with the corresponding **Reset ranking**
   option. Older imports without `dummy.bin` still load, with Christie skipped
   in-place for Sparring dummy picks and random rolls until you reimport; supply
-  the DOA4 source again if you want to keep slope throws, as a DOA3-only
-  reimport removes `edges.bin`.
+  the DOA4 source again if you want to keep slope throws, as running the tool
+  with only a DOA3 disc removes `edges.bin`.
   **DOA ONLINE > Ranking** supports her Time Attack and Survival uploads.
   Popularity and win rate require an updated matchmaker. Her runs still
   skip Xbox profile statistics, unlocks and replay saving.
@@ -282,7 +282,8 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
 
 Every woman DOA2U shares with _Dead or Alive Xtreme Beach Volleyball_ (Kasumi,
 Tina, Helena, Lei Fang, Ayane and Hitomi, plus Christie when present) can wear
-any of her 307 DOAXBV swimsuits, built on the fly from your own DOAXBV Xbox
+all 328 DOAXBV swimsuits (including every character-exclusive suit refitted
+onto her own body), built on the fly from your own DOAXBV Xbox
 disc (an `.iso` or its extracted `datahdd.afs` / `datadvd.afs`). Each keeps
 DOA2U's animated head, face and hair physics; Tina, Lei Fang and Christie keep
 its live animated hands, while Kasumi, Helena, Ayane and Hitomi use the suit's
@@ -778,7 +779,7 @@ the runner with a diagnostic line in `private/play-logs`.
 | High-FPS interpolation (120 / 180 / 240 fps) | Verified in unit and GPU presenter tests on D3D11 and Vulkan; not yet verified in live playthroughs |
 | Audio (3D HRTF, I3DL2 reverb, 5.1) & movies | Working |
 | Controllers, keyboard & rebinding | Working; PlayStation prompts and the Rebind rows' PlayStation symbols verified in tests/disassembly (not yet tried on a real PlayStation pad) |
-| DOAXBV swimsuits | Six shared fighters (and Christie when present) draw all 307 suits each as a host overlay on Direct3D 11 and SDL_GPU; see [swimsuits](doaxbv-swimsuits.md) |
+| DOAXBV swimsuits | Six shared fighters (and Christie when present) draw all 328 suits each as a host overlay on Direct3D 11 and SDL_GPU; see [swimsuits](doaxbv-swimsuits.md) |
 | Free camera & Photo Mode | Working in attract demo on macOS; fight-mode gate and tightened near clip verified in tests/disassembly |
 | Frame Data, Frame Meter, Hold Feedback, Remember Picks, Sparring Dummy, Netplay Stats card | Verified against disassembly and synthetic/presenter tests; not yet fully verified in live Sparring or Live matches |
 | Online play (DOA ONLINE & rollback) | Local multi-runner Quick Match, lobbies, Team Battle rollback (no desync) and 3–4 runner spectating verified; friends, invites, rankings and cross-internet play tested in unit tests only ([Xbox Live](xbox-live.md)) |
