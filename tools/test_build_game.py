@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -17,7 +18,7 @@ from unittest.mock import Mock, patch
 from build_game import (CAPSTONE, STEPS, build, build_fraction, build_lock, build_jobs, drop_owned_extraction, failure_excerpt,
                         available_memory, drop_moved_cache, drop_stale_cache, import_disc, linux_compilers,
                         lifter_revision, main, merge_functions, precompile_shaders, program_manifest,
-                        reusable_program, selected_xbe, use_windows_newlines, write_functions)
+                        reusable_program, runner_path, select_xbe, selected_xbe, use_windows_newlines, write_functions)
 from extract_iso import sha256
 from lift_parallel import _chunks_of
 
@@ -540,6 +541,53 @@ class PrecompileTests(unittest.TestCase):
                 build()
                 precompile.assert_called_once()
 
+    def test_a_doa1u_failure_leaves_doa2u_built(self):
+        for failing in ("lift", "compile", "doa2u compile"):
+            with self.subTest(failing), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                runners, xbes = {}, {}
+                for game, program in (("doa2u", "program"), ("doa1u", "program-doa1u")):
+                    (root / "private" / program / "generated").mkdir(parents=True)
+                    (root / "private" / program / "functions.json").write_text("[]")
+                    runners[game] = root / f"build/recomp-program/{game}"
+                    runners[game].parent.mkdir(parents=True, exist_ok=True)
+                    runners[game].write_bytes(b"runner")
+                    xbes[game] = root / f"private/{game}.xbe"
+                    xbes[game].write_bytes(game.encode())
+                compiled = []
+
+                def run_logged(args, log_path, cwd=None, on_line=None):
+                    args = [str(arg) for arg in args]
+                    if "--build" in args:
+                        compiled.append(args)
+                    if (failing == "lift" and str(xbes["doa1u"]) in args
+                            or failing == "compile" and "recomp_doa1u_runner" in args
+                            or failing == "doa2u compile" and "--build" in args):
+                        raise subprocess.CalledProcessError(1, args)
+
+                with patch("build_game.ROOT", root), patch("build_game.sys.platform", "darwin"), \
+                        patch("build_game.run_logged", side_effect=run_logged), \
+                        patch("build_game.selected_xbe", side_effect=lambda game="doa2u": xbes[game]), \
+                        patch("build_game.runner_path", side_effect=lambda game="doa2u", **_: runners[game]), \
+                        patch("build_game.lifter_revision", return_value="a" * 40), \
+                        patch("build_game.merge_functions"), \
+                        patch("build_game.program_manifest", return_value=("0" * 64, 0)), \
+                        patch.dict("sys.modules", {"capstone": types.SimpleNamespace(__version__="5.0.7")}), \
+                        patch("build_game.precompile_shaders"), \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    if failing == "doa2u compile":
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            build()
+                        continue
+                    build()
+                self.assertIn("Warning: Dead or Alive 1 Ultimate failed", output.getvalue())
+                self.assertNotIn("recomp_doa1u_runner", compiled[-1])
+                receipt = json.loads((root / "private/program/receipt.json").read_text())
+                self.assertIn("runner_sha256", receipt)
+                doa1u_receipt = root / "private/program-doa1u/receipt.json"
+                if doa1u_receipt.is_file():
+                    self.assertNotIn("runner_sha256", json.loads(doa1u_receipt.read_text()))
+
 
 class SoundtrackTests(unittest.TestCase):
     """The optional Jukebox steps after a build; they read the play folder a build leaves."""
@@ -818,6 +866,9 @@ class OptionalDiscBuildTests(unittest.TestCase):
     def test_no_optional_discs_flag_skips_auto_search(self):
         iso = self.root / "disc2.iso"
         iso.write_bytes(b"synthetic")
+        # Unmarked, a source saved by an earlier build would be imported at the next game start.
+        settings = self.root / "private/launcher.json"
+        settings.write_text(json.dumps({"height": 720, "doa3_source": "doa3.iso"}), encoding="utf-8")
         call = Mock(return_value=0)
         with patch("build_game.ROOT", self.root), patch("build_game.build"), \
                 patch("build_game.plan_optional_discs") as plan_fn, \
@@ -826,6 +877,45 @@ class OptionalDiscBuildTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(), 0)
         plan_fn.assert_not_called()
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8")),
+                         {"height": 720, "doa3_source": "doa3.iso",
+                          **{f"{disc_id}_skipped": True for disc_id in ("doa3", "doa4", "doaxbv", "doad")}})
+
+    def test_a_build_that_did_not_ask_marks_no_disc_skipped(self):
+        iso = self.root / "disc2.iso"
+        iso.write_bytes(b"synthetic")
+
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        for flags in (["--no-optional-discs", "--discs-not-asked"], ["--build-only"], ["--update"]):
+            with self.subTest(flags=flags), patch("build_game.ROOT", self.root), patch("build_game.build"), \
+                    patch("build_game.sys.argv", ["build_game.py", str(iso), *flags]), \
+                    patch("build_game.subprocess.call", return_value=0), \
+                    patch("build_game.sys.stdin", Terminal()), contextlib.redirect_stdout(Terminal()), \
+                    patch("build_game.mark_skipped_discs") as mark:
+                self.assertEqual(main(), 0)
+                mark.assert_not_called()
+
+    def test_update_does_not_rediscover_a_skipped_partially_imported_disc(self):
+        from test_optional_discs import make_doa3_iso
+        make_doa3_iso(self.root / "doa3.iso")
+        for album in ("doa1u", "doa2u-movies", "doa3"):
+            (self.root / "jukebox" / album).mkdir(exist_ok=True)
+            (self.root / "jukebox" / album / "tracks.txt").write_text("#title\tsynthetic\n")
+        (self.root / "tools").mkdir(exist_ok=True)
+        (self.root / "tools" / "import_doa3_costumes.py").write_text("# stub\n")
+        (self.root / "private" / "play-disc" / "DOA2.xbe").write_bytes(b"XBEH")
+        settings = self.root / "private/launcher.json"
+        for skipped in (False, True):
+            settings.write_text(json.dumps({"game_source": str(self.root / "disc2.iso"), "doa3_skipped": skipped}),
+                                encoding="utf-8")
+            (self.root / "disc2.iso").write_bytes(b"synthetic")
+            call = Mock(return_value=0)
+            self.assertEqual(self.run_main(["--update"], call)[0], 0)
+            imported = any("import_doa3_costumes.py" in " ".join(map(str, c.args[0])) for c in call.call_args_list)
+            self.assertEqual(imported, not skipped)
 
     def test_update_imports_missing_doa3_costumes_from_remembered_or_partial_disc(self):
         from test_optional_discs import make_doa3_iso, make_doa4_iso
@@ -1012,6 +1102,79 @@ class OptionalDiscBuildTests(unittest.TestCase):
             self.assertTrue(disc_search.call_args.kwargs.get("doa3_require_christie"))
             commands4 = [c.args[0][1:] for c in call4.call_args_list]
             self.assertFalse(any("import_christie.py" in " ".join(cmd) for cmd in commands4))
+
+
+class Doa1uBuildTests(unittest.TestCase):
+    def test_select_xbe_records_doa1u_and_falls_back_beside_doa2u(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            disc = root / "private/imported-disc/disc"
+            disc.mkdir(parents=True)
+            iso = root / "synthetic.iso"
+            iso.write_bytes(b"synthetic image")
+            (root / "private/imported-disc/receipt.json").write_text(json.dumps(dict(iso_sha256=sha256(iso))))
+            (disc / "DOA2.xbe").write_bytes(b"doa2-game")
+            (disc / "Doa1.xbe").write_bytes(b"doa1-game")
+            doa2_hash = sha256(disc / "DOA2.xbe")
+            doa1_hash = sha256(disc / "Doa1.xbe")
+            with patch("build_game.ROOT", root), patch("build_game.XBE_SHA256", doa2_hash), \
+                    patch("build_game.DOA1U_XBE_SHA256S", frozenset({doa1_hash})), \
+                    patch("build_game.extract"):
+                import_disc(iso)
+                target = json.loads((root / "private/target.json").read_text())
+                self.assertEqual(target["xbe_path"], "private/imported-disc/disc/DOA2.xbe")
+                self.assertEqual(target["doa1u_xbe_path"], "private/imported-disc/disc/Doa1.xbe")
+                self.assertEqual(target["doa1u_xbe_sha256"], doa1_hash)
+                self.assertEqual(selected_xbe("doa1u"), (disc / "Doa1.xbe").resolve())
+                # Older target.json without doa1u_xbe_path discovers Doa1.xbe beside DOA2.xbe.
+                del target["doa1u_xbe_path"]
+                del target["doa1u_xbe_sha256"]
+                (root / "private/target.json").write_text(json.dumps(target))
+                self.assertEqual(selected_xbe("doa1u"), (disc / "Doa1.xbe").resolve())
+                self.assertEqual(json.loads((root / "private/target.json").read_text()), target)
+
+    def test_runner_path_names_doa1u_runners(self):
+        root = Path("/checkout")
+        expected = ("build/recomp-program-mingw/recomp_doa1u_runner.exe" if os.name == "nt"
+                    else "build/recomp-program/recomp_doa1u_runner")
+        self.assertEqual(runner_path(root, game="doa1u"), root / expected)
+        vulkan = ("build/recomp-program-mingw/recomp_doa1u_runner_vulkan.exe" if os.name == "nt"
+                  else "build/recomp-program/recomp_doa1u_runner")
+        self.assertEqual(runner_path(root, vulkan=True, game="doa1u"), root / vulkan)
+
+    def test_main_passes_title_selection_flags_to_build(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            with patch("build_game.ROOT", root), patch("build_game.build") as run_build, \
+                    patch("build_game.subprocess.call", return_value=0):
+                for argv, expected_doa2u, expected_doa1u in (
+                        ([], True, True),
+                        (["--doa2u-only"], True, False),
+                        (["--doa1u-only"], False, True)):
+                    run_build.reset_mock()
+                    with patch("build_game.sys.argv", ["build_game.py", *argv]):
+                        self.assertEqual(main(), 0)
+                    self.assertEqual(run_build.call_args.kwargs["doa2u"], expected_doa2u)
+                    self.assertEqual(run_build.call_args.kwargs["doa1u"], expected_doa1u)
+
+    def test_select_xbe_clears_stale_doa1u_when_disc_lacks_doa1(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            disc = root / "private/imported-disc/disc"
+            disc.mkdir(parents=True)
+            (disc / "DOA2.xbe").write_bytes(b"doa2-only")
+            doa2_hash = sha256(disc / "DOA2.xbe")
+            (root / "private/target.json").write_text(json.dumps(dict(
+                xbe_path="private/imported-disc/disc/DOA2.xbe",
+                xbe_sha256=doa2_hash,
+                doa1u_xbe_path="private/imported-disc/disc/Doa1.xbe",
+                doa1u_xbe_sha256="stale",
+            )))
+            with patch("build_game.ROOT", root), patch("build_game.XBE_SHA256", doa2_hash):
+                select_xbe(disc)
+            target = json.loads((root / "private/target.json").read_text())
+            self.assertNotIn("doa1u_xbe_path", target)
+            self.assertNotIn("doa1u_xbe_sha256", target)
 
 
 if __name__ == "__main__":

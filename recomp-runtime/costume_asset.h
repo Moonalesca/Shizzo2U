@@ -102,7 +102,7 @@ typedef struct RecompCostumeAsset {
     float head_up, head_forward;
     float chest_to_head[16];
     int chest_to_head_state;
-    bool cloth_bound;
+    bool cloth_bound, chest_matched;
     uint32_t serial, skirt_count;
     RecompCostumeAssetSkirt *skirts;
     uint32_t chain_count;

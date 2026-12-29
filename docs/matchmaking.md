@@ -814,7 +814,8 @@ version, kind and body. The LOGON carries DOA2U's title id, `0x54430006`,
 from the XBE certificate (VA `0x10184` + 8), so a friend row names the title a
 friend logged on with. It logs on with `recomp-runtime/live_identity.c`'s
 secret, `<storage>/live-identity.bin` (or the file `RECOMP_LIVE_IDENTITY`
-names), and the name of the newest game profile, cut to 15 bytes, or
+names), and the name of the newest game profile in plain letters
+([Names](xbox-live.md)), cut to 15 bytes, or
 `PLAYER` when that name fails the same check as profile names. The servers
 that account has logged on to are listed in the same folder, in a text file
 with the identity file's name and `.servers.txt` after it

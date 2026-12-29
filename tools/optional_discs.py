@@ -344,7 +344,9 @@ def _import_christie(root, disc_path, run, all_discs=None):
         str(_christie_disc_dir(root)),
     ]
     # Without the DOA4 disc a refresh would drop her slope throws.
-    doa4 = (all_discs or {}).get("doa4") or remembered_discs(root, needed=("doa4",)).get("doa4")
+    has_throws = (Path(root) / "private" / "christie" / "edges.bin").is_file()
+    doa4 = ((all_discs or {}).get("doa4")
+            or remembered_discs(root, needed=("doa4",), include_skipped=has_throws).get("doa4"))
     if doa4:
         cmd.extend(["--doa4", str(doa4)])
     elif (Path(root) / "private" / "christie" / "edges.bin").is_file():
@@ -692,6 +694,16 @@ def _update_settings(root, mutator):
         return False
 
 
+def _skipped_key(disc_id):
+    return f"{disc_id}_skipped"
+
+
+def skipped_discs(root):
+    """Ids of the discs the player left out of a build and has not chosen since."""
+    settings, _readable = _read_settings(root)
+    return {disc_id for disc_id in DISCS_BY_ID if settings.get(_skipped_key(disc_id)) is True}
+
+
 def _should_remember_doa3(settings, candidate):
     """Avoid replacing a remembered Christie-capable (JP/EU) DOA3 disc with a non-Christie one."""
     saved = settings.get(DISCS_BY_ID["doa3"]["settings_key"])
@@ -720,6 +732,7 @@ def remember_discs(root, discs):
         for disc_id, path in discs.items():
             spec = DISCS_BY_ID.get(disc_id)
             if spec and path:
+                changed |= settings.pop(_skipped_key(disc_id), None) is not None
                 if disc_id == "doa3" and not _should_remember_doa3(settings, path):
                     continue
                 text = str(path)
@@ -729,6 +742,25 @@ def remember_discs(root, discs):
         return changed
 
     return _update_settings(root, mutate)
+
+
+def mark_skipped_discs(root, selected):
+    """Mark each disc a build left out, unless it is fully imported, so later starts do not import it.
+
+    Its saved source stays: a Christie refresh still needs the DOA4 disc to keep her slope throws.
+    Returns False when the marks could not be saved.
+    """
+    keys = [_skipped_key(spec["id"]) for spec in OPTIONAL_DISCS
+            if spec["id"] not in selected and not disc_imported(root, spec["id"])]
+
+    def mutate(settings):
+        new = [key for key in keys if settings.get(key) is not True]
+        settings.update(dict.fromkeys(new, True))
+        return bool(new)
+
+    _update_settings(root, mutate)
+    settings, _readable = _read_settings(root)
+    return all(settings.get(key) is True for key in keys)
 
 
 def enable_hit_voices(root):
@@ -848,10 +880,12 @@ def _norm_key(path):
     return os.path.normcase(os.path.realpath(str(path)))
 
 
-def remembered_discs(root, needed=None, *, steam_home=None):
+def remembered_discs(root, needed=None, *, steam_home=None, include_skipped=False):
     """Return validated optional disc paths remembered in private/launcher.json."""
     root = Path(root)
     remaining = set(DISCS_BY_ID if needed is None else needed) & set(DISCS_BY_ID)
+    if not include_skipped:
+        remaining -= skipped_discs(root)
     if not remaining:
         return {}
     if steam_home is None and sys.platform.startswith("linux") and on_steamos():
@@ -924,7 +958,8 @@ def discover_discs(root, reference_iso=None, needed=None, *, max_dirs=400, steam
             remaining.remove(kind)
 
     # 1. Remembered paths from private/launcher.json.
-    for disc_id, resolved in remembered_discs(root, needed=remaining, steam_home=steam_home).items():
+    for disc_id, resolved in remembered_discs(root, needed=remaining, steam_home=steam_home,
+                                              include_skipped=True).items():
         if accepts(disc_id, resolved):
             found[disc_id] = resolved
             remaining.remove(disc_id)
@@ -1093,19 +1128,30 @@ def _clean_user_path(raw):
 
 
 def prompt_missing_discs(plan, input_fn=input, output=None):
-    """Interactively prompt in a terminal for any optional disc not yet imported or found.
+    """Interactively prompt in a terminal for each optional disc not yet imported.
 
-    Returns {disc_id: Path} of discs ready to import (combining auto-found and newly added).
+    Returns {disc_id: Path} of discs ready to import (combining accepted auto-found and newly added).
     """
     out = sys.stdout if output is None else output
     selected = {}
+    use_all = False
     for entry in plan:
         if entry["imported"]:
             continue
         if entry["found"]:
+            if entry["source"] == "found" and not use_all:
+                print(f"\nFound {entry['title']} disc: {entry['found']} ({entry['summary']}).", file=out, flush=True)
+                answer = None
+                while answer not in ("", "u", "use", "y", "yes", "a", "all", "s", "skip", "n", "no"):
+                    try:
+                        answer = input_fn("[U]se it, use [A]ll found or [S]kip it? [U]: ").strip().lower()
+                    except (EOFError, KeyboardInterrupt):
+                        print(file=out, flush=True)
+                        answer = "skip"
+                if answer in ("s", "skip", "n", "no"):
+                    continue
+                use_all = answer in ("a", "all")
             selected[entry["id"]] = Path(entry["found"])
-            if entry["source"] == "found":
-                print(f"Found {entry['title']} disc: {entry['found']}", file=out, flush=True)
             continue
 
         print(f"\nOptional {entry['title']} disc not found ({entry['summary']}).", file=out, flush=True)

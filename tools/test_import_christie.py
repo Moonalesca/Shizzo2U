@@ -811,6 +811,9 @@ class ImporterTests(unittest.TestCase):
                     mock.patch.object(importer, "write_outputs"):
                 importer.main([root, "--disc", root, "--out", os.path.join(root, "custom")])
                 discs.remember_discs.assert_not_called()
+                # A slope-throw rebuild reuses the saved disc: choosing it was not the player's doing.
+                importer.main([root, "--disc", root, "--replacing", "none"])
+                discs.remember_discs.assert_not_called()
                 importer.main([root, "--disc", root])
                 discs.remember_discs.assert_called_once_with(root, {"doa3": os.path.realpath(root)})
 

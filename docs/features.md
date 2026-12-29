@@ -68,7 +68,8 @@ Everything the native PC port adds or changes, in detail. See the
 - **Sharper 2D art (xBRZ):** Both renderers asynchronously upscale 32-bit 2D
   UI textures (menus, fonts, HUD) 4x with xBRZ on first sight (a piece shows at
   its original size for a few frames while it scales). Vulkan also upscales
-  8-bit alpha art. Set `RECOMP_UI_UPSCALE=0` to disable.
+  8-bit alpha art. Turn off **Video > UI Upscaling** in the launcher to keep the
+  original art (`RECOMP_UI_UPSCALE=0` when starting the runner by hand).
 - **Windows HDR (Vulkan):** On a Windows HDR display, Vulkan presents through
   an scRGB swapchain at the window's SDR white level so it composes like
   Direct3D 11 and 12. Set `RECOMP_D3D_HDR=0` to disable.
@@ -192,6 +193,9 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   - **BONUS:** Watch, Replay, Ranking, Collection, CG Gallery, **Jukebox**
     (offline), Booster
   - **QUIT GAME:** Closes the game immediately.
+
+  Set **Gameplay > Main Menu** to **Original** in the launcher to list every mode
+  in one row as on the Xbox, followed by PC Settings, Jukebox and Quit Game.
 - **Versus against the CPU (1 controller).** Normal and Tag Versus can be
   played solo against the CPU using a single controller (at the CPU difficulty
   from Options). You pick both sides' fighters: yours first, then the CPU's.
@@ -225,9 +229,10 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   **DOA ONLINE > Ranking** supports her Time Attack and Survival uploads.
   Popularity and win rate require an updated matchmaker. Her runs still
   skip Xbox profile statistics, unlocks and replay saving.
-  In Tag she has the generic tag throw and Christie/Helena tag
-  intro/win poses with subtitles, but no pair tag throws. Her life-bar face is
-  made from her Character Select icon. Delete `private/christie` to remove her.
+  In Tag she has the generic tag throw, plus DOA3's special tag throws
+  (66F+P+K) and intro/win poses with Helena. She has no special tag throw with
+  anyone else. Her life-bar face is made from her Character Select icon.
+  Delete `private/christie` to remove her.
 - **Stage Select additions and alternate variants.**
   - **Wide Hero layout:** One wide card shows the highlighted stage live, with
     its neighbours at the edges and every stage in a filmstrip below. Offline,
@@ -288,7 +293,8 @@ show.
   **Up** from the first to open the costume browser. It shows small pictures
   of every costume, one group at a time: **LT / RT** changes group, a held
   direction scrolls and **A** picks. On the **DOAXBV** row, press **A** again to
-  confirm, **X** to reopen the list or **Y** for a random suit.
+  confirm, **X** to reopen the list, **Y** for a random suit or **LT / RT**
+  for another of Kasumi's or Lei Fang's hairstyles.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
   netplay and SyncTest, on Direct3D 11 and SDL_GPU.
@@ -393,7 +399,8 @@ in-game music.
 - **Albums** include DOA2U's 50 tracks, **DOA2U-MOVIES** and **DOA1U** from
   Disc 2, plus your own **USER** album. The build searches for **DOA3**,
   **DOA4**, **DOAX** (Xtreme Beach Volleyball) and **DOAD** (Dimensions).
-  Choose **Add Disc** for a missing image or **Continue** to skip it.
+  Choose **Use All** to take every found image, **Skip** to leave one out,
+  **Add Disc** for a missing one or **Continue** to go on without it.
   Dimensions needs a decrypted `.cci` or `.3ds` image or an extracted RomFS
   folder.
 - **Import later** using any of these options:
@@ -403,8 +410,9 @@ in-game music.
   - `python tools/import_soundtrack.py <image or extracted folder>`.
   Importing a DOA4 disc also imports its hit voices, DOA4 costumes and
   Christie's slope throws when available; importing a DOAXBV disc sets it up
-  for swimsuits. If the DOA4 costumes or slope throws fail to import, later
-  starts skip them until you choose the disc again.
+  for swimsuits. After an import from the in-game Jukebox, restart the game to
+  use its costumes, slope throws or swimsuits. If the DOA4 costumes or slope
+  throws fail to import, later starts skip them until you choose the disc again.
   Build the game first so the importer can use `recomp_adx_encode` for
   Dimensions and match each album's volume to DOA2U. Windows fetches ffmpeg
   automatically when decoding DOA4.
@@ -495,8 +503,8 @@ saved `private/launcher.json` settings.
 - **All platforms:** **Game** (Start Game, Disc 2 ISO; choosing or dropping the
   ISO starts the build automatically), **Video**
   (Resolution, Display Mode, Aspect Ratio, Frame Rate, MSAA, SMAA, Sharpening,
-  Ambient Occlusion, Lighting), **Audio** (Output, Hit Voices), **Gameplay**
-  (Intro Movies, Unlocks, CPU Costumes, Dedication Card, Stage Select,
+  Ambient Occlusion, Lighting, UI Upscaling), **Audio** (Output, Hit Voices), **Gameplay**
+  (Intro Movies, Main Menu, Unlocks, CPU Costumes, Dedication Card, Stage Select,
   Free Camera, Swimsuits, Start In Favorite, Import Costumes, Texture Dump, Keyboard Player,
   Import DOA3 Christie), and **Updates** (Release Check, Check at Startup).
 - **Linux and macOS parity:** both launchers mirror the Windows pages and add
@@ -751,7 +759,7 @@ the runner with a diagnostic line in `private/play-logs`.
 | Stages and endings | Every stage, Story ending, credits and epilogue played |
 | Tengu's stage (The Miyama) | Selectable before Random in all modes (including offline/online Tag and Team Battle); played in Sparring and Live single battle |
 | All stages in Tag & Team Battle | Verified in unit tests and lifted-code probes (Stage Select, rotations, courses, tier transitions, KO replay, spectator stream); not yet played through in a full live Tag or Team match |
-| Christie (DOA3 import) | Playable with all 5 DOA3 costumes, DOA3 voice/subtitles, Command List / Exercise, DOA4 hit voices, and optional DOA4 slope throws; no Story mode or pair tag throws |
+| Christie (DOA3 import) | Playable with all 5 DOA3 costumes, DOA3 voice/subtitles, Command List / Exercise, DOA4 hit voices, and optional DOA4 slope throws; no Story mode, and special tag throws only with Helena |
 | Story, Watch, Sparring | Played in development runs (including 4K / 60 fps Watch fights on The Burai Zenin); other characters, Versus, Tag, Survival and Time Attack not fully played through |
 | Native 16:9, 16:10, 21:9, 32:9, up to 4K, MSAA (up to 8x), SMAA Ultra | Working; `32:9` tried in attract demo and Story character select on D3D11 and Vulkan |
 | Direct3D 11 & Vulkan (Windows) | Working (Vulkan not yet tested on AMD) |

@@ -121,7 +121,8 @@ def saved_settings():
     for key, option in (("ambientOcclusion", "ao"), ("smaa", "smaa"), ("widescreen", "widescreen"),
                         ("vrr", "vrr"), ("skipIntro", "skip_intro"),
                         ("surround", "surround"), ("unlockAll", "unlock_all"), ("vulkan", "vulkan"),
-                        ("d3d12", "d3d12"), ("freeCamera", "free_camera"), ("randomCpuCostumes", "random_cpu_costumes")):
+                        ("d3d12", "d3d12"), ("freeCamera", "free_camera"), ("randomCpuCostumes", "random_cpu_costumes"),
+                        ("uiUpscale", "ui_upscale"), ("menuCategories", "menu_categories")):
         if isinstance(saved.get(key), bool):
             options[option] = saved[key]
     # Direct3D 12 is SDL_GPU on another driver, so like the launchers it needs "vulkan" too.
@@ -192,12 +193,16 @@ def doaxbv_disc():
 def suit_pack():
     """The suit recipes ship as recipes/doaxbv-suits.pack.gz (a copy in
     private/ is used only when that is missing); the runtime reads them
-    unpacked, so unpack once into private/."""
+    unpacked, so unpack once into private/. The unpacked copy takes the archive's
+    time, so an update always replaces it, even one packaged before it was unpacked."""
     pack = ROOT / "private" / "doaxbv-suits.pack"
     packed = next((p for p in (ROOT / "recipes" / "doaxbv-suits.pack.gz",
                                ROOT / "private" / "doaxbv-suits.pack.gz") if p.is_file()),
                   ROOT / "recipes" / "doaxbv-suits.pack.gz")
-    if packed.is_file() and (not pack.is_file() or pack.stat().st_mtime < packed.stat().st_mtime):
+    # Read before unpacking, so an archive replaced meanwhile is unpacked next time.
+    stamp = packed.stat().st_mtime if packed.is_file() else None
+    # Copying a time can round it off slightly.
+    if stamp is not None and (not pack.is_file() or abs(pack.stat().st_mtime - stamp) > 1):
         import gzip
         import tempfile
         pack.parent.mkdir(parents=True, exist_ok=True)
@@ -206,6 +211,7 @@ def suit_pack():
         try:
             with gzip.open(packed, "rb") as source, staging.open("wb") as target:
                 shutil.copyfileobj(source, target)
+            os.utime(staging, (stamp, stamp))
             staging.replace(pack)
         except BaseException:
             staging.unlink(missing_ok=True)
@@ -246,7 +252,8 @@ def settings_env(env, cli, saved, swimsuits=None):
                          ("RECOMP_D3D_MSAA", "msaa"), ("RECOMP_D3D_SMAA", "smaa"), ("RECOMP_D3D_AO", "ao"),
                          ("RECOMP_AUDIO_SURROUND", "surround"), ("RECOMP_D3D_VRR", "vrr"),
                          ("RECOMP_FREE_CAMERA", "free_camera"),
-                         ("RECOMP_RANDOM_CPU_COSTUMES", "random_cpu_costumes")):
+                         ("RECOMP_RANDOM_CPU_COSTUMES", "random_cpu_costumes"),
+                         ("RECOMP_UI_UPSCALE", "ui_upscale"), ("RECOMP_MENU_CATEGORIES", "menu_categories")):
         value = options.get(option)
         if value is not None:
             env[name] = value if isinstance(value, str) else str(int(value))
@@ -298,7 +305,8 @@ def rebuild_after_update(receipt_path):
     if current():
         return
     # A second start waits for the first one's build instead of building over it; the OS frees the lock on exit.
-    with open(receipt_path.with_name("rebuild.lock"), "w") as lock:
+    # Both games share it, because one build makes both.
+    with open(ROOT / "private/rebuild.lock", "w") as lock:
         if sys.platform == "win32":
             import errno
             import msvcrt
@@ -326,6 +334,9 @@ def rebuild_after_update(receipt_path):
         if subprocess.call(command + ["--update"], cwd=ROOT):
             raise ValueError(f"The build after the update to {version} failed. Choose or drop your Disc 2 ISO"
                              " in the launcher; if that fails too, report its last line")
+        if not current():  # the build finishes without DOA1U when only that game fails
+            raise ValueError(f"This game did not build in the update to {version}, so its old build was not started."
+                             " Report the build's warning")
 
 
 def _can_write_pending_mods(label):
@@ -441,8 +452,11 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
         widescreen=None, msaa=None, smaa=None, sharpen=None, ao=None, resolution=None, story_finale=False,
         skip_intro=False, unlock_all=True, surround=None, vrr=None, vulkan=False, d3d12=False,
         free_camera=None, random_cpu_costumes=None, hide_dedication=False,
-        dump_textures=None, lighting=None, fps=None, saved=False, swimsuits=None):
+        dump_textures=None, lighting=None, fps=None, saved=False, swimsuits=None,
+        ui_upscale=None, menu_categories=None, game="doa2u"):
     """saved: settings left as None take launcher.json's choices (settings_env)."""
+    if game not in ("doa2u", "doa1u"):
+        raise ValueError(f"Game must be doa2u or doa1u, not {game!r}")
     if seconds is not None and seconds <= 0:
         raise ValueError("Probe duration must be positive")
     if msaa is not None and msaa not in (1, 2, 4, 8):
@@ -457,7 +471,8 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
         raise ValueError("Resolution must be 480, 720, 1080, 1440 or 2160")
     cli = dict(widescreen=widescreen, msaa=msaa, smaa=smaa, sharpen=sharpen, ao=ao, resolution=resolution,
                surround=surround, vrr=vrr, free_camera=free_camera, random_cpu_costumes=random_cpu_costumes,
-               dump_textures=dump_textures, lighting=lighting, fps=fps)
+               dump_textures=dump_textures, lighting=lighting, fps=fps,
+               ui_upscale=ui_upscale, menu_categories=menu_categories)
     env = os.environ.copy()
     # Direct3D 12 is a choice of SDL_GPU's driver, set for this child only.
     if d3d12 and sys.platform == "win32":
@@ -487,20 +502,21 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
     if len(analog_polls) > 1024 or any(poll <= 0 or poll > 2**64 - 1 or index < 0 or index > 7
                                       for poll, index in analog_polls):
         raise ValueError("Analog polls require positive uint64 polls and indices 0..7, at most 1024")
-    receipt_path = ROOT / "private/program/receipt.json"
+    program_dir = ROOT / ("private/program-doa1u" if game == "doa1u" else "private/program")
+    receipt_path = program_dir / "receipt.json"
     if not receipt_path.is_file():
         raise ValueError('The game is not built yet. Build it from your Disc 2 ISO and wait for '
                          '"Build complete"; if it says "Build failed", report that line')
     rebuild_after_update(receipt_path)
-    selected = selected_xbe()
-    generated = ROOT / "private/program/generated"
+    selected = selected_xbe() if game == "doa2u" else selected_xbe("doa1u")
+    generated = program_dir / "generated"
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     if receipt["recipe"]["xbe_sha256"] != sha256(selected) or program_manifest(generated) != (
             receipt["manifest_sha256"], receipt["ebp_count"]):
         raise ValueError("Game or generated sources differ from the build receipt")
     # Direct3D 12 runs SDL_GPU too, so it needs the same runner as Vulkan.
     sdl_gpu = vulkan or d3d12
-    runner = runner_path(ROOT, sdl_gpu)
+    runner = runner_path(ROOT, sdl_gpu) if game == "doa2u" else runner_path(ROOT, sdl_gpu, game="doa1u")
     use_sdl_gpu = sdl_gpu and sys.platform == "win32"
     expected = receipt.get("vulkan_runner_sha256" if use_sdl_gpu else "runner_sha256")
     if expected is None:
@@ -509,25 +525,28 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
     if sha256(runner) != expected:
         raise ValueError("Runner differs from its successful build receipt")
     # A finale run clears Story, so it keeps its unlocks out of the player's saves.
-    disc = ROOT / ("private/probe-disc" if isolated or story_finale else "private/play-disc")
+    disc = ROOT / ("private/probe-disc" if isolated or (story_finale and game == "doa2u")
+                   else "private/play-disc")
     prepare_disc(selected.parent, disc)
-    seed_hdd_cache(disc)
+    if game == "doa2u":
+        seed_hdd_cache(disc)
     xbe = disc / selected.name
     if sha256(xbe) != sha256(selected):
         raise ValueError("Play disc belongs to a different game import")
-    card = ROOT / "private/dedication.bmp"
-    photo = ROOT / "private/dedication-photo.jpg"
-    # The launcher's Hide choice is in launcher.json, which the runner reads;
-    # build the card anyway so PC SETTINGS can turn it back on in this run.
-    if not hide_dedication and not card.is_file() and photo.is_file():
-        try:
-            card_builder.build(selected.parent, photo, card)
-        except (ImportError, OSError, ValueError) as error:
-            print(f"Dedication card skipped: {error}", file=sys.stderr)
-    if hide_dedication:
-        env.pop("RECOMP_DEDICATION_CARD", None)
-    elif card.is_file():
-        env["RECOMP_DEDICATION_CARD"] = str(card)
+    if game == "doa2u":
+        card = ROOT / "private/dedication.bmp"
+        photo = ROOT / "private/dedication-photo.jpg"
+        # The launcher's Hide choice is in launcher.json, which the runner reads;
+        # build the card anyway so PC SETTINGS can turn it back on in this run.
+        if not hide_dedication and not card.is_file() and photo.is_file():
+            try:
+                card_builder.build(selected.parent, photo, card)
+            except (ImportError, OSError, ValueError) as error:
+                print(f"Dedication card skipped: {error}", file=sys.stderr)
+        if hide_dedication:
+            env.pop("RECOMP_DEDICATION_CARD", None)
+        elif card.is_file():
+            env["RECOMP_DEDICATION_CARD"] = str(card)
     logs = ROOT / ("private/play-logs" if seconds is None else "private/boot-logs")
     logs.mkdir(exist_ok=True)
     log_path = logs / (uuid.uuid4().hex[:8] + ".log")
@@ -540,12 +559,13 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
             command = [str(runner), "--xbe", str(xbe), "--disc-root", str(disc)]
             if isolated:
                 command.append("--input-script-only")
-            if story_finale:
-                command.append("--story-finale")
-            if skip_intro:
-                command.append("--skip-intro")
-            if not unlock_all:
-                command.append("--no-unlock-all")
+            if game == "doa2u":
+                if story_finale:
+                    command.append("--story-finale")
+                if skip_intro:
+                    command.append("--skip-intro")
+                if not unlock_all:
+                    command.append("--no-unlock-all")
             for poll in start_polls:
                 command.extend(["--input-start-pulse-at", str(poll)])
             for poll in a_polls:
@@ -563,7 +583,7 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
                     except OSError as error:
                         print(f"Start lock skipped: {error}; the game still plays.", file=sys.stderr, flush=True)
                     lock_error = None
-                    if not isolated:
+                    if game == "doa2u" and not isolated:
                         with contextlib.ExitStack() as tried:  # the imports below take the lock themselves
                             lock_error = _take_install_lock(tried)
                         if lock_error is None:
@@ -579,7 +599,8 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
                         print(f"Import lock skipped: {lock_error}; the game still plays. "
                               "Unfinished disc imports wait for the next start.", file=sys.stderr, flush=True)
                     child = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                             env=settings_env(env, cli, saved, swimsuits), encoding="utf-8", errors="surrogateescape")
+                                             env=settings_env(env, cli, saved, False if game == "doa1u" else swimsuits),
+                                             encoding="utf-8", errors="surrogateescape")
                 with child:
                     copy = threading.Thread(target=lambda: log.writelines(map(redact_private, child.stdout)))
                     copy.start()
@@ -619,6 +640,10 @@ if __name__ == "__main__":
                         help="Darkens creases and contact areas with screen-space ambient occlusion")
     parser.add_argument("--lighting", choices=("original", "per-pixel"),
                         help="Lights characters and stages per pixel instead of per vertex")
+    parser.add_argument("--ui-upscale", action=argparse.BooleanOptionalAction, default=None,
+                        help="Redraw menus, fonts and the HUD larger with xBRZ")
+    parser.add_argument("--menu-categories", action=argparse.BooleanOptionalAction, default=None,
+                        help="Group the main menu's modes; --no-menu-categories lists them in one row as on the Xbox")
     parser.add_argument("--surround", action=argparse.BooleanOptionalAction, default=None,
                         help="Output 5.1 through the game's own surround mix")
     parser.add_argument("--vrr", action=argparse.BooleanOptionalAction, default=None,
@@ -653,6 +678,8 @@ if __name__ == "__main__":
                         help="Hide the staff roll's dedication card for this run")
     parser.add_argument("--dump-textures", choices=("png", "dds"), metavar="{png,dds}",
                         help="Write each game texture once to textures/dumps as PNG or DDS")
+    parser.add_argument("--game", choices=("doa2u", "doa1u"), default="doa2u",
+                        help="Game title to launch (default: doa2u)")
     parser.add_argument("--saved", action="store_true",
                         help="Use the choices saved by the launcher in private/launcher.json")
     parser.add_argument("--launcher", action="store_true",
@@ -678,7 +705,8 @@ if __name__ == "__main__":
                                   else args.vulkan is None and saved.get("d3d12")),
                              args.free_camera, args.random_cpu_costumes, args.no_dedication_card,
                              args.dump_textures, lighting=args.lighting, fps=args.fps, saved=use_saved,
-                             swimsuits=args.swimsuits))
+                             swimsuits=args.swimsuits, ui_upscale=args.ui_upscale,
+                             menu_categories=args.menu_categories, game=args.game))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"Cannot run game: {error}", file=sys.stderr)
         raise SystemExit(1)

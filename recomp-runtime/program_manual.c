@@ -410,6 +410,9 @@ static void fighter_render_task_dispatch(void)
     recomp_multi_cloth_render_task_with_base(recomp_live_fight_lookup(0x0005a740u));
 }
 
+extern void sub_000216E0(void);
+void recomp_live_save_blob_decrypt_orig(void) { sub_000216E0(); }
+
 RecompFunction recomp_lookup_manual(uint32_t guest_address)
 {
     /* Xbox Live at the XOnline/XNet boundary, first: with a backend installed
@@ -470,6 +473,7 @@ RecompFunction recomp_lookup_manual(uint32_t guest_address)
     if (function == NULL) function = recomp_fiber_lookup_manual(guest_address);
     if (function == NULL) function = recomp_input_lookup_manual(guest_address);
     if (function == NULL) function = recomp_xvoice_lookup_manual(guest_address);
+    if (function == NULL) function = recomp_xvoice_doa2u_menu_lookup(guest_address);
     /* CRI Sofdec: movies decode on a host thread (mwply_adapter.c). */
     if (function == NULL) function = recomp_mwply_lookup_manual(guest_address);
     /* The free camera wraps the camera build, only while it is allowed. */

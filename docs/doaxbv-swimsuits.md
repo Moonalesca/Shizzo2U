@@ -78,6 +78,7 @@ until a picture is ready.
 | Previous or next suit on the DOAXBV row | Left / Right | Left / Right |
 | Reopen the list from the DOAXBV row | X | A |
 | Random suit on the DOAXBV row | Y | S |
+| Previous or next hairstyle on the DOAXBV row | LT / RT | E / R |
 | Move between pictures; hold to scroll | D-pad or left stick | Arrow keys |
 | Previous or next group | LT / RT | E / R |
 | Open or close Favorites in the browser | X | A |
@@ -104,7 +105,10 @@ so your fighter stays unobstructed; when both players browse at once, each
 browser narrows to pages of six over the `COS.` tabs, and **LB** (**Q** on
 keyboard) hides or restores the list while you keep scrolling.
 
-The row uses the first available stock costume for hair. Tina, Lei Fang and
+The row uses the first available stock costume for hair. If that costume has
+more than one hairstyle (Kasumi and Lei Fang), **LT / RT** on the row changes
+it, and the suit is confirmed with the one you see. For the hair of another
+costume, confirm that costume and put the swimsuit on in the fight. Tina, Lei Fang and
 Christie keep that costume's bare DOA2U hands; the other girls use the suit's
 own bare hands rather than its gloves, hand armor or wrist bands. DOA2U and
 Remember Picks receive that stock costume. Confirming a normal costume clears

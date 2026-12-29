@@ -394,8 +394,10 @@ Polygon offset now survives the simple-state model, captured draw and native
 rasterizer. The 5849 `ZBias(1)` receiver state is slope `-0.25`, D24 units
 `-1`, with fill offset enabled; resetting it restores zero bias. The reflection
 and floor-mirror receivers both use this state to separate their polygons
-from the floor. Active nonfinite parameters or fractional/out-of-range constant
-units stop explicitly. Disabled offset does not consume those parameters.
+from the floor. Active nonfinite parameters or out-of-range constant units stop explicitly;
+finite fractional constant units (used by DOA1U's camera-distance polygon
+offset) snap to 16 steps per power of two, because SDL_GPU needs a pipeline for
+each value. Disabled offset does not consume those parameters.
 The native rasterizer uses the [D3D11 depth-bias equation](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-output-merger-stage-depth-bias)
 with the existing D24 depth surfaces. Scaled main targets reconstruct slope
 per guest pixel in the receiver pixel shader, independently for X and Y, after
@@ -1404,8 +1406,8 @@ All three launchers (`tools/launcher.cs`, `tools/launcher_sdl.cpp`,
 `tools/launcher_macos.swift`) expose **Gameplay > Import DOA3 Christie** with an
 optional DOA4 ISO prompt for slope throws. Played with a scripted pad
 in Versus against the CPU: both picks, Stage Select, rounds, a KO replay and
-the next round, with no runtime stop. Still omitted: pair tag throws (generic
-tag throws and Christie/Helena tag poses work) and Story mode. Her Pause Command List and Sparring
+the next round, with no runtime stop. Still omitted: Story mode. Her only pair
+tag throws are with Helena, as in DOA3; other partners get the generic one. Her Pause Command List and Sparring
 Exercise list are converted from DOA3 (`0x26c6c0` Japan / `0x26d0c0` Europe,
 identical) into `command_list.bin` (`christie_tables.command_list`): 7 pages
 (omitting DOA3's Brad Wong stance page 3), UTF-16LE English/Japanese names and
@@ -1548,7 +1550,10 @@ frontend mode with a Character Select but Story (1 to 6, 8 and DOA ONLINE's
 `g_tag_motion_patch_offset[own]`). Hers would be Zack's, at `0x120000`
 inside her main MOT. While the loader
 and its readiness check (`0xd3e60`) run she has Tengu's stat index 12, which
-no pair patches, so her pairs have no pair throw. The AI's tag move tables
+no pair patches. For a Christie/Helena pair, `christie.c` then applies DOA3's
+pair motions itself (`tag_ch.mot`, `tag_hc.mot`) and puts that pair's row first
+in each one's 66F+P+K list (`install_tag_throws`); her other pairs have no pair
+throw. The AI's tag move tables
 (`0x3c1ac4`, `0x3c1ae4`, `0x3c1b04` by stat index) get her DOA3 moves
 (`0x26c930` and `0x3f6238` by character in the Japan executable, renumbered)
 while `0x16320` and `0x17e50` run for her, and the tag play count
@@ -1969,7 +1974,9 @@ of SETTINGS (`0x70009`, the Options entry's own label).
 Main-menu XMB categories (`menu_categories.c`) condense related modes into
 three horizontal carousel slots after `0x134330` builds the unlocked list,
 reducing the 19-entry title menu to 7 slots in the order `STORY`, `VERSUS`,
-`BATTLE`, `DOA ONLINE`, `SETTINGS`, `BONUS`, `QUIT GAME`:
+`BATTLE`, `DOA ONLINE`, `SETTINGS`, `BONUS`, `QUIT GAME`
+(`RECOMP_MENU_CATEGORIES=0`, the launchers' **Main Menu: Original**, leaves them
+uninstalled):
 - **BATTLE**: Time Attack (`1`), Survival (`2`), Tag Battle (`3`), Team Battle
   (`4`) and Sparring (`6`), with a crossed-blades picture (`quit_icon.c`) and
   the second word of TEAM BATTLE (`0x7000f`).
@@ -2628,3 +2635,20 @@ initialization reports hardware unavailable either way.
 
 Record each observed frontier privately. A public model-test pass or a
 completed lift alone is not a gameplay result.
+
+## DOA1 Ultimate
+
+Both retail discs carry `Doa1.xbe` alongside `DOA2.xbe`. The shared XDK 5849
+adapters (`xdk5849_config.h`/`.c`) take a per-title address table so DOA1U binds
+its own entry points (`doa1u_sdk_config.c`, `doa1u_manual.c`, `doa1u_runner.cpp`)
+while reusing the native runtime, presenters, audio and input libraries without
+DOA2U-only game hooks. `doa1u_runner.cpp` enables `recomp_kernel_hide_doa2_flag`
+in `kernel_file.c` so `Doa1.xbe` does not chain-launch `d:\doa2.xbe` when run
+from an unmodified Disc 2 tree.
+
+DOA1U's lift metadata lives in `tools/doa1u/seed_functions.json` and
+`tools/doa1u/functions/00.json`..`13.json`. `tools/build_game.py` lifts DOA1U
+into `private/program-doa1u/` and builds `recomp_doa1u_runner` (plus
+`recomp_doa1u_runner_vulkan` on Windows) alongside DOA2U in one CMake pass
+(`--doa2u-only` and `--doa1u-only` select a single title). Launch DOA1U with
+`python tools/run_game.py --game doa1u --play`.
