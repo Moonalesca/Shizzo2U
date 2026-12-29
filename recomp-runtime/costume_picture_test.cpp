@@ -30,7 +30,7 @@ using File = std::vector<uint8_t>;
 using Rgba = std::vector<uint8_t>;
 
 std::vector<uint8_t> guest(0x00800000u);
-std::string xprPath, catPath;
+std::string xprPath, catPath, archivePath;
 unsigned nextCostume;
 
 void check(bool condition, const char *what)
@@ -219,6 +219,7 @@ const char *recomp_extra_costume_stem(unsigned, unsigned) { return "made-up"; }
 bool recomp_christie_costume_file(uint16_t, char *, size_t) { return false; }
 const char *recomp_mod_replacement(const char *key)
 {
+    if (std::strstr(key, ".afs") != nullptr) return archivePath.empty() ? nullptr : archivePath.c_str();
     return (std::strstr(key, ".xpr") != nullptr ? xprPath : catPath).c_str();
 }
 const RecompModOverlay *recomp_mod_overlay(const char *, uint64_t) { return nullptr; }
@@ -279,6 +280,15 @@ int main()
     save((root / "DOA2" / "datadvd.afs").string(), archive);
     check(draw(recomp_costume_picture_costume_key(5u, 0u), &same) == RECOMP_COSTUME_PICTURE_READY && same == picture,
         "a scrambled costume in the disc's archive");
+    /* Fighter 6 has the same files; only the mod's archive can be read now. */
+    const uint32_t modded = recomp_costume_picture_costume_key(6u, 0u);
+    save((root / "DOA2" / "datadvd.afs").string(), File(16u));
+    check(draw(modded) == RECOMP_COSTUME_PICTURE_FAILED, "a damaged archive fails");
+    archivePath = (root / "whole.afs").string();
+    save(archivePath, archive);
+    draw(first);
+    check(draw(modded, &same) == RECOMP_COSTUME_PICTURE_READY && same == picture,
+        "coming back to a failed picture tries again, from a mod's whole archive");
 
     check(draw(recomp_costume_picture_suit_key(5u, 0u)) == RECOMP_COSTUME_PICTURE_FAILED, "a suit without its disc");
     check(draw(recomp_costume_picture_costume_key(63u, 80u)) == RECOMP_COSTUME_PICTURE_FAILED, "no such fighter");

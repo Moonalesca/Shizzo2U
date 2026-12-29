@@ -268,6 +268,8 @@ final class LauncherView: NSView {
                  ["Off", "On"], boolSetting("ambientOcclusion", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
     let lighting = Row("Lighting", "Per-pixel smooths fighter and stage lighting; Original is Xbox vertex lighting",
                        ["Original", "Per-pixel"], stringSetting("lighting", "original") == "per-pixel" ? 1 : 0, defaultIndex: 0)
+    let uiUpscale = Row("UI Upscaling", "Redraws menus, fonts and the HUD smoother with xBRZ; Off keeps the original art", ["Off", "On"],
+                        boolSetting("uiUpscale", true) ? 1 : 0, defaultIndex: 1, isToggle: true)
     let vrr = Row("VRR", "For G-SYNC and FreeSync displays; fixed-refresh displays will tear when enabled",
                   ["Off", "On"], boolSetting("vrr", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
     let surround = Row("Output", "5.1 plays the game's native surround mix", ["Stereo", "5.1"],
@@ -280,6 +282,8 @@ final class LauncherView: NSView {
                           ["Open"], 0)
     let intro = Row("Intro Movies", "Skip jumps straight to the title screen at boot", ["Play", "Skip"],
                     boolSetting("skipIntro", false) ? 1 : 0, defaultIndex: 0, section: "Experience")
+    let mainMenu = Row("Main Menu", "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row",
+                       ["Grouped", "Original"], boolSetting("menuCategories", true) ? 0 : 1, defaultIndex: 0)
     let playRow = Row("Start Game", "Saves your settings and launches the game (F5 or Cmd+Return from any page)", ["Launch"], 0)
     let christieRow = Row("Import DOA3 Christie", "Choose your Dead or Alive 3 ISO (Japan or Europe), plus an optional DOA4 ISO for slope throws",
                           ["Choose ISO"], 0)
@@ -318,11 +322,11 @@ final class LauncherView: NSView {
         Page(name: "Game", info: "Starts the game, or builds it from your own Disc 2 ISO",
              rows: [playRow, chooseGame], hasDefaults: false),
         Page(name: "Video", info: "Display, frame rate, anti-aliasing, post-processing, and aspect ratio settings",
-             rows: [resolution, displayMode, screen, fps, msaa, smaa, sharpen, ao, lighting, vrr], hasDefaults: true),
+             rows: [resolution, displayMode, screen, fps, msaa, smaa, sharpen, ao, lighting, uiUpscale, vrr], hasDefaults: true),
         Page(name: "Audio", info: "Surround output and DOA4 hit voices",
              rows: [surround, hitVoices, importVoicesRow], hasDefaults: true),
         Page(name: "Gameplay", info: "Boot behavior, unlocks, costumes, swimsuits, free camera, texture dumping, and keyboard port",
-             rows: [intro, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, importCostumes, textureDump, keyboardPort, keyBindingsRow, christieRow], hasDefaults: true),
+             rows: [intro, mainMenu, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, importCostumes, textureDump, keyboardPort, keyBindingsRow, christieRow], hasDefaults: true),
         Page(name: "Jukebox", info: jukeboxStatus(),
              rows: [importDiscRow, musicFolder], hasDefaults: false),
         Page(name: "Updates", info: updaterAvailable ? "Checks GitHub for a newer release and installs it"
@@ -468,6 +472,8 @@ final class LauncherView: NSView {
             "sharpen": sharpens[sharpen.index],
             "ambientOcclusion": ao.index == 1,
             "lighting": lighting.index == 1 ? "per-pixel" : "original",
+            "uiUpscale": uiUpscale.index == 1,
+            "menuCategories": mainMenu.index == 0,
             "vrr": vrr.index == 1,
             "fps": fpsValues[fps.index],
             "skipIntro": intro.index == 1,
@@ -830,8 +836,26 @@ final class LauncherView: NSView {
     }
 
     func promptMissingOptionalDiscs(_ items: inout [OptionalDiscPlan]) -> Bool {
+        var useAll = false
         for i in items.indices {
-            if items[i].imported || items[i].found != nil { continue }
+            if items[i].imported { continue }
+            if let found = items[i].found {
+                if useAll { continue }
+                let alert = NSAlert()
+                alert.messageText = "Found \(items[i].title) disc"
+                alert.informativeText = "\(items[i].summary).\n\n\(found)\n\nUse it in this build, use every disc found, or skip it."
+                alert.addButton(withTitle: "Use Disc")
+                alert.addButton(withTitle: "Use All")
+                alert.addButton(withTitle: "Skip")
+                alert.addButton(withTitle: "Cancel")
+                switch alert.runModal() {
+                case .alertFirstButtonReturn: break
+                case .alertSecondButtonReturn: useAll = true
+                case .alertThirdButtonReturn: items[i].found = nil
+                default: return false
+                }
+                continue
+            }
             var lastError: String? = nil
             while true {
                 let alert = NSAlert()
@@ -872,6 +896,8 @@ final class LauncherView: NSView {
                     args.append(path)
                 }
             }
+        } else {
+            args.append("--discs-not-asked")
         }
         updateBuild = false
         showGame()

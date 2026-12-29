@@ -297,10 +297,62 @@ static int test_clavicle_alignment_ignores_captured_tilt(void)
     return 0;
 }
 
+/* Chest fabric takes the softness of the skin right under it and keeps its own
+   away from the skin, so both swing together. */
+static int test_chest_fabric_swings_with_the_skin_under_it(void)
+{
+    /* The fabric is bound to another bone first: the chest bind places it. */
+    const float skin_verts[2][8] = {
+        { 0.00f, 0.0f, 0.100f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f},
+        { 0.10f, 0.0f, 0.100f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f},
+    };
+    const float cloth_verts[3][9] = {
+        { 1.00f, 0.0f, 0.103f,  0.0f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f}, /* on the skin */
+        { 1.00f, 0.0f, 0.115f,  0.0f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f}, /* halfway through the fade */
+        { 1.00f, 0.0f, 0.200f,  0.0f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f}, /* away from it */
+    };
+    uint16_t idx[3] = {0u, 1u, 0u};
+    float skin_mask[2] = {0.8f, 0.8f}, cloth_mask[3] = {0.2f, 0.2f, 0.2f};
+    float skinned_skin[16] = {0}, skinned_cloth[24] = {0};
+    RecompCostumePart parts[2];
+    memset(parts, 0, sizeof parts);
+    for (unsigned i = 0; i < 2u; ++i) {
+        parts[i].primitive = 5u; parts[i].index_count = 3u; parts[i].indices = idx;
+        parts[i].soft = true; parts[i].soft_params[0] = 110.0f;
+        set_identity(parts[i].offsets[0]);
+        set_identity(parts[i].offsets[1]);
+    }
+    parts[0].stride = 36u; parts[0].fvf = 0x116u; parts[0].flags = 16u; parts[0].vertex_count = 3u;
+    parts[0].world_count = 2u; parts[0].bones[0] = 23u; parts[0].bones[1] = 0u;
+    parts[0].offsets[1][12] = -1.0f;
+    parts[0].vertices = (uint8_t *)cloth_verts; parts[0].mask = cloth_mask; parts[0].skinned = skinned_cloth;
+    parts[1].stride = 32u; parts[1].fvf = 0x112u; parts[1].vertex_count = 2u; parts[1].world_count = 1u;
+    parts[1].vertices = (uint8_t *)skin_verts; parts[1].mask = skin_mask; parts[1].skinned = skinned_skin;
+
+    RecompCostumeAsset asset;
+    memset(&asset, 0, sizeof asset);
+    asset.part_count = 2u;
+    asset.parts = parts;
+    float game[RECOMP_COSTUME_DOAX_BONES][16];
+    for (unsigned b = 0; b < RECOMP_COSTUME_DOAX_BONES; ++b) set_identity(game[b]);
+    RecompCostumeFighterPose pose;
+    memset(&pose, 0, sizeof pose);
+    for (uint32_t present = 1u; present <= 2u; ++present) {
+        recomp_costume_pose_fighter(&pose, &asset, game, present, false, true, NULL, NULL);
+        CHECK(approx_eq(cloth_mask[0], 0.8f));
+        CHECK(approx_eq(cloth_mask[1], 0.5f)); /* matched once, not again each frame */
+        CHECK(approx_eq(cloth_mask[2], 0.2f));
+        CHECK(approx_eq(skin_mask[0], 0.8f));
+    }
+    recomp_costume_pose_free(&pose);
+    return 0;
+}
+
 int main(void)
 {
     if (test_hand_shift_primary_and_mirror() != 0) return 1;
     if (test_part_classification() != 0) return 1;
     if (test_clavicle_alignment_ignores_captured_tilt() != 0) return 1;
+    if (test_chest_fabric_swings_with_the_skin_under_it() != 0) return 1;
     return 0;
 }
