@@ -1015,8 +1015,16 @@ def _doa1u_import_done(manifest):
         return True
 
 
+def _stale_doa1u_costumes(mods):
+    """Installed costumes from an older conversion; online play matches outfits by their files."""
+    from import_doa1_costumes import LAYOUT, MOD_NAME, installed, installed_layout
+
+    mod = mods / MOD_NAME
+    return sorted(installed(mod)) if installed_layout(mod) < LAYOUT else []
+
+
 def update_doa1u_costumes():
-    """Import the DOA1U costumes on DOA2U's own disc into mods/, once per install.
+    """Import the DOA1U costumes on DOA2U's own disc into mods/, once per install and conversion.
 
     A renamed or disabled (`_` prefix) mod folder counts as installed; an active one
     with no costumes is imported again.
@@ -1024,12 +1032,14 @@ def update_doa1u_costumes():
     script = ROOT / "tools" / "import_doa1_costumes.py"
     mods = ROOT / "mods"
     disc = extracted_disc(ROOT / "private/imported-disc")
-    if (not script.is_file() or not (disc / "Doa1.xbe").is_file()
-            or any(map(_doa1u_import_done, mods.glob("*/costumes/._doa1_manifest.json")))):
+    if not script.is_file() or not (disc / "Doa1.xbe").is_file():
+        return
+    stale = _stale_doa1u_costumes(mods)
+    if not stale and any(map(_doa1u_import_done, mods.glob("*/costumes/._doa1_manifest.json"))):
         return
     print("Importing DOA1U costumes from DOA2U disc...", flush=True)
     result = run_costume_import(ROOT, subprocess.call, [
-        str(script), "--disc", str(disc), "--out", str(mods),
+        str(script), "--disc", str(disc), "--out", str(mods), *(["--only", *stale] if stale else []),
     ])
     if result:
         print(f"Could not finish DOA1U costumes: import_doa1_costumes.py exited with {result};"

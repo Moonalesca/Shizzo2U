@@ -13,6 +13,7 @@ committed.
     python tools/import_doa1_costumes.py --only kas06 rai00
 """
 import argparse
+from collections import Counter
 import json
 import os
 from pathlib import Path
@@ -41,6 +42,7 @@ from game_process import refuse_if_running
 
 ROOT = Path(__file__).resolve().parents[1]
 MOD_NAME = "doa1u-costumes"
+LAYOUT = 2  # raise when conversion changes, so that build_game.py converts installed costumes again
 MANIFEST_REL = Path("costumes", "._doa1_manifest.json")
 MAX_STOCK_EXTRAS = 8  # Matches extra_costumes.c's per-stock-group limit.
 
@@ -110,6 +112,15 @@ def installed(mod_dir):
         return {}
 
 
+def installed_layout(mod_dir):
+    """The LAYOUT that converted every costume of an earlier import, or 0."""
+    try:
+        layout = json.loads((Path(mod_dir) / MANIFEST_REL).read_text(encoding="utf-8"))["layout"]
+        return layout if isinstance(layout, int) else 0
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0
+
+
 def plan_layout(rows, stock, mods_dir, previous):
     """Return {stem: "costumes/<fighter>/<name>"}, leaving out what a full fighter has no room for.
 
@@ -125,9 +136,15 @@ def plan_layout(rows, stock, mods_dir, previous):
         if re.fullmatch(r"\d\d(_\d)?", name):
             occupied.setdefault(char_id, set()).add(int(name[:2]))
     plan = {}
+    # A new costume never pushes out one that is already installed.
+    held = Counter(FIGHTERS[host_of(stem)][0] for stem in previous.keys() & {*stock, *(s for row in rows for s in row)})
+
+    def full(stem, char_id):
+        return stem not in previous and counts.get(char_id, 0) + held[char_id] >= MAX_EXTRA_SLOTS
 
     def place(stem, char_id, name):
-        if name is None or counts.get(char_id, 0) >= MAX_EXTRA_SLOTS:
+        held[char_id] -= stem in previous
+        if name is None or full(stem, char_id):
             print(f"{stem}: skipped, fighter {char_id:02d} has no room for another extra costume")
             return
         counts[char_id] = counts.get(char_id, 0) + 1
@@ -149,7 +166,7 @@ def plan_layout(rows, stock, mods_dir, previous):
     for row in rows:
         char_id = FIGHTERS[host_of(row[0])][0]
         slot = slots.get(row[0])
-        if slot is None:
+        if slot is None and not full(row[0], char_id):
             slot = allocate_primary_slot(next_slots, occupied, char_id)
         for col, stem in enumerate(row):
             place(stem, char_id, None if slot is None else f"{slot:02d}_{col}" if col else f"{slot:02d}")
@@ -191,7 +208,8 @@ def import_costumes(disc_dir, out_dir, *, only=None, jobs=1, include_duplicates=
         raise FileNotFoundError(f"{disc / 'Doa1.xbe'} not found; build the DOA2U game first")
     costumes = read_costumes((disc / "Doa1.xbe").read_bytes())
     rows, stock = select(only, include_duplicates)
-    owned = installed(safe_mod_dir(out_dir, MOD_NAME))
+    mod_dir = safe_mod_dir(out_dir, MOD_NAME)
+    owned = installed(mod_dir)
     chosen = {*stock, *(stem for row in rows for stem in row)}
     replaced = {stem: rel for stem, rel in owned.items() if not only or stem in chosen}
     plan = plan_layout(rows, stock, out_dir, replaced)
@@ -205,8 +223,9 @@ def import_costumes(disc_dir, out_dir, *, only=None, jobs=1, include_duplicates=
             files[f"{plan[stem]}.xpr"], files[f"{plan[stem]}.cat"] = xpr, cat
             print(f"{stem}: {host} -> {MOD_NAME}/{plan[stem]} ({len(xpr)} xpr, {len(cat)} cat)")
 
-    stems = {**{stem: rel for stem, rel in owned.items() if stem not in replaced}, **plan}
-    files[MANIFEST_REL.as_posix()] = (json.dumps({"stems": dict(sorted(stems.items()))}, indent=2) + "\n").encode()
+    kept = {stem: rel for stem, rel in owned.items() if stem not in replaced}
+    manifest = {"layout": installed_layout(mod_dir) if kept else LAYOUT, "stems": dict(sorted({**kept, **plan}.items()))}
+    files[MANIFEST_REL.as_posix()] = (json.dumps(manifest, indent=2) + "\n").encode()
     gone = set(replaced.values()) - set(plan.values())
     publish_mod_files(out_dir, MOD_NAME, files, remove_paths=[rel + ext for rel in gone for ext in (".xpr", ".cat")])
     print(f"Imported {len(plan)} DOA1U costume(s) into {out_dir / MOD_NAME}")

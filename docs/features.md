@@ -646,7 +646,8 @@ versions of outfits DOA2U already has.
 
 The DOA1U import adds the 35 costumes DOA2U has no version of, in
 `mods/doa1u-costumes`. Setup runs it once, unless a mod folder, active or
-turned off, already has them; an active folder left empty is retried. Raidou's costumes are on Hayabusa and the
+turned off, already has them; an active folder left empty is retried, and an
+update that improves the conversion converts that folder again. Raidou's costumes are on Hayabusa and the
 helmeted test character's on Kasumi, who keep their own moves and voices.
 Hands and faces switch between DOA1U's few poses. Add `--include-duplicates`
 for the DOA1U versions of the 18 outfits DOA2U already has, or
