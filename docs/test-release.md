@@ -22,21 +22,24 @@ Build (once, about 10 minutes):
    copy of the disc instead of hardlinks, so allow about 4 GB more space.
 2. Open Launcher.exe and drag your Disc 2 ISO onto it, or choose it on the
    GAME page; the build starts at once. The ISO is only read.
-3. Wait for "Build complete". The build is checked against the exact
+3. Wait for "Build complete", or "Built without DOA1 Ultimate" if DOA1
+   Ultimate could not be built. DOA2 Ultimate is checked against the exact
    program the developers tested; any difference stops the build.
    The launcher shows the elapsed time and the build's latest message; keep
    it open until it finishes.
 
-Play: open Launcher.exe, pick resolution, MSAA, SMAA, sharpening, ambient
-occlusion, lighting, widescreen, the renderer, VRR and the intro skip on
-VIDEO, stereo or 5.1 on AUDIO and the unlocks and free
+Play: open Launcher.exe, choose DOA2 Ultimate or DOA1 Ultimate under Title on
+the GAME page, pick resolution, MSAA, SMAA, sharpening, ambient
+occlusion, lighting, widescreen, the renderer and VRR on
+VIDEO, stereo or 5.1 on AUDIO and the intro skip, unlocks and free
 camera on GAMEPLAY, then choose START GAME on
-the GAME page. Direct3D 11 is the default renderer; Vulkan and
+the GAME page. Settings that apply only to DOA2 Ultimate are hidden while
+DOA1 Ultimate is selected. Direct3D 11 is the default renderer; Vulkan and
 Direct3D 12 are alternatives to try if it stutters. Turn VRR on only for a G-SYNC or FreeSync
 display. A controller, the keyboard
 (arrows, Q/E, Enter, Esc) or the
-mouse all work. It remembers your choices, and DOA2U.exe plays with the same
-choices. Widescreen
+mouse all work. It remembers your choices, and DOA2U.exe plays the last chosen
+game with the same choices. Widescreen
 uses the game's own 16:9 camera and menus. The first
 launch copies about 700 MB of the game's disc archives into its hard-disk
 cache, which takes a few seconds. Saves and the cache live in

@@ -156,7 +156,7 @@ def selected_xbe(game="doa2u"):
             return _validated_private_xbe(target["doa1u_xbe_path"], target["doa1u_xbe_sha256"])
         # An older receipt names only DOA2.xbe. Only the importer writes it: a launch holds no build lock.
         disc = _validated_private_xbe(target["xbe_path"], target["xbe_sha256"]).parent
-        for candidate in sorted(disc.glob("*.xbe")):
+        for candidate in sorted(p for p in disc.iterdir() if p.is_file() and p.suffix.lower() == ".xbe"):
             if sha256(candidate) in DOA1U_XBE_SHA256S:
                 return candidate.resolve()
         raise ValueError("No supported Dead or Alive 1 Ultimate (Xbox, USA) executable found")
@@ -445,7 +445,7 @@ def drop_owned_extraction():
 def select_xbe(disc):
     doa2u_match = None
     doa1u_match = None
-    for xbe in sorted(disc.glob("*.xbe")):
+    for xbe in sorted(p for p in disc.iterdir() if p.is_file() and p.suffix.lower() == ".xbe"):
         digest = sha256(xbe)
         if digest == XBE_SHA256 and doa2u_match is None:
             doa2u_match = (xbe, digest)
@@ -483,7 +483,8 @@ def import_disc(iso, extractor=None):
             bundled = ROOT / "tools/artifacts/extract-xiso.exe"
             try:
                 extract(iso, staging, extractor or (bundled if bundled.is_file() else extract_xiso(ROOT)))
-                if not any(sha256(xbe) == XBE_SHA256 for xbe in (staging / "disc").glob("*.xbe")):
+                if not any(sha256(xbe) == XBE_SHA256 for xbe in (staging / "disc").iterdir()
+                           if xbe.is_file() and xbe.suffix.lower() == ".xbe"):
                     raise ValueError("This build supports only Dead or Alive Ultimate (Xbox, USA) Disc 2")
                 shutil.rmtree(imported)
                 staging.rename(imported)
@@ -658,7 +659,6 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
         planned = []
         plan_steps = []
         for game_id, xbe, work, funcs_dir, seed_path, title, validate_pin in selected_games:
-            work.mkdir(parents=True, exist_ok=True)
             generated, disasm, functions = work / "generated", work / "disasm", work / "functions.json"
             receipt_path = work / "receipt.json"
 
@@ -667,13 +667,20 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
                             functions_sha256=sha256(funcs_path), split=PROGRAM_SPLIT)
 
             reuse = recipe = None
-            if not (build_only or lift_only or disassemble):
-                merge_functions(functions, funcs_dir if game_id == "doa1u" else None)
-                recipe = make_recipe()
-                reuse = reusable_program(receipt_path, generated, recipe, validate_pin)
-                if reuse:
-                    print(f"The generated {title} program already matches this executable and lifter; skipping the lift.",
-                          flush=True)
+            try:
+                work.mkdir(parents=True, exist_ok=True)
+                if not (build_only or lift_only or disassemble):
+                    merge_functions(functions, funcs_dir if game_id == "doa1u" else None)
+                    recipe = make_recipe()
+                    reuse = reusable_program(receipt_path, generated, recipe, validate_pin)
+            except (OSError, ValueError, KeyError) as error:
+                if game_id != "doa1u" or not doa2u or lift_only:
+                    raise
+                print(f"Warning: {title} failed ({error}); continuing with Dead or Alive 2 Ultimate.", flush=True)
+                continue
+            if reuse:
+                print(f"The generated {title} program already matches this executable and lifter; skipping the lift.",
+                      flush=True)
             lift = [] if build_only or reuse else ["xbe-parser", "disasm", "lift"] if disassemble else ["lift"]
             plan_steps.extend(lift)
             planned.append((game_id, xbe, work, funcs_dir, seed_path, title, validate_pin,
@@ -810,6 +817,7 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
             precompile_shaders(logs)
         if iso is not None and not build_only:
             drop_owned_extraction()
+        return set(built)
     finally:
         if ffmpeg_future is not None:
             ffmpeg_future.result()
@@ -1057,8 +1065,11 @@ def main():
     try:
         optional_selected = resolve_optional_discs(args)
         with build_lock():
-            build(args.build_only, args.lift_only, args.iso, args.disassemble, args.extractor, args.update,
-                  doa2u=not args.doa1u_only, doa1u=not args.doa2u_only)
+            # A game can have started while this build waited for another one.
+            if not args.lift_only and refuse_if_running(ROOT):
+                return 1
+            built = build(args.build_only, args.lift_only, args.iso, args.disassemble, args.extractor, args.update,
+                          doa2u=not args.doa1u_only, doa1u=not args.doa2u_only)
             if optional_selected:
                 remember_discs(ROOT, optional_selected)
             asked = not args.discs_not_asked and (args.no_optional_discs or (
@@ -1085,6 +1096,9 @@ def main():
     if args.iso is not None:
         print("Build complete. " + ("Run DOA2U.exe to play." if sys.platform == "win32"
                                     else "Run ./launcher.sh to play."))
+    # The launchers look for this line, so DOA1U never goes missing silently.
+    if not args.lift_only and not args.doa2u_only and "doa1u" not in built:
+        print("Built without DOA1 Ultimate", flush=True)
     return 0
 
 
