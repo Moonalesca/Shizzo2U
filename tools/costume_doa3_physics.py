@@ -276,7 +276,7 @@ def add_land_gravity(cat, stock_cat):
     def strands(data):
         base, physics, entries = section(data)
         for _kind, ek, off in entries:
-            if ek in (0, 1) and off + 0x44 <= len(physics):
+            if ek in (0, 1) and off + (0x44 if ek else 0x34) <= len(physics):
                 yield ek, base + off
 
     def key(data, at):
@@ -304,14 +304,21 @@ def add_land_gravity(cat, stock_cat):
     base, physics, entries = section(cat)
     items = {u16(physics, off + 0x32) for _kind, ek, off in entries if ek == 0 and off + 0x34 <= len(physics)}
 
-    def bends_item(kind, off):
-        if kind != 1 or off + 0x50 > len(physics):
+    def bends_item(ek, off):
+        if ek != 1 or off + 0x50 > len(physics):
             return False
         draws = u32(physics, off + 0x4C)
         return (0 < draws <= len(physics) - 4 and u16(physics, draws) == 0xFFFE
                 and u16(physics, draws + 2) in items)
 
-    kept = [(kind, off) for kind, _ek, off in entries if not bends_item(kind, off)]
+    kept, headless = [], False
+    for kind, ek, off in entries:
+        if bends_item(ek, off):
+            headless |= kind != 0xFE
+            continue
+        # An alternate (0xFE) takes the kind of the row before it, so one that lost its first row needs its own.
+        kept.append((ek if headless else kind, off))
+        headless = False
     kept += [(0xFF, 0)] * (len(entries) - len(kept))
     struct.pack_into(f"<{2 * len(kept)}I", out, base, *(value for entry in kept for value in entry))
     return bytes(out)

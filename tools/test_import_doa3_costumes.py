@@ -1301,7 +1301,7 @@ class BoosterLayoutTests(unittest.TestCase):
                                0, axis, 0, 0, scale, 0.1, 0.7, 0.04)
 
         def item(throw, gravity):
-            return struct.pack("<4B6f", 1, 3, 0, 40, 1.0, throw, gravity, 0.35, 0.075, 0.035) + bytes(40)
+            return struct.pack("<4B6f", 1, 3, 0, 40, 1.0, throw, gravity, 0.35, 0.075, 0.035) + bytes(24)
 
         def cat(*records):
             table, body = b"", b""
@@ -1315,9 +1315,9 @@ class BoosterLayoutTests(unittest.TestCase):
         tie[8:0x14], tie[0x34:0x44] = costume_doa3_physics.TIE_FORCES, costume_doa3_physics.TIE_LIMITS
         blade, empty = strand(3, 0.0, 0.7), item(0.0, 0.0)
         out = costume_doa3_physics.add_land_gravity(
-            cat((1, strand(1, 0.0, 0.0)), (1, strand(2, 0.0, 0.0)), (1, blade), (0, item(0.3, 0.0)), (0, empty)),
+            cat((1, strand(1, 0.0, 0.0)), (1, strand(2, 0.0, 0.0)), (1, blade), (0, empty), (0, item(0.3, 0.0))),
             cat((1, hair)))
-        self.assertEqual(out, cat((1, hair), (1, bytes(tie)), (1, blade), (0, item(0.3, land)), (0, empty)))
+        self.assertEqual(out, cat((1, hair), (1, bytes(tie)), (1, blade), (0, empty), (0, item(0.3, land))))
         self.assertEqual(costume_doa3_physics.add_land_gravity(out, cat((1, blade))), out)
 
     def test_strand_that_bends_a_knock_off_item_is_dropped(self):
@@ -1329,8 +1329,13 @@ class BoosterLayoutTests(unittest.TestCase):
             return struct.pack("<5I", 0x20, 0, 20, 0, 0) + physics
 
         blade, other, item, end = (1, 0x40), (1, 0x94), (0, 0xE8), (0xFF, 0)
-        self.assertEqual(costume_doa3_physics.add_land_gravity(cat(*blade, *other, *item, *end), cat(*end * 4)),
-                         cat(*other, *item, *end, *end))
+        for table, kept in (
+            ((*blade, *other, *item, *end), (*other, *item, *end, *end)),
+            # Alternates of the row before them: a dropped one, and one whose first row is dropped.
+            ((*other, 0xFE, 0x40, *item, *end), (*other, *item, *end, *end)),
+            ((*blade, 0xFE, 0x94, *item, *end), (*other, *item, *end, *end)),
+        ):
+            self.assertEqual(costume_doa3_physics.add_land_gravity(cat(*table), cat(*end * 4)), cat(*kept))
 
     def test_folder_pairs_match_mixed_case_within_one_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1999,12 +2004,14 @@ class BoosterLayoutTests(unittest.TestCase):
             with mock.patch.object(import_doa3_costumes, "require_numpy"), \
                  mock.patch.object(import_doa3_costumes, "load_stock_templates", return_value={"kas": (b"tx", b"tc")}), \
                  mock.patch.object(import_doa3_costumes, "_load_stock_offsets", return_value={"kas": sentinel_offsets}), \
-                 mock.patch.object(import_doa3_costumes, "add_land_gravity", side_effect=lambda cat, _stock: cat), \
+                 mock.patch.object(import_doa3_costumes, "add_land_gravity", return_value=b"LAND_C") as add_land_gravity, \
                  mock.patch.object(import_doa3_costumes, "convert_doa3_pair", side_effect=fake_convert):
                 rc = import_doa3_costumes.import_doa3_disc(doa3_dir, tmp, mods, jobs=1)
             self.assertEqual(rc, 0)
             self.assertEqual(seen_offsets, [(True, sentinel_offsets)])
             self.assertEqual((mods / "doa3-disc" / "costumes" / "05" / "00.xpr").read_bytes(), b"OUT_X")
+            self.assertEqual((mods / "doa3-disc" / "costumes" / "05" / "00.cat").read_bytes(), b"LAND_C")
+            add_land_gravity.assert_called_once_with(b"OUT_C", b"tc")
             import json
             receipt = json.loads((mods / import_doa3_costumes.DOA3_DISC_RECEIPT).read_text(encoding="utf-8"))
             self.assertEqual(receipt["layout"], import_doa3_costumes.DOA3_DISC_LAYOUT)
