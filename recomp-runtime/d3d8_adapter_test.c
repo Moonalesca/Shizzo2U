@@ -1504,6 +1504,7 @@ int main(void)
         recomp_d3d8_lookup_manual(0x170000u) != NULL &&
         recomp_d3d8_lookup_manual(0x34af80u) == NULL &&
         recomp_d3d8_lookup_manual(0x170010u) != NULL);
+    passed &= call(0x170010u, NULL, 0u, "d3d8:vblank-tail-callee:00000000");
     recomp_xdk5849_set_config(NULL);
     passed &= expect("xdk5849 config null restores doa2u defaults",
         recomp_d3d8_lookup_manual(0x34af80u) != NULL &&
