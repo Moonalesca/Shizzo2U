@@ -95,7 +95,10 @@ static void set_env_var(const char *name, const char *value)
 /* Minimal guest-RAM hooks matching runtime.h. */
 uint8_t *recomp_memory(uint32_t address, size_t width)
 {
-    if (address >= 0x80000000u) address -= 0x80000000u;
+    if (address >= RECOMP_XBOX_PHYSICAL_ALIAS && address - RECOMP_XBOX_PHYSICAL_ALIAS < RECOMP_XBOX_RAM_SIZE)
+        address -= RECOMP_XBOX_PHYSICAL_ALIAS;
+    else if (address >= RECOMP_XBOX_CACHED_ALIAS && address - RECOMP_XBOX_CACHED_ALIAS < RECOMP_XBOX_RAM_SIZE)
+        address -= RECOMP_XBOX_CACHED_ALIAS;
     if (!guest_ram || address >= TEST_RAM_SIZE || width > TEST_RAM_SIZE - address) abort();
     return guest_ram + address;
 }
@@ -1340,7 +1343,7 @@ static int test_live_hand_morph_channels_and_fallback(void)
         { 0.082f, -0.026f,  0.026f},
     };
     const uint32_t l_base = 0x00520000u, l_vb = 0x80530000u; /* cached-alias VB */
-    const uint32_t r_base = 0x00540000u, r_vb = 0x00550000u; /* physical VB */
+    const uint32_t r_base = 0x00540000u, r_vb = 0xf0550000u; /* physical-alias VB */
     setup_hand_morph_channel(0u, 0u, obj_addr(20u), false, l_base, l_vb, 32u, rest_neg_x, live_l, 4u);
     setup_hand_morph_channel(0u, 1u, obj_addr(8u), true, r_base, r_vb, 32u, rest_neg_x, live_r, 4u);
 

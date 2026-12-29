@@ -390,7 +390,13 @@ static void submit_native_hand(const RecompD3dPresenterDrawCommand *original,
 
 static bool guest_addr_ok(uint32_t addr, uint32_t size)
 {
-    const uint32_t phys = addr >= 0x80000000u ? addr - 0x80000000u : addr;
+    uint32_t phys;
+    if (addr >= RECOMP_XBOX_PHYSICAL_ALIAS && addr - RECOMP_XBOX_PHYSICAL_ALIAS < RECOMP_XBOX_RAM_SIZE)
+        phys = addr - RECOMP_XBOX_PHYSICAL_ALIAS;
+    else if (addr >= RECOMP_XBOX_CACHED_ALIAS && addr - RECOMP_XBOX_CACHED_ALIAS < RECOMP_XBOX_RAM_SIZE)
+        phys = addr - RECOMP_XBOX_CACHED_ALIAS;
+    else
+        phys = addr;
     return phys >= 0x00010000u && phys <= RECOMP_XBOX_RAM_SIZE && size <= RECOMP_XBOX_RAM_SIZE - phys;
 }
 

@@ -487,13 +487,15 @@ static int test_live_hand_morph_transfer(void)
     CHECK(approx_eq(skinned0[2 * 8 + 0], -0.108f)); /* -0.158 + avg(0.040, 0.060) */
     CHECK(approx_eq(skinned0[4 * 8 + 0], -0.094f)); /* -0.149 + 0.055 */
 
-    /* 3. Partial-coverage imported hand (~60% strong match, below 75% gate, plus
-          a weak < 0.5 gated vertex) falls back cleanly to fist/flat. */
+    /* 3. Partial-coverage imported hand (3/5 = 60% strong match on thumb/index/
+          middle, weak < 0.5 gated ring, unmatched pinky): duplicating the 3
+          matched vertices in sibling parts[1] must NOT double-count them to
+          6/8 (75%) and must fall back cleanly to fist/flat. */
     const float partial_rest[5 * 3] = {
-        -0.102f, -0.006f,  0.047f, /* thumb: 10 mm away -> gate 0.25 (< 0.5) */
-        -0.158f, -0.002f,  0.023f, /* index: exact */
-        -0.166f, -0.015f,  0.002f, /* middle: exact */
-        -0.149f, -0.028f, -0.013f, /* ring: exact */
+        -0.102f, -0.016f,  0.047f, /* thumb: exact (duplicated in parts[1]) */
+        -0.158f, -0.002f,  0.023f, /* index: exact (duplicated in parts[1]) */
+        -0.166f, -0.015f,  0.002f, /* middle: exact (duplicated in parts[1]) */
+        -0.149f, -0.018f, -0.013f, /* ring: 10 mm away -> gate 0.25 (< 0.5) */
         -0.300f,  0.000f,  0.000f, /* pinky: unmatched */
     };
     const float partial_delta[5 * 3] = {
@@ -512,24 +514,32 @@ static int test_live_hand_morph_transfer(void)
     CHECK(approx_eq(skinned0[2 * 8 + 0], -0.158f + 0.067f));
     CHECK(approx_eq(skinned0[0 * 8 + 0], -0.015f));
 
-    /* 4. Collapsed DOA1U swap-mesh hand channel (relaxed vertices match 100%
-          while inactive variants collapse at (-0.02, 0, 0)) is rejected and
+    /* 4. Collapsed DOA1U swap-mesh hand channel at exact 1/3 frequency (six
+          interleaved triples of (wrist, distinct A, distinct B) where the
+          first six distinct vertices match exact_rest 100%) is rejected and
           falls back to fist/flat instead of collapsing fingers to the wrist. */
     float doa1_rest[18 * 3];
     float doa1_delta[18 * 3];
-    for (unsigned v = 0u; v < 6u; ++v) {
+    for (unsigned t = 0u; t < 6u; ++t) {
+        const unsigned w = t * 3u;
+        doa1_rest[w * 3u + 0u] = -0.02f;
+        doa1_rest[w * 3u + 1u] =  0.00f;
+        doa1_rest[w * 3u + 2u] =  0.00f;
+        doa1_delta[w * 3u + 0u] = 0.0f;
+        doa1_delta[w * 3u + 1u] = 0.0f;
+        doa1_delta[w * 3u + 2u] = 0.0f;
+        const unsigned a = w + 1u;
         for (unsigned c = 0u; c < 3u; ++c) {
-            doa1_rest[v * 3u + c] = exact_rest[v * 3u + c];
-            doa1_delta[v * 3u + c] = (c == 0u ? -0.02f : 0.0f) - exact_rest[v * 3u + c];
+            doa1_rest[a * 3u + c] = exact_rest[t * 3u + c];
+            doa1_delta[a * 3u + c] = (c == 0u ? -0.02f : 0.0f) - exact_rest[t * 3u + c];
         }
-    }
-    for (unsigned v = 6u; v < 18u; ++v) {
-        doa1_rest[v * 3u + 0u] = -0.02f;
-        doa1_rest[v * 3u + 1u] =  0.00f;
-        doa1_rest[v * 3u + 2u] =  0.00f;
-        doa1_delta[v * 3u + 0u] = 0.0f;
-        doa1_delta[v * 3u + 1u] = 0.0f;
-        doa1_delta[v * 3u + 2u] = 0.0f;
+        const unsigned b = w + 2u;
+        doa1_rest[b * 3u + 0u] = -0.05f - 0.01f * (float)t;
+        doa1_rest[b * 3u + 1u] =  0.02f;
+        doa1_rest[b * 3u + 2u] = -0.01f;
+        doa1_delta[b * 3u + 0u] = 0.0f;
+        doa1_delta[b * 3u + 1u] = 0.0f;
+        doa1_delta[b * 3u + 2u] = 0.0f;
     }
     morph[1].count = 18u;
     morph[1].source_key = 404ull;

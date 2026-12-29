@@ -1190,30 +1190,36 @@ static bool hand_bind_strong(const RecompCostumeHandBind *b)
 
 /* Reject swap-mesh hand channels (such as DOA1U imports) that merge several
    discrete hand variants and hide inactive ones collapsed at a single wrist
-   point; switching variants would pull mapped fingertips into the wrist. */
+   point; switching variants would pull mapped fingertips into the wrist.
+   Three Misra-Gries candidate slots guarantee detecting any coordinate at or
+   above exact one-third frequency (exact * 3 >= count). */
 static bool rest_cloud_collapsed(const float *rest, uint32_t count)
 {
     if (count < 16u) return false;
-    float cand[2][3] = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
-    uint32_t votes[2] = {0u, 0u};
+    enum { CANDS = 3u };
+    float cand[CANDS][3] = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    uint32_t votes[CANDS] = {0u, 0u, 0u};
     for (uint32_t m = 0u; m < count; ++m) {
         const float *r = rest + 3u * m;
-        if (votes[0] > 0u && r[0] == cand[0][0] && r[1] == cand[0][1] && r[2] == cand[0][2]) {
-            ++votes[0];
-        } else if (votes[1] > 0u && r[0] == cand[1][0] && r[1] == cand[1][1] && r[2] == cand[1][2]) {
-            ++votes[1];
-        } else if (votes[0] == 0u) {
-            memcpy(cand[0], r, sizeof cand[0]);
-            votes[0] = 1u;
-        } else if (votes[1] == 0u) {
-            memcpy(cand[1], r, sizeof cand[1]);
-            votes[1] = 1u;
+        unsigned free_slot = CANDS;
+        bool matched = false;
+        for (unsigned k = 0u; k < CANDS; ++k) {
+            if (votes[k] > 0u && r[0] == cand[k][0] && r[1] == cand[k][1] && r[2] == cand[k][2]) {
+                ++votes[k];
+                matched = true;
+                break;
+            }
+            if (votes[k] == 0u && free_slot == CANDS) free_slot = k;
+        }
+        if (matched) continue;
+        if (free_slot < CANDS) {
+            memcpy(cand[free_slot], r, sizeof cand[free_slot]);
+            votes[free_slot] = 1u;
         } else {
-            --votes[0];
-            --votes[1];
+            for (unsigned k = 0u; k < CANDS; ++k) --votes[k];
         }
     }
-    for (unsigned k = 0u; k < 2u; ++k) {
+    for (unsigned k = 0u; k < CANDS; ++k) {
         if (votes[k] == 0u) continue;
         uint32_t exact = 0u;
         for (uint32_t m = 0u; m < count; ++m) {
@@ -1306,17 +1312,17 @@ static bool ensure_hand_map(RecompCostumeHandMap *hm, const RecompCostumeAsset *
         const uint32_t off = hm->part_offsets[i];
         for (uint32_t v = 0u; v < p->vertex_count; ++v) {
             if (!hand_vertex_morphed(p, v)) continue;
-            ++morphed_total;
             const uint8_t *src = p->vertices + (size_t)v * p->stride;
             if (v < ref_part->vertex_count &&
                 hand_vertex_morphed(ref_part, v) &&
                 memcmp(src, ref_part->vertices + (size_t)v * ref_part->stride, 12u) == 0) {
                 hm->binds[off + v] = hm->binds[ref_off + v];
-            } else {
-                float pos[3];
-                memcpy(pos, src, sizeof pos);
-                hm->binds[off + v] = fit_hand_vertex(pos, morph->rest, morph->count);
+                continue;
             }
+            ++morphed_total;
+            float pos[3];
+            memcpy(pos, src, sizeof pos);
+            hm->binds[off + v] = fit_hand_vertex(pos, morph->rest, morph->count);
             if (hand_bind_strong(&hm->binds[off + v])) ++matched_total;
         }
     }
