@@ -38,7 +38,7 @@ Build (once; lifting and compiling take several minutes):
       ./build_game.sh /path/to/disc2.iso --extractor /path/to/extract-xiso/build/extract-xiso
 
 4. Wait for "Build complete", or "Built without DOA1 Ultimate" if DOA1
-   Ultimate could not be built. The build is checked against the exact
+   Ultimate could not be built. DOA2 Ultimate is checked against the exact
    program the developers tested; any difference stops the build.
 
 Or build from the launcher: ./launcher.sh opens on its GAME page.
