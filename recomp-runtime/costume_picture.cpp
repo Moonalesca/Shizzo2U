@@ -155,16 +155,17 @@ bool readBase(void *context, uint64_t offset, void *buffer, uint32_t length, uin
     return *read == length || std::ferror(f) == 0;
 }
 
-/* An archive entry as the game reads it, through the mods' overlay. */
+/* An archive entry as the game reads it: from a mod's whole archive, or through the mods' overlay. */
 bool readEntry(const Source &source, size_t limit, Bytes &out)
 {
     static const char *const archives[] = {"datadvd.afs", "datahdd.afs", "datahdd2.afs"};
     if (source.partition >= std::size(archives) || recomp_disc_root_path == nullptr) return false;
-    const std::string name = archives[source.partition];
-    const HostFile f(std::fopen((std::string(recomp_disc_root_path) + "/DOA2/" + name).c_str(), "rb"));
+    const std::string name = archives[source.partition], key = "doa2/" + name;
+    const char *whole = recomp_mod_replacement(key.c_str());
+    const HostFile f(std::fopen(
+        (whole != nullptr ? std::string(whole) : std::string(recomp_disc_root_path) + "/DOA2/" + name).c_str(), "rb"));
     if (!f) return false;
-    const uint64_t discSize = fileSize(f.get());
-    const RecompModOverlay *overlay = recomp_mod_overlay(("doa2/" + name).c_str(), discSize);
+    const RecompModOverlay *overlay = whole == nullptr ? recomp_mod_overlay(key.c_str(), fileSize(f.get())) : nullptr;
     const auto read = [&](uint64_t at, void *to, uint32_t length) {
         uint32_t got = 0u;
         return (overlay != nullptr ? recomp_mod_overlay_read(overlay, readBase, f.get(), at, to, length, &got)
@@ -1008,8 +1009,9 @@ void recomp_costume_picture_want(unsigned side, const uint32_t *keys, unsigned c
             if (added) found->second.job = makeJob(key);
             found->second.used = ++s.clock;
         }
+        /* A failed picture is dropped too, so coming back to it tries again. */
         for (auto it = s.pictures.begin(); it != s.pictures.end();)
-            it = it->second.state == RECOMP_COSTUME_PICTURE_PENDING && !s.isWanted(it->first)
+            it = it->second.state != RECOMP_COSTUME_PICTURE_READY && !s.isWanted(it->first)
                 ? s.pictures.erase(it) : std::next(it);
         s.evict();
         if (s.next() == 0u) return;

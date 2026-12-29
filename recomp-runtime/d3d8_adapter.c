@@ -1097,7 +1097,8 @@ static void game_vblank_tail_bridge(void)
     const RecompXdk5849Config *cfg = recomp_xdk5849_config();
     recomp_runtime.registers.esp -= 4u;
     *recomp_memory_u32(recomp_runtime.registers.esp) = cfg->d3d8.vblank_tail_return;
-    recomp_dispatch(cfg->d3d8.vblank_tail_callee);
+    if (!recomp_dispatch(cfg->d3d8.vblank_tail_callee))
+        recomp_stop(2, "d3d8:vblank-tail-callee:%08x", cfg->d3d8.vblank_tail_callee);
     if (*recomp_memory_u32(cfg->d3d8.vblank_tail_flag) != 0u) {
         block_until_vertical_blank();
         return;
