@@ -917,6 +917,7 @@ bool test_virtual_row()
     *reinterpret_cast<uint32_t *>(previews) = 0u;
     previews[0x0bu] = 0u;
     previews[0x0cu] = 1u;
+    previews[0x0du] = 5u;
     bankLoaded[0] = 1u;
     cameraSetupCalls = 0;
     lastCameraConfirmed = -1;
@@ -949,6 +950,12 @@ bool test_virtual_row()
         lastCameraConfirmed == 1 && previews[0x0bu] == 0u &&
         *reinterpret_cast<uint16_t *>(previews + 0x08u) == 3u,
         "select_preview_setup_camera hook applies full-body while DOAXBV is active");
+    previews[0x0du] = 9u;
+    resetStack(PREVIEW_BASE);
+    *recomp_memory_u32(STACK + 8u) = 0u;
+    recomp_select_memory_lookup_manual(0x0012ea40u)();
+    check(lastCameraConfirmed == 0, "a man keeps the portrait camera");
+    previews[0x0du] = 5u;
 
     // Leaving DOAXBV via Down restores close-up camera immediately.
     stepList(0x100); // accept suit -> compact DOAXBV row
@@ -1620,6 +1627,64 @@ bool test_browser_filters()
     check(!stepList(1).suits[1].visible && record(0)[0] == 3u && wantedCount[1] == 0u,
         "online mode preserves native costume list without browser filters or pictures");
     recomp_select_memory_set_online(false);
+
+    /* 3) Without DOAXBV suits, and for fighters who have none, it browses the costume list alone. */
+    stubOutfitEntryCount = 4u;
+    stubOutfitEntries[0] = {0u, 0u, 0u, costume_select::OutfitSource::Doa2u, "COS. 1"};
+    stubOutfitEntries[1] = {1u, 0u, 1u, costume_select::OutfitSource::Doa2u, "COS. 2"};
+    stubOutfitEntries[2] = {2u, 0u, 80u, costume_select::OutfitSource::Doa1u, "COS. 3"};
+    stubOutfitEntries[3] = {3u, 0u, 81u, costume_select::OutfitSource::Doa1u, "COS. 4"};
+    for (const bool disc : {false, true}) {
+        hasDisc = disc;
+        setupNewMatch();
+        costume_select::reset();
+        openList(3u);
+        costume_select::reset();
+        chosen[1] = -1;
+        record(0)[0] = 0u;
+        record(0)[0x12] = nextCharacter = disc ? 6u : 5u;
+        const auto plain = stepList(1).suits[1];
+        check(shows(plain, "< DOA2U >", 2u, "COS. 1") && stubLastPreviewGroup == 0 &&
+            std::strstr(plain.hint, "Star") == nullptr, "opens on the worn costume, with no hint for suits");
+        const auto unchanged = stepList(0x400).suits[1];
+        check(unchanged.browsing && shows(unchanged, "< DOA2U >", 2u, "COS. 1") && stepList(0x800).suits[1].browsing,
+            "X and Y have no favorites to show");
+        check(shows(stepList(RT).suits[1], "< DOA1U >", 2u, "COS. 3"), "RT changes game");
+        const auto closed = stepList(0x200).suits[1];
+        check(closed.visible && !closed.active && !closed.browsing && record(0)[0] == 0u &&
+            std::strstr(closed.title, "All costumes") != nullptr, "Back returns to the costume worn before");
+        check(stepList(1).suits[1].browsing, "Up from the first costume opens it again");
+        stepList(RT);
+        const auto picked = stepList(0x100).suits[1];
+        check(!picked.active && !picked.browsing && record(0)[0] == 2u && chosen[1] == -1, "A wears the costume");
+        record(0)[0] = 3u;
+        const auto last = stepList(2).suits[1];
+        check(shows(last, "< DOA1U >", 2u, "COS. 3") && last.highlight == 1u, "Down from the last costume opens on it");
+        check(!stepList(0x200).suits[1].browsing && record(0)[0] == 3u, "and Back returns to it");
+
+        /* Another player may hold the costume worn. */
+        record(0)[0] = 0u;
+        stubTakenOutfitGroup = 0;
+        const auto next = stepList(1).suits[1];
+        check(shows(next, "< DOA2U >", 2u, "COS. 1") && next.highlight == 1u && record(0)[0] == 1u,
+            "opens on the next free costume");
+        check(!stepList(0x100).suits[1].active && record(0)[0] == 1u, "and A wears that one");
+        for (unsigned i = 0u; i < 4u; ++i) stubOutfitEntries[i].group = i < 3u ? 0u : 3u;
+        costume_select::reset();
+        record(0)[0] = 0u;
+        check(stepList(1).suits[1].browsing && record(0)[0] == 3u, "however many are taken");
+        stepList(0x200);
+        stubOutfitEntryCount = 1u;
+        costume_select::reset();
+        record(0)[0] = 0u;
+        check(!stepList(1).suits[1].browsing, "nothing free to show");
+        stubTakenOutfitGroup = -1;
+        record(0)[0] = 0u;
+        check(stepList(1).suits[1].browsing, "and it opens once the costume is free again");
+        stepList(0x200);
+        stubOutfitEntryCount = 4u;
+        for (unsigned i = 0u; i < 4u; ++i) stubOutfitEntries[i].group = static_cast<uint8_t>(i);
+    }
 
     costume_select::setOutfitProvider(nullptr);
     stubOutfitEntryCount = 0u;
