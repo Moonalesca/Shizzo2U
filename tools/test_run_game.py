@@ -60,7 +60,7 @@ try {
 }
 # A second game changed its own setting while the launcher was open.
 [IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{"sparringDummy2P":' + ($env:RECOMP_LAUNCHER_TEST_LAST -eq '1').ToString().ToLowerInvariant() + '}')
-foreach ($name in 'resolution', 'msaa', 'smaa', 'sharpen', 'ao', 'lighting', 'screen', 'renderer', 'vrr', 'fps', 'surround', 'intro', 'unlock', 'cpuCostumes', 'freeCamera', 'swimsuits', 'startFavorite', 'dedication', 'stageSelect') {
+foreach ($name in 'resolution', 'msaa', 'smaa', 'sharpen', 'ao', 'lighting', 'screen', 'renderer', 'vrr', 'fps', 'surround', 'intro', 'unlock', 'cpuCostumes', 'freeCamera', 'uiUpscale', 'mainMenu', 'swimsuits', 'startFavorite', 'dedication', 'stageSelect') {
     $row = $type.GetField($name, [Reflection.BindingFlags]'NonPublic, Instance').GetValue($form)
     $row.Index = if ($env:RECOMP_LAUNCHER_TEST_LAST -eq '1') { $row.Names.Length - 1 } else { 0 }
 }
@@ -75,10 +75,12 @@ $json = (New-Object Web.Script.Serialization.JavaScriptSerializer).Serialize($ty
             (root / "private").mkdir()
             for last, expected in ((True, dict(resolution=2160, msaa=8, smaa=True, sharpen="high", ao=True, lighting="per-pixel", vrr=True, fps=240,
                                                 skip_intro=True, surround=True, unlock_all=False, vulkan=True,
-                                                d3d12=True, free_camera=True, random_cpu_costumes=True)),
+                                                d3d12=True, free_camera=True, random_cpu_costumes=True,
+                                                ui_upscale=True, menu_categories=False)),
                                    (False, dict(resolution=480, msaa=1, smaa=False, sharpen="off", ao=False, lighting="original", widescreen=False, vrr=False, fps=60,
                                                 skip_intro=False, surround=False, unlock_all=True, vulkan=False,
-                                                d3d12=False, free_camera=False, random_cpu_costumes=False))):
+                                                d3d12=False, free_camera=False, random_cpu_costumes=False,
+                                                ui_upscale=False, menu_categories=True))):
                 env = dict(os.environ, RECOMP_LAUNCHER_TEST_EXE=str(root / "Launcher.exe"),
                            RECOMP_LAUNCHER_TEST_ROOT=str(root),
                            RECOMP_LAUNCHER_TEST_OUT=str(root / "private/launcher.json"),
@@ -377,6 +379,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     patch("run_game.subprocess.Popen") as execute, patch.dict(os.environ):
                 os.environ.pop("RECOMP_SHADER_CACHE", None)
                 os.environ.pop("RECOMP_USER_MUSIC", None)
+                os.environ.pop("RECOMP_MENU_CATEGORIES", None)
                 execute.return_value = runner(0, [f"open {Path.home() / 'doa2u'}\n"])
                 for height in (480, 720, 1080, 1440, 2160):
                     self.assertEqual(run(None, widescreen=True, msaa=8, smaa=True, sharpen="low", ao=False,
@@ -399,6 +402,10 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 self.assertEqual(execute.call_args.kwargs["env"]["RECOMP_AUDIO_SURROUND"], "1")
                 self.assertEqual(execute.call_args.kwargs["env"]["RECOMP_FREE_CAMERA"], "1")
                 self.assertEqual(execute.call_args.kwargs["env"]["RECOMP_RANDOM_CPU_COSTUMES"], "1")
+                self.assertNotIn("RECOMP_MENU_CATEGORIES", execute.call_args.kwargs["env"])
+                self.assertEqual(run(None, ui_upscale=False, menu_categories=False), 0)
+                self.assertEqual(execute.call_args.kwargs["env"]["RECOMP_UI_UPSCALE"], "0")
+                self.assertEqual(execute.call_args.kwargs["env"]["RECOMP_MENU_CATEGORIES"], "0")
                 self.assertEqual(run(None, vrr=True, dump_textures="png", fps=120), 0)
                 self.assertEqual(execute.call_args.kwargs["env"]["RECOMP_D3D_VRR"], "1")
                 self.assertEqual(execute.call_args.kwargs["env"]["RECOMP_D3D_FPS"], "120")
@@ -446,7 +453,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 self.assertEqual(execute.call_count, 2)
             self.assertEqual(save.read_text(), "user save")
             logs = list((root / "private/play-logs").glob("*.log"))
-            self.assertEqual(len(logs), 15)
+            self.assertEqual(len(logs), 16)
             self.assertIn("runner_sha256=hash", logs[0].read_text())
             # glob's order is the file system's; the relaunch runs print nothing.
             self.assertTrue(any(f"open ~{os.sep}doa2u" in log.read_text() for log in logs))
@@ -634,7 +641,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
             with patch("run_game.ROOT", root), patch.dict(os.environ, RECOMP_DOAXBV_DISC=""):
                 self.assertEqual(doaxbv_disc(), upper)
 
-    def test_suit_pack_unpacks_once_and_again_when_the_archive_is_newer(self):
+    def test_suit_pack_unpacks_once_and_again_when_the_archive_changes(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "recipes").mkdir()
@@ -644,10 +651,15 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 packed.write_bytes(gzip.compress(b"one"))
                 self.assertEqual(suit_pack(), pack)
                 self.assertEqual(pack.read_bytes(), b"one")
-                packed.write_bytes(gzip.compress(b"two"))
-                os.utime(packed, (pack.stat().st_mtime + 10,) * 2)
-                self.assertEqual(suit_pack(), pack)
-                self.assertEqual(pack.read_bytes(), b"two")
+                with patch("gzip.open") as unpack:
+                    self.assertEqual(suit_pack(), pack)
+                    unpack.assert_not_called()
+                # An update can be packaged before the player unpacked the last one.
+                for text, age in ((b"two", 2), (b"three", -2)):
+                    packed.write_bytes(gzip.compress(text))
+                    os.utime(packed, (pack.stat().st_mtime + age,) * 2)
+                    self.assertEqual(suit_pack(), pack)
+                    self.assertEqual(pack.read_bytes(), text)
                 self.assertEqual(list(pack.parent.glob(pack.name + ".*.tmp")), [])
 
     def test_swimsuit_env_needs_a_disc_and_a_pack(self):
@@ -912,6 +924,9 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 call.side_effect = None
                 call.return_value = 1
                 with self.assertRaisesRegex(ValueError, "update to 0.6.0 failed"):
+                    rebuild_after_update(receipt_path)
+                call.return_value = 0  # built the other game only
+                with self.assertRaisesRegex(ValueError, "did not build in the update to 0.6.0"):
                     rebuild_after_update(receipt_path)
                 # SteamOS has no compiler: its container script builds.
                 with patch("run_game.on_steamos", return_value=True), self.assertRaises(ValueError):
@@ -1336,6 +1351,38 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 (root / "private/program/receipt.json").write_text("{}")
                 with self.assertRaisesRegex(ValueError, "is missing; rebuild"):
                     open_launcher()
+
+    def test_doa1u_run_uses_doa1u_program_and_skips_doa2u_only_flags(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "private/program-doa1u").mkdir(parents=True)
+            selected = root / "private/import/Doa1.xbe"
+            selected.parent.mkdir()
+            selected.write_bytes(b"synthetic doa1")
+            (root / "private/dedication.bmp").write_bytes(b"card")
+            receipt = dict(recipe=dict(xbe_sha256="hash"), manifest_sha256="hash",
+                           ebp_count=0, runner_sha256="hash", vulkan_runner_sha256="hash")
+            (root / "private/program-doa1u/receipt.json").write_text(json.dumps(receipt))
+            with patch("run_game.ROOT", root), patch("run_game.selected_xbe", return_value=selected) as pick, \
+                    patch("run_game.program_manifest", return_value=("hash", 0)), \
+                    patch("run_game.sha256", return_value="hash"), \
+                    patch("run_game.seed_hdd_cache") as seed, \
+                    patch.dict(os.environ), \
+                    patch("run_game.subprocess.Popen") as execute:
+                os.environ.pop("RECOMP_DEDICATION_CARD", None)
+                execute.return_value = runner(0)
+                self.assertEqual(run(None, skip_intro=True, unlock_all=False, story_finale=True,
+                                     buttons_polls=[(300, 2)], analog_polls=[(400, 1)], game="doa1u"), 0)
+                pick.assert_called_once_with("doa1u")
+                seed.assert_not_called()
+                command = execute.call_args.args[0]
+                self.assertEqual(command[0], str(runner_path(root, game="doa1u")))
+                self.assertEqual(command[command.index("--disc-root") + 1], str(root / "private/play-disc"))
+                for flag in ("--skip-intro", "--no-unlock-all", "--story-finale"):
+                    self.assertNotIn(flag, command)
+                self.assertIn("--input-buttons-pulse-at", command)
+                self.assertIn("--input-analog-pulse-at", command)
+                self.assertNotIn("RECOMP_DEDICATION_CARD", execute.call_args.kwargs["env"])
 
 
 if __name__ == "__main__":

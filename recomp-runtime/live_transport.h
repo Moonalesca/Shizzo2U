@@ -132,6 +132,10 @@ void recomp_live_transport_qos_stop(unsigned slot);
 /* Whether a datagram is shaped as the game's own senders build it; the
    guest's recvfrom drops any other, since the game's handlers trust them. */
 bool recomp_live_game_datagram_ok(const uint8_t *datagram, size_t size);
+/* Replaces the player names in a datagram that passed the check above when
+   they are not allowed online, and clears such a profile comment: other
+   players send theirs directly, so no server has checked them. */
+void recomp_live_game_datagram_clean_names(uint8_t *datagram, size_t size);
 /* Whether a dropped datagram is one of the game's own empty type-15 replies
    (not chosen yet, handlers 0-3; not ready, handler 5), which it resends
    every second; recvfrom drops these without a log line. */

@@ -36,6 +36,11 @@ enum {
    is a name of 256 bytes or more. The test calls this directly. */
 const RecompLiveBackend *recomp_live_client_attach(const RecompLiveIdentity *identity, const char *gamertag,
     const char *digest, const char *server);
+/* Reads the gamertag to ask for now, false to keep the last one. While logged
+   off the client calls it as the game lists its accounts and as it logs on, so
+   a renamed profile needs no restart. */
+typedef bool (*RecompLiveNameReader)(char gamertag[RECOMP_LIVE_GAMERTAG_BYTES]);
+void recomp_live_client_set_name_reader(RecompLiveNameReader reader);
 /* Drops the backend and the transport's server handler; the transport stays open. */
 void recomp_live_client_detach(void);
 /* Once per frame: resends, timeouts and the heartbeat. */

@@ -332,6 +332,58 @@ class PlanAndPromptTests(unittest.TestCase):
         selected2 = optional_discs.prompt_missing_discs(plan, input_fn=lambda _prompt: next(answers2), output=io.StringIO())
         self.assertEqual(selected2, {"doa4": doa4.resolve()})
 
+        # A found disc can be skipped; Enter uses it and an explicit one is not asked about.
+        found = [dict(plan[0], found=str(doa3), source="found"), dict(plan[1], found=str(doa4), source="explicit")]
+        for answer, expected in (("s", {"doa4": doa4}), ("", {"doa3": doa3, "doa4": doa4})):
+            self.assertEqual(optional_discs.prompt_missing_discs(
+                found, input_fn=Mock(side_effect=[answer]), output=io.StringIO()), expected)
+        # A typo asks again instead of importing the disc.
+        self.assertEqual(optional_discs.prompt_missing_discs(
+            found, input_fn=Mock(side_effect=["skp", "s"]), output=io.StringIO()), {"doa4": doa4})
+
+        # Use All takes every later found disc without asking, but not one already skipped, and still offers to add a missing one.
+        several = [dict(plan[0], id=disc_id, found=path, source="found" if path else None)
+                   for disc_id, path in (("doa3", str(doa3)), ("doa4", str(doa4)), ("doaxbv", None), ("doad", "doad.cci"))]
+        ask = Mock(side_effect=["s", "a", "c"])
+        self.assertEqual(optional_discs.prompt_missing_discs(several, input_fn=ask, output=io.StringIO()),
+                         {"doa4": doa4, "doad": Path("doad.cci")})
+        self.assertEqual(ask.call_count, 3)
+
+    def test_mark_skipped_discs_hides_left_out_sources_until_chosen_again(self):
+        settings = self.root / "private" / "launcher.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        doa4 = self.root / "doa4.iso"
+        make_doa4_iso(doa4)
+        saved = {"height": 720, "doa3_source": "a", "doa4_source": str(doa4), "doaxbv_source": "c"}
+        settings.write_text(json.dumps(saved), encoding="utf-8")
+        with patch("optional_discs.disc_imported", side_effect=lambda _root, disc_id: disc_id == "doaxbv"):
+            with patch("optional_discs.os.replace", side_effect=PermissionError):
+                self.assertFalse(optional_discs.mark_skipped_discs(self.root, {"doa3": Path("a")}))
+            self.assertTrue(optional_discs.mark_skipped_discs(self.root, {"doa3": Path("a")}))
+            self.assertTrue(optional_discs.mark_skipped_discs(self.root, {"doa3": Path("a")}))
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8")),
+                         {**saved, "doa4_skipped": True, "doad_skipped": True})
+        self.assertEqual(optional_discs.remembered_discs(self.root, needed=("doa4",)), {})
+        self.assertEqual(optional_discs.remembered_discs(self.root, needed=("doa4",), include_skipped=True),
+                         {"doa4": doa4.resolve()})
+        optional_discs.remember_discs(self.root, {"doa4": doa4})
+        self.assertEqual(optional_discs.remembered_discs(self.root, needed=("doa4",)), {"doa4": doa4.resolve()})
+
+    def test_christie_refresh_reads_a_skipped_doa4_disc_only_to_keep_her_throws(self):
+        doa4 = self.root / "doa4.iso"
+        make_doa4_iso(doa4)
+        optional_discs.remember_discs(self.root, {"doa4": doa4})
+        optional_discs.mark_skipped_discs(self.root, {})
+        edges = self.root / "private" / "christie" / "edges.bin"
+        run = Mock(return_value=0)
+        with patch("optional_discs._christie_available", return_value=True):
+            optional_discs._import_christie(self.root, Path("doa3.iso"), run)
+            self.assertNotIn("--doa4", run.call_args.args[0])
+            edges.parent.mkdir(parents=True)
+            edges.write_bytes(b"ok")
+            optional_discs._import_christie(self.root, Path("doa3.iso"), run)
+        self.assertEqual(run.call_args.args[0][-2:], ["--doa4", str(doa4.resolve())])
+
 
 class ImportAndCliTests(unittest.TestCase):
     def setUp(self):
@@ -792,7 +844,7 @@ class ImportAndCliTests(unittest.TestCase):
         self.assertFalse(optional_discs.doa4_import_failed(self.root, "costumes", "doa4.iso"))
         run.assert_not_called()
         self.assertEqual(receipt.read_bytes(), b"earlier import")
-        self.assertIn("Close DOA2U", err.getvalue())
+        self.assertIn("Close the game", err.getvalue())
 
     def test_costume_import_never_installs_into_unrelated_python(self):
         with patch.dict("sys.modules", {"numpy": None}), patch("sys.prefix", str(self.base / "other")):
