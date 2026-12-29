@@ -6,9 +6,10 @@ swimsuits, selected before a match or switched during a fight. Christie (fighter
 too when she is present in a fight. Each fighter keeps DOA2U's own animated
 head, eyeballs, face morphs and hair physics, and from the neck down she wears
 her DOAXBV body in the chosen suit. Tina, Lei Fang and Christie keep DOA2U's
-live animated hands; Kasumi, Helena, Ayane and Hitomi use DOAXBV's morph-driven
-bare hands (driven by DOA2U's live hand closure) so their first stock costume's
-gloves, hand armor and wrist bands do not show.
+live animated hands; Kasumi, Helena, Ayane and Hitomi use DOAXBV's bare hands
+driven by DOA2U's live animated hand poses (with DOAXBV's fist/flat morphs as
+fallback) so their first stock costume's gloves, hand armor and wrist bands do
+not show.
 Lisa has no DOA2U fighter.
 
 The swimsuits are built on the fly from **your own DOAXBV disc**. No DOAXBV
@@ -211,11 +212,12 @@ The fighter's own head, hair and eyes stay DOA2U's, so the overlay joins them
 to the DOAXBV body at the neck. Tina, Lei Fang and Christie use DOA2U's live
 animated hands, re-seated onto the DOAXBV wrist in bone-local space
 (`costume_pose.c` / `costume_inject.c`). Kasumi, Helena, Ayane and Hitomi use
-DOAXBV's morph-driven bare hands (`suit_hands.c`), driven by DOA2U's live hand
-closure, because their first stock costume's hand meshes include gloves, hand
-armor or wrist bands. Set `RECOMP_COSTUME_NATIVE_HANDS=0` to use DOAXBV's hands
-for every fighter, or `=1` to force DOA2U's hands (including those stock
-pieces) for every fighter.
+DOAXBV's bare hands driven directly by DOA2U's live `apv` hand poses (falling
+back to DOAXBV's fist/flat morphs from `suit_hands.c` when a costume has no
+compatible hand morph table, such as imported costumes), because their first
+stock costume's hand meshes include gloves, hand armor or wrist bands. Set
+`RECOMP_COSTUME_NATIVE_HANDS=0` to use DOAXBV's hands for every fighter, or `=1`
+to force DOA2U's hands (including those stock pieces) for every fighter.
 
 See [Sister-project reuse](reuse.md#doaxbv-swimsuits) for where this code comes
 from.

@@ -296,7 +296,7 @@ int main(void)
     RecompCostumeFighterPose pose;
     memset(&pose, 0, sizeof pose);
     const float relaxed[2] = {0.0f, 0.0f};
-    recomp_costume_pose_fighter(&pose, out, bones, 1u, false, false, relaxed, relaxed);
+    recomp_costume_pose_fighter(&pose, out, bones, 1u, false, false, relaxed, relaxed, NULL);
     for (uint32_t i = 0; i < out->part_count; ++i) {
         const RecompCostumePart *p = &out->parts[i];
         for (uint32_t v = 0; v < p->vertex_count * 8u; ++v)

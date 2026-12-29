@@ -201,10 +201,11 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   from Options). You pick both sides' fighters: yours first, then the CPU's.
 - **Christie, from your own DOA3 disc.** DOA2U's disc still lists DOA3's
   Christie and carries two of her costumes, but not her moves. After building
-  the game, choose **Gameplay > Import DOA3 Christie** in the launcher
-  (Windows, Linux/Steam Deck, or macOS) and pick your DOA3 ISO (plus an
-  optional DOA4 ISO when prompted to add her slope throws), or run
-  `python tools/import_christie.py <DOA3 ISO or extracted folder> [<DOA4 ISO or folder>]`
+  the game, choose **Game > Import Disc** (or drop your DOA3 ISO onto the
+  launcher) on Windows, Linux/Steam Deck, or macOS — which imports the DOA3
+  soundtrack, costumes, and playable Christie together (reusing any saved DOA4
+  disc for her slope throws, or import your DOA4 disc afterward to add them) —
+  or run `python tools/import_christie.py <DOA3 ISO or extracted folder> [<DOA4 ISO or folder>]`
   (the Japan or Europe DOA3 release; the USA release's earlier files are refused).
   This converts her moves, Pause Command List and Sparring Exercise entries,
   and all five DOA3 costumes (C1, C2, C2 alt, C3, C3 alt) with face, chest and
@@ -308,8 +309,9 @@ show.
   back), **F** favorite (**Shift+F** for P2), **G** favorites-only. In Free
   Camera, **D-Pad Left** selects the next fighter and **LB + D-Pad Left/Right**
   browses that selected fighter's suit.
-- **Setup.** **Gameplay > Import Costumes** in the Windows, macOS, and Linux
-  launchers (also imports the costumes below); or put a DOAXBV ISO in
+- **Setup.** **Game > Import Disc** in the Windows, macOS, and Linux
+  launchers (also imports DOA3/DOA4/DOAXBV/Dimensions soundtracks, costumes,
+  Christie, DOA4 hit voices, and the PlayStation costumes below); or put a DOAXBV ISO in
   `private/` or its path in `private/doaxbv-path.txt`. `--swimsuits` /
   `--no-swimsuits` on `tools/run_game.py`; `swimsuits` and
   `swimsuit_start_favorite` in `private/launcher.json`.
@@ -409,14 +411,16 @@ in-game music.
   folder.
 - **Import later** using any of these options:
   - **Start** (Import Disc) inside the in-game Jukebox (imports in the background),
-  - **Jukebox > Import Disc** or drag and drop an image on the Windows, macOS or
-    Linux launcher, or
+  - **Game > Import Disc** or drag and drop an image or folder onto the Windows,
+    macOS or Linux launcher, or
   - `python tools/import_soundtrack.py <image or extracted folder>`.
-  Importing a DOA4 disc also imports its hit voices, DOA4 costumes and
-  Christie's slope throws when available; importing a DOAXBV disc sets it up
-  for swimsuits. After an import from the in-game Jukebox, restart the game to
-  use its costumes, slope throws or swimsuits. If the DOA4 costumes or slope
-  throws fail to import, later starts skip them until you choose the disc again.
+  Importing a DOA3 disc also imports DOA3 costumes and playable Christie (Japan
+  3.1 / Europe 3.2); importing a DOA4 disc also imports its hit voices, DOA4
+  costumes and Christie's slope throws when available; importing a DOAXBV disc
+  sets it up for swimsuits. After an import from the in-game Jukebox, restart
+  the game to use its costumes, Christie, slope throws or swimsuits. If the DOA4
+  costumes or slope throws fail to import, later starts skip them until you
+  choose the disc again.
   Build the game first so the importer can use `recomp_adx_encode` for
   Dimensions and match each album's volume to DOA2U. Windows fetches ffmpeg
   automatically when decoding DOA4.
@@ -470,11 +474,12 @@ in-game music.
 DOA2U's fighters are silent when struck. With your own copy of *Dead or Alive
 4*, you can import hit grunts and KO cries for all 16 fighters (including Christie):
 
-- **Import:** Drag your DOA4 ISO onto the Windows or Linux launcher, choose
-  **Audio > Import DOA4 Voices** (Linux and Windows), or run
+- **Import:** Choose **Game > Import Disc** or drag your DOA4 ISO onto the
+  Windows, macOS, or Linux launcher, or run
   `python tools/import_doa4_voices.py <DOA4 ISO, folder or snd.afs>`. (Importing
-  a DOA4 disc from the Jukebox or launcher also imports its hit voices, plus
-  DOA4 costumes and Christie's slope throws.) Clips decode to
+  a DOA4 disc from **Game > Import Disc** or the in-game Jukebox also imports
+  its soundtrack, hit voices, DOA4 costumes and Christie's slope throws.) Clips
+  decode to
   `private/doa4-voice-all/<fighter>` and populate each
   fighter's `selections` folder from `tools/doa4_voice_selections.json` (which
   holds clip mappings only, never audio).
@@ -511,18 +516,15 @@ update rebuilds from `private/play-disc` automatically). After setup,
 `DOA2U.exe` (or `./run_game.sh`) launches straight into the game with your
 saved `private/launcher.json` settings.
 
-- **All platforms:** **Game** (Start Game, Disc 2 ISO; choosing or dropping the
-  ISO starts the build automatically), **Video**
+- **All platforms:** **Game** (Start Game, Disc 2 ISO, Import Disc; choosing or
+  dropping Disc 2 starts the build, and choosing or dropping a DOA3, DOA4,
+  DOAXBV, or Dimensions disc imports its soundtrack and supported extras), **Video**
   (Resolution, Display Mode, Aspect Ratio, Frame Rate, MSAA, SMAA, Sharpening,
-  Ambient Occlusion, Lighting, UI Upscaling), **Audio** (Output, Hit Voices), **Gameplay**
+  Ambient Occlusion, Lighting, UI Upscaling, VRR), **Audio** (Output, Hit Voices), **Gameplay**
   (Intro Movies, Main Menu, Unlocks, CPU Costumes, Dedication Card, Stage Select,
-  Free Camera, Swimsuits, Start In Favorite, Import Costumes, Texture Dump, Keyboard Player,
-  Import DOA3 Christie), and **Updates** (Release Check, Check at Startup).
-- **Linux and macOS parity:** both launchers mirror the Windows pages and add
-  **Video > VRR**, **Audio > Import DOA4 Voices**, **Gameplay > Key Bindings**,
-  and the **Jukebox** page (Import Disc, Music Folder); dropped Disc 2, DOA3,
-  DOA4, DOAXBV and Dimensions images are detected and sent to the build or
-  soundtrack/voice importer automatically.
+  Free Camera, Swimsuits, Start In Favorite, Texture Dump, Keyboard Player,
+  Key Bindings), **Jukebox** (Music Folder), and **Updates** (Release Check,
+  Check at Startup).
 - **Windows extras:** **Video > Advanced** adds the graphics **Renderer**
   choice (Direct3D 11, Vulkan or Direct3D 12), and the standalone **Voice
   Editor** and **Jukebox > Track Editor** apps.
@@ -649,8 +651,9 @@ versions of outfits DOA2U already has.
 
 The DOA1U import adds the 35 costumes DOA2U has no version of, in
 `mods/doa1u-costumes`. Setup runs it once, unless a mod folder, active or
-turned off, already has them; an active folder left empty is retried, and an
-update that improves the conversion converts that folder again. Raidou's costumes are on Hayabusa and the
+turned off, already has them; an active folder left empty is retried. After an
+update that improves the conversion, setup converts `mods/doa1u-costumes` again,
+but not a renamed or turned-off folder. Raidou's costumes are on Hayabusa and the
 helmeted test character's on Kasumi, who keep their own moves and voices.
 Hands and faces switch between DOA1U's few poses. Add `--include-duplicates`
 for the DOA1U versions of the 18 outfits DOA2U already has, or
@@ -658,7 +661,7 @@ for the DOA1U versions of the 18 outfits DOA2U already has, or
 fighter has no room for are skipped.
 
 Two more discs hold costumes DOA2U lacks. Choose one under
-**Gameplay > Import Costumes**, or use the commands above:
+**Game > Import Disc**, drop it onto the launcher, or use the commands above:
 
 - ***Dead or Alive 2: Hardcore*** (PlayStation 2, USA, SLUS-20071): nine
   costumes for Kasumi, Ayane, Tina and Lei Fang in `mods/doa2hc-costumes`,

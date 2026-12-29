@@ -47,6 +47,10 @@ enum {
     SLOT0_XPR_ADDR = 0x00400000u,
     SLOT_XPR_SPACING = 0x00200000u,
     SLOT0_DL0_ADDR = 0x00410000u,
+    ADDR_HAND_MORPH_TABLE = 0x00852f40u,
+    HAND_MORPH_SLOT_STRIDE = 0xe0u,
+    HAND_MORPH_CHANNEL_STRIDE = 0x70u,
+    HAND_MORPH_CHANNEL_OFFSET = 0x0cu,
 };
 
 static uint8_t *guest_ram;
@@ -71,6 +75,11 @@ static struct {
     float fist[2];
     float flat[2];
     float set_shift[2][3];
+    bool has_morph;
+    uint32_t morph_count[2];
+    uint64_t morph_key[2];
+    float morph_rest[2][8][3];
+    float morph_delta[2][8][3];
 } pose_log;
 
 static void set_env_var(const char *name, const char *value)
@@ -86,6 +95,10 @@ static void set_env_var(const char *name, const char *value)
 /* Minimal guest-RAM hooks matching runtime.h. */
 uint8_t *recomp_memory(uint32_t address, size_t width)
 {
+    if (address >= RECOMP_XBOX_PHYSICAL_ALIAS && address - RECOMP_XBOX_PHYSICAL_ALIAS < RECOMP_XBOX_RAM_SIZE)
+        address -= RECOMP_XBOX_PHYSICAL_ALIAS;
+    else if (address >= RECOMP_XBOX_CACHED_ALIAS && address - RECOMP_XBOX_CACHED_ALIAS < RECOMP_XBOX_RAM_SIZE)
+        address -= RECOMP_XBOX_CACHED_ALIAS;
     if (!guest_ram || address >= TEST_RAM_SIZE || width > TEST_RAM_SIZE - address) abort();
     return guest_ram + address;
 }
@@ -164,7 +177,8 @@ void recomp_costume_pose_free(RecompCostumeFighterPose *pose) { memset(pose, 0, 
 void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
     const float game_bones[RECOMP_COSTUME_DOAX_BONES][16], uint32_t present,
     bool keep_head, bool keep_native_hands,
-    const float hand_fist[2], const float hand_flat[2])
+    const float hand_fist[2], const float hand_flat[2],
+    const RecompCostumeHandMorph *hand_morph)
 {
     (void)a; (void)present;
     ++pose_log.calls;
@@ -175,6 +189,22 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     pose_log.fist[1] = hand_fist ? hand_fist[1] : -1.0f;
     pose_log.flat[0] = hand_flat ? hand_flat[0] : -1.0f;
     pose_log.flat[1] = hand_flat ? hand_flat[1] : -1.0f;
+    pose_log.has_morph = hand_morph != NULL;
+    memset(pose_log.morph_count, 0, sizeof pose_log.morph_count);
+    memset(pose_log.morph_key, 0, sizeof pose_log.morph_key);
+    memset(pose_log.morph_rest, 0, sizeof pose_log.morph_rest);
+    memset(pose_log.morph_delta, 0, sizeof pose_log.morph_delta);
+    if (hand_morph) {
+        for (unsigned h = 0u; h < 2u; ++h) {
+            pose_log.morph_count[h] = hand_morph[h].count;
+            pose_log.morph_key[h] = hand_morph[h].source_key;
+            const uint32_t n = hand_morph[h].count < 8u ? hand_morph[h].count : 8u;
+            if (hand_morph[h].rest)
+                memcpy(pose_log.morph_rest[h], hand_morph[h].rest, (size_t)n * 12u);
+            if (hand_morph[h].delta)
+                memcpy(pose_log.morph_delta[h], hand_morph[h].delta, (size_t)n * 12u);
+        }
+    }
     memcpy(pose->hand_shift, pose_log.set_shift, sizeof pose->hand_shift);
 }
 
@@ -1246,6 +1276,163 @@ static int test_story_hand_props_passthrough(void)
     return 0;
 }
 
+static void setup_hand_morph_channel(unsigned slot, unsigned chan, uint32_t obj_ptr,
+    bool mirror, uint32_t base_addr, uint32_t vb_addr, uint32_t vb_stride,
+    const float (*rest)[3], const float (*live)[3], uint32_t count)
+{
+    const uint32_t set_addr = base_addr;
+    const uint32_t table_addr = base_addr + 0x40u;
+    const uint32_t plist_addr = base_addr + 0x80u;
+    const uint32_t rest_addr = base_addr + 0x100u;
+    const uint32_t ch = ADDR_HAND_MORPH_TABLE + slot * HAND_MORPH_SLOT_STRIDE +
+        chan * HAND_MORPH_CHANNEL_STRIDE + HAND_MORPH_CHANNEL_OFFSET;
+
+    *recomp_memory_u32_checked(ch + 0x00u) = set_addr;
+    *recomp_memory_u32_checked(ch + 0x04u) = obj_ptr;
+    *recomp_memory(ch + 0x21u, 1u) = mirror ? 1u : 0u;
+
+    *recomp_memory_u32_checked(set_addr + 0x00u) = 14u;
+    *recomp_memory_u32_checked(set_addr + 0x08u) = count;
+    *recomp_memory_u32_checked(set_addr + 0x10u) = table_addr;
+    *recomp_memory_u32_checked(set_addr + 0x14u) = plist_addr;
+    *recomp_memory_u32_checked(table_addr) = rest_addr;
+
+    for (uint32_t m = 0u; m < count; ++m) {
+        const uint32_t dst = vb_addr + m * vb_stride;
+        *recomp_memory_u32_checked(plist_addr + m * 4u) = dst;
+        memcpy(recomp_memory(rest_addr + m * 12u, 12u), rest[m], 12u);
+        memcpy(recomp_memory(dst, 12u), live[m], 12u);
+    }
+}
+
+static int test_live_hand_morph_channels_and_fallback(void)
+{
+    set_env_var("RECOMP_COSTUME_NATIVE_HANDS", "");
+    recomp_costume_inject_install();
+
+    RecompCostumePart parts[2];
+    float dummy_fist[9] = {0};
+    float dummy_skinned[24] = {0};
+    uint16_t dummy_idx[3] = {0, 1, 2};
+    RecompCostumeAsset asset = make_suit_asset(parts, dummy_fist, dummy_skinned, dummy_idx);
+    stub_asset = &asset;
+    const float body_verts[9] = {0};
+    const RecompD3dPresenterDrawCommand body_draw = make_draw(body_verts, 3u, dummy_idx, 3u);
+
+    /* Ayane COS. 1 (ch 0x0d): bone 5 hand = obj 8, bone 11 hand = obj 20.
+       DOA2U binds channel 0 unmirrored (bone 11, -X) and channel 1 mirrored (bone 5, +X). */
+    setup_slot0(0x0du, 0u, 1u, 2u, 8u, 20u);
+    const float rest_neg_x[4][3] = {
+        {-0.155f,  0.020f,  0.005f}, /* index */
+        {-0.165f,  0.005f,  0.005f}, /* middle */
+        {-0.155f, -0.010f,  0.005f}, /* ring */
+        {-0.135f, -0.025f,  0.005f}, /* pinky */
+    };
+    /* Bone 11 (left hand, -X): Ayane's two-finger ninjutsu pose. */
+    const float live_l[4][3] = {
+        {-0.162f,  0.018f,  0.006f},
+        {-0.174f,  0.004f,  0.006f},
+        {-0.102f, -0.014f,  0.032f},
+        {-0.085f, -0.028f,  0.030f},
+    };
+    /* Bone 5 (right hand, +X mirrored): curled fist. */
+    const float live_r[4][3] = {
+        { 0.095f,  0.018f,  0.030f},
+        { 0.092f,  0.004f,  0.032f},
+        { 0.088f, -0.012f,  0.030f},
+        { 0.082f, -0.026f,  0.026f},
+    };
+    const uint32_t l_base = 0x00520000u, l_vb = 0x80530000u; /* cached-alias VB */
+    const uint32_t r_base = 0x00540000u, r_vb = 0xf0550000u; /* physical-alias VB */
+    setup_hand_morph_channel(0u, 0u, obj_addr(20u), false, l_base, l_vb, 32u, rest_neg_x, live_l, 4u);
+    setup_hand_morph_channel(0u, 1u, obj_addr(8u), true, r_base, r_vb, 32u, rest_neg_x, live_r, 4u);
+
+    /* Frame 1: triggered by the body draw, live hand morphs arrive with zero 1-frame lag. */
+    stub_swap_counter = 70u;
+    submitted.count = 0u;
+    memset(&pose_log, 0, sizeof pose_log);
+    *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = obj_addr(2u);
+    CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(!pose_log.keep_native_hands);
+    CHECK(pose_log.has_morph);
+    CHECK(pose_log.morph_count[0] == 4u && pose_log.morph_count[1] == 4u);
+    CHECK(pose_log.morph_key[0] != 0ull && pose_log.morph_key[1] != 0ull);
+    CHECK(pose_log.morph_key[0] != pose_log.morph_key[1]);
+    /* Bone 11 (hand 1, unmirrored): exact rest & two-finger delta. */
+    for (unsigned m = 0u; m < 4u; ++m) {
+        for (unsigned c = 0u; c < 3u; ++c) {
+            CHECK(approx(pose_log.morph_rest[1][m][c], rest_neg_x[m][c]));
+            CHECK(approx(pose_log.morph_delta[1][m][c], live_l[m][c] - rest_neg_x[m][c]));
+        }
+    }
+    /* Bone 5 (hand 0, mirrored): X negated in rest, delta = live - mirrored_rest. */
+    for (unsigned m = 0u; m < 4u; ++m) {
+        const float rx = -rest_neg_x[m][0];
+        CHECK(approx(pose_log.morph_rest[0][m][0], rx));
+        CHECK(approx(pose_log.morph_delta[0][m][0], live_r[m][0] - rx));
+        CHECK(approx(pose_log.morph_delta[0][m][1], live_r[m][1] - rest_neg_x[m][1]));
+        CHECK(approx(pose_log.morph_delta[0][m][2], live_r[m][2] - rest_neg_x[m][2]));
+    }
+
+    /* Frame 2: live animation updates VB positions while rest stays unchanged -> same source_key. */
+    const uint64_t key_l = pose_log.morph_key[1];
+    const float live_l_next[3] = {-0.140f, 0.015f, 0.012f};
+    memcpy(recomp_memory(l_vb, 12u), live_l_next, 12u);
+    stub_swap_counter = 71u;
+    CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(pose_log.has_morph && pose_log.morph_key[1] == key_l);
+    CHECK(approx(pose_log.morph_delta[1][0][0], live_l_next[0] - rest_neg_x[0][0]));
+
+    /* Frame 3: rest pose changes at the same address -> source_key invalidates. */
+    const float shifted_rest[3] = {-0.156f, 0.020f, 0.005f};
+    memcpy(recomp_memory(l_base + 0x100u, 12u), shifted_rest, 12u);
+    stub_swap_counter = 72u;
+    CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(pose_log.has_morph && pose_log.morph_key[1] != key_l);
+
+    /* Partial fallback: un-relocated plist (< 0x10000) drops hand 0 while keeping hand 1 live. */
+    *recomp_memory_u32_checked(r_base + 0x80u) = 0x0020u;
+    stub_swap_counter = 73u;
+    CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(pose_log.has_morph);
+    CHECK(pose_log.morph_count[0] == 0u && pose_log.morph_count[1] == 4u);
+
+    /* Full fallback: out-of-range delta (> 0.25 m) drops hand 1 too -> NULL hand_morph. */
+    const float bad_live[3] = {-1.25f, 0.0f, 0.0f};
+    memcpy(recomp_memory(l_vb, 12u), bad_live, 12u);
+    stub_swap_counter = 74u;
+    CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(!pose_log.has_morph);
+
+    /* Tag Battle partner actor (slot 3 using bone bank 2) must read slot 3's
+       hand morph table, not bank 2's. */
+    memset(guest_ram, 0, TEST_RAM_SIZE);
+    setup_slot(2u, 2u, 0x05u, 0u, 1u, 2u, 8u, 20u);
+    setup_slot(3u, 2u, 0x0du, 0u, 1u, 2u, 8u, 20u);
+    *recomp_memory(ADDR_GAME_TAG_MATCH, 1u) = 1u;
+    *recomp_memory(ADDR_TAG_ACTOR + 4u, 1u) = 1u;
+    *recomp_memory(ADDR_TAG_ACTOR + 5u, 1u) = 1u;
+    *recomp_memory(ADDR_CUR_SLOT, 1u) = 3u;
+    *recomp_memory(ADDR_CUR_FIGHTER, 1u) = 2u;
+    setup_hand_morph_channel(3u, 0u, slot_obj_addr(3u, 20u), false, l_base, l_vb, 32u, rest_neg_x, live_l, 4u);
+    stub_swap_counter = 75u;
+    *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = slot_obj_addr(3u, 2u);
+    CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(pose_log.has_morph && pose_log.morph_count[1] == 4u && pose_log.morph_count[0] == 0u);
+    CHECK(approx(pose_log.morph_delta[1][2][0], live_l[2][0] - rest_neg_x[2][0]));
+
+    /* Native-hand fighter (Tina, ch 0x01) skips live hand morph reading. */
+    setup_slot0(0x01u, 0u, 1u, 2u, 8u, 20u);
+    setup_hand_morph_channel(0u, 0u, obj_addr(20u), false, l_base, l_vb, 32u, rest_neg_x, live_l, 4u);
+    stub_swap_counter = 76u;
+    *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = obj_addr(2u);
+    CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(pose_log.keep_native_hands && !pose_log.has_morph);
+
+    stub_asset = NULL;
+    return 0;
+}
+
 int main(void)
 {
     guest_ram = calloc(1u, TEST_RAM_SIZE);
@@ -1261,6 +1448,7 @@ int main(void)
     if (test_relight_consistent_across_trigger_materials() != 0) { free(guest_ram); return 1; }
     if (test_synctest_replay_redraws_same_present() != 0) { free(guest_ram); return 1; }
     if (test_story_hand_props_passthrough() != 0) { free(guest_ram); return 1; }
+    if (test_live_hand_morph_channels_and_fallback() != 0) { free(guest_ram); return 1; }
     free(guest_ram);
     return 0;
 }

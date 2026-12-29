@@ -15,18 +15,6 @@ let root = URL(fileURLWithPath: CommandLine.arguments.count > 1
 let settingsURL = root.appendingPathComponent("private/launcher.json")
 let keyboardURL = root.appendingPathComponent("private/keyboard.json")
 let updaterAvailable = FileManager.default.fileExists(atPath: root.appendingPathComponent("VERSION").path)
-let doa3CostumesImporter = root.appendingPathComponent("tools/import_doa3_costumes.py").path
-let doa3CostumesAvailable = FileManager.default.fileExists(atPath: doa3CostumesImporter)
-let doa4CostumesImporter = root.appendingPathComponent("tools/import_doa4_costumes.py").path
-let doa4CostumesAvailable = FileManager.default.fileExists(atPath: doa4CostumesImporter)
-let importDiscExtras: String = {
-    var extras: [String] = []
-    if doa3CostumesAvailable { extras.append("DOA3 costumes") }
-    if doa4CostumesAvailable { extras.append("DOA4 costumes") }
-    extras.append("DOA4 hit voices")
-    extras.append("DOAXBV swimsuits")
-    return extras.joined(separator: ", ")
-}()
 
 let heights = [480, 720, 1080, 1440, 2160]
 let samples = [1, 2, 4, 8]
@@ -36,12 +24,7 @@ let dumps = ["off", "png", "dds"]
 let displayModes = ["windowed", "borderless", "fullscreen"]
 let fpsValues = [60, 120, 180, 240]
 let games = ["doa2u", "doa1u"]
-// The swimsuit switch builds DOAXBV swimsuits from the player's own DOAXBV
-// disc: an .iso image or the extracted folder, remembered in
-// private/doaxbv-path.txt.
 let doaxbvPathURL = root.appendingPathComponent("private/doaxbv-path.txt")
-var doaxbvPath: String = (try? String(contentsOf: doaxbvPathURL, encoding: .utf8))?
-    .components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespaces) ?? ""
 
 // Merge into the current file on save. The game can update it while the launcher is open.
 func readSettings() -> [String: Any]? {
@@ -96,8 +79,38 @@ func jukeboxStatus() -> String {
         .filter { FileManager.default.fileExists(atPath: root.appendingPathComponent("jukebox/\($0)/tracks.txt").path) }
         .map { $0 == "doaxbv" ? "DOAX" : $0.uppercased() }
     return albums.isEmpty
-        ? "Import your DOA3, DOA4, DOAXBV or DOA Dimensions disc to add its soundtrack to the in-game Jukebox"
-        : "In the Jukebox: DOA2U, " + albums.joined(separator: ", ") + ". Import another disc to add its soundtrack"
+        ? "Import a DOA3, DOA4, DOAXBV, or Dimensions disc on the Game page to add its soundtrack"
+        : "In the Jukebox: DOA2U, " + albums.joined(separator: ", ") + ". Import more discs on the Game page"
+}
+
+func importedDiscsSummary() -> String {
+    let fm = FileManager.default
+    var imported: [String] = []
+    if fm.fileExists(atPath: root.appendingPathComponent("mods/doa1ps1-costumes/costumes/._doa1ps1_manifest.json").path) {
+        imported.append("DOA1")
+    }
+    if fm.fileExists(atPath: root.appendingPathComponent("mods/doa2hc-costumes/costumes/._doa2hc_manifest.json").path) {
+        imported.append("DOA2HC")
+    }
+    if fm.fileExists(atPath: root.appendingPathComponent("jukebox/doa3/tracks.txt").path)
+        || fm.fileExists(atPath: root.appendingPathComponent("mods/.doa3-costumes.json").path)
+        || fm.fileExists(atPath: root.appendingPathComponent("private/christie/christie.bin").path) {
+        imported.append("DOA3")
+    }
+    if fm.fileExists(atPath: root.appendingPathComponent("jukebox/doa4/tracks.txt").path)
+        || fm.fileExists(atPath: root.appendingPathComponent("private/doa4-voice-all/.import-complete").path)
+        || fm.fileExists(atPath: root.appendingPathComponent("mods/.doa4-costumes.json").path) {
+        imported.append("DOA4")
+    }
+    let hasDoaxbvPath = !((try? String(contentsOf: doaxbvPathURL, encoding: .utf8))?
+        .components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespaces) ?? "").isEmpty
+    if fm.fileExists(atPath: root.appendingPathComponent("jukebox/doaxbv/tracks.txt").path) || hasDoaxbvPath {
+        imported.append("DOAX")
+    }
+    if fm.fileExists(atPath: root.appendingPathComponent("jukebox/doad/tracks.txt").path) {
+        imported.append("DOAD")
+    }
+    return imported.isEmpty ? "Optional discs" : imported.joined(separator: ", ")
 }
 func installedVersion() -> String? {
     let url = root.appendingPathComponent("VERSION")
@@ -123,6 +136,25 @@ func isIsoExtension(_ path: String) -> Bool {
 func isCardImageExtension(_ path: String) -> Bool {
     let ext = (path as NSString).pathExtension.lowercased()
     return ext == "cci" || ext == "3ds"
+}
+
+func isDiscArchiveFile(_ path: String) -> Bool {
+    var isDir: ObjCBool = false
+    guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), !isDir.boolValue else { return false }
+    let name = (path as NSString).lastPathComponent.lowercased()
+    return name == "bgm.afs" || name == "snd.afs" || name == "datahdd.afs" || name == "datadvd.afs" || name == "bgm.ssw"
+}
+
+func normalizeDiscPick(_ path: String) -> String {
+    guard isDiscArchiveFile(path) else { return path }
+    let parent = (path as NSString).deletingLastPathComponent
+    if parent.isEmpty { return path }
+    if (path as NSString).lastPathComponent.lowercased() == "bgm.ssw",
+       (parent as NSString).lastPathComponent.lowercased() == "sound" {
+        let romfs = (parent as NSString).deletingLastPathComponent
+        return romfs.isEmpty ? parent : romfs
+    }
+    return parent
 }
 
 func intSetting(_ key: String, _ fallback: Int) -> Int {
@@ -306,12 +338,11 @@ final class LauncherView: NSView {
                   ["Off", "On"], boolSetting("vrr", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
     let surround = Row("Output", "5.1 plays the game's native surround mix", ["Stereo", "5.1"],
                        boolSetting("surround", false) ? 1 : 0, defaultIndex: 0, section: "Sound")
-    let hitVoices = Row("Hit Voices", "Imported DOA4 hit grunts and KO voices in offline fights",
+    let hitVoices = Row("Hit Voices", "Imported DOA4 hit grunts and KO voices in offline fights (import your DOA4 disc on the Game page)",
                         ["Off", "Quiet", "Normal", "Loud"], hitVoicesIndex(settings), defaultIndex: 2,
                         section: "DOA4 Hit Voices")
-    let importVoicesRow = Row("Import DOA4 Voices", "Choose your Dead or Alive 4 ISO; existing clip selections are kept", ["Choose ISO"], 0)
     let musicFolder = Row("Music Folder", "Open the user_music folder for your own MP3, WAV and FLAC songs; they appear in the Jukebox as USER",
-                          ["Open"], 0)
+                          ["Open"], 0, section: "Custom Music")
     let intro = Row("Intro Movies", "Skip jumps straight to the title screen at boot", ["Play", "Skip"],
                     boolSetting("skipIntro", false) ? 1 : 0, defaultIndex: 0, section: "Experience")
     let mainMenu = Row("Main Menu", "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row",
@@ -319,12 +350,9 @@ final class LauncherView: NSView {
     let playRow = Row("Start Game", "Saves your settings and launches the game (F5 or Cmd+Return from any page)", ["Launch"], 0)
     let gameRow = Row("Title", "Choose which Dead or Alive Ultimate game to launch", ["DOA2 Ultimate", "DOA1 Ultimate"],
                       stringSetting("game", "doa2u") == "doa1u" ? 1 : 0, defaultIndex: 0)
-    let christieRow = Row("Import DOA3 Christie", "Choose your Dead or Alive 3 ISO (Japan or Europe), plus an optional DOA4 ISO for slope throws",
-                          ["Choose ISO"], 0)
     let chooseGame = Row("Disc 2 ISO", "", ["Choose ISO"], 0)
-    let importDiscRow = Row("Import Disc", "Choose or drop a DOA3, DOA4, DOAXBV ISO or DOA Dimensions .cci to import music; also adds " +
-                            importDiscExtras,
-                            ["Choose ISO"], 0, defaultIndex: 0, section: "Custom Soundtracks")
+    let importDiscRow = Row("Import Disc", "Choose or drop a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, DOAXBV, or Dimensions disc to import its music and extras",
+                            ["Choose Disc"], 0)
     let updateRow = Row("Release Check", updaterAvailable ? "Choose Check to look for a newer release"
                         : "Updates are for the release ZIP; this is a source checkout", ["Check"], 0, section: "Release Updates")
     let checkAtStart = Row("Check at Startup", "Looks for a newer release automatically when the launcher opens", ["Off", "On"],
@@ -337,7 +365,6 @@ final class LauncherView: NSView {
                         ["Off", "On"], boolSetting("swimsuits", true) ? 1 : 0, defaultIndex: 1, isToggle: true)
     let startFavorite = Row("Start In Favorite", "Each fighter starts in her first favorite swimsuit (L3 + X / B)",
                             ["Off", "On"], boolSetting("swimsuit_start_favorite", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
-    let importCostumes = Row("Import Costumes", "", ["Choose Disc"], 0)
     let cpuCostumes = Row("CPU Costumes", "Random dresses CPU opponents in any unlocked costume; offline only", ["Default", "Random"],
                           boolSetting("randomCpuCostumes", false) ? 1 : 0, defaultIndex: 0)
     let dedication = Row("Dedication Card", "Tomonobu Itagaki memorial card before the Story Mode credits", ["Show", "Hide"],
@@ -353,16 +380,16 @@ final class LauncherView: NSView {
                              ["Open Editor"], 0)
 
     lazy var pages: [Page] = [
-        Page(name: "Game", info: "Starts the game, or builds it from your own Disc 2 ISO",
-             rows: [playRow, gameRow, chooseGame], hasDefaults: false),
+        Page(name: "Game", info: "Starts the game, builds it from your Disc 2 ISO, or imports optional DOA discs",
+             rows: [playRow, gameRow, chooseGame, importDiscRow], hasDefaults: false),
         Page(name: "Video", info: "Display, frame rate, anti-aliasing, post-processing, and aspect ratio settings",
              rows: [resolution, displayMode, screen, fps, msaa, smaa, sharpen, ao, lighting, uiUpscale, vrr], hasDefaults: true),
-        Page(name: "Audio", info: "Surround output and DOA4 hit voices",
-             rows: [surround, hitVoices, importVoicesRow], hasDefaults: true),
+        Page(name: "Audio", info: "Surround output and DOA4 hit voice volume",
+             rows: [surround, hitVoices], hasDefaults: true),
         Page(name: "Gameplay", info: "Boot behavior, unlocks, costumes, swimsuits, free camera, texture dumping, and keyboard port",
-             rows: [intro, mainMenu, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, importCostumes, textureDump, keyboardPort, keyBindingsRow, christieRow], hasDefaults: true),
+             rows: [intro, mainMenu, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort, keyBindingsRow], hasDefaults: true),
         Page(name: "Jukebox", info: jukeboxStatus(),
-             rows: [importDiscRow, musicFolder], hasDefaults: false),
+             rows: [musicFolder], hasDefaults: false),
         Page(name: "Updates", info: updaterAvailable ? "Checks GitHub for a newer release and installs it"
              : "Updates are for the release ZIP; this is a source checkout",
              rows: [updateRow, checkAtStart], hasDefaults: true),
@@ -384,7 +411,7 @@ final class LauncherView: NSView {
     var rowRects: [NSRect] = []
     var segRects: [[NSRect]] = []
 
-    enum TaskKind { case build, christie, soundtrack, costumes, voices }
+    enum TaskKind { case build, discImport }
     var buildProcess: Process?
     var taskKind: TaskKind = .build
     var optionalPlanProcess: Process?
@@ -410,6 +437,7 @@ final class LauncherView: NSView {
     var needsRebuild = isBuilt(for: stringSetting("game", "doa2u") == "doa1u" ? "doa1u" : "doa2u")
         && needsUpdateRebuild(for: stringSetting("game", "doa2u") == "doa1u" ? "doa1u" : "doa2u")
     var updateBuild = false
+    var importedDiscsSummaryText = importedDiscsSummary()
     var onPlay: () -> Void = {}
 
     // Native GameController polling (active only while the app is focused).
@@ -443,10 +471,7 @@ final class LauncherView: NSView {
         importDiscRow.action = { [weak self] in self?.chooseImportDisc() }
         updateRow.action = { [weak self] in self?.update(quiet: false) }
         playRow.action = { [weak self] in self?.startGame() }
-        christieRow.action = { [weak self] in self?.chooseChristie() }
         chooseGame.action = { [weak self] in self?.chooseGameDisc() }
-        importCostumes.action = { [weak self] in self?.chooseCostumes() }
-        importVoicesRow.action = { [weak self] in self?.chooseVoices() }
         keyBindingsRow.action = { [weak self] in self?.chooseKeyBindings() }
         musicFolder.action = { [weak self] in
             guard let self = self else { return }
@@ -455,7 +480,6 @@ final class LauncherView: NSView {
             NSWorkspace.shared.open(folder)
         }
         showGame()
-        showCostumes()
         registerForDraggedTypes([.fileURL])
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
         padTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.pollGamepads() }
@@ -468,8 +492,8 @@ final class LauncherView: NSView {
         !(doa1uSelected && m == LauncherView.jukeboxPage)
     }
     // Settings only DOA2U honours (runner.cpp) stay hidden while DOA1U is selected.
-    lazy var doa2uOnlyRows: [Row] = [displayMode, hitVoices, importVoicesRow, intro, mainMenu, unlock, cpuCostumes, dedication,
-                                     stageSelect, freeCamera, swimsuits, startFavorite, importCostumes, textureDump, christieRow]
+    lazy var doa2uOnlyRows: [Row] = [displayMode, hitVoices, intro, mainMenu, unlock, cpuCostumes, dedication,
+                                     stageSelect, freeCamera, swimsuits, startFavorite, textureDump, importDiscRow]
     func isRowVisible(_ r: Row) -> Bool {
         !doa1uSelected || !doa2uOnlyRows.contains { $0 === r }
     }
@@ -589,48 +613,6 @@ final class LauncherView: NSView {
         }
     }
 
-    func showCostumes() {
-        doaxbvPath = (try? String(contentsOf: doaxbvPathURL, encoding: .utf8))?
-            .components(separatedBy: .newlines).first?.trimmingCharacters(in: .whitespaces) ?? ""
-        importCostumes.info = doaxbvPath.isEmpty
-            ? "Choose a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, or DOAXBV disc for costumes or swimsuits"
-            : "Choose a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, or DOAXBV disc (DOAXBV: \((doaxbvPath as NSString).lastPathComponent))"
-    }
-
-    func chooseCostumes() {
-        guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
-        let panel = NSOpenPanel()
-        panel.message = "Choose a Dead or Alive (PlayStation), 2: Hardcore, 3, 4, or Xtreme Beach Volleyball disc image, or an extracted Xbox disc folder"
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        guard panel.runModal() == .OK, let path = panel.url?.path else { return }
-        let venv = root.appendingPathComponent("private/venv/bin/python3").path
-        let python = FileManager.default.isExecutableFile(atPath: venv) ? venv : "python3"
-        startTask("/usr/bin/env", [python, root.appendingPathComponent("tools/optional_discs.py").path, "--import-costumes", path],
-                  kind: .costumes)
-    }
-
-    func chooseVoices() {
-        guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
-        guard let iso = chooseISO("Import voices from your Dead or Alive 4 ISO") else { return }
-        startVoiceImport(iso)
-    }
-
-    func startVoiceImport(_ iso: String) {
-        guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
-        let venv = root.appendingPathComponent("private/venv/bin/python3").path
-        let python = FileManager.default.isExecutableFile(atPath: venv) ? venv : "python3"
-        startTask("/usr/bin/env", [python, root.appendingPathComponent("tools/import_doa4_voices.py").path, iso],
-                  kind: .voices)
-        guard buildProcess != nil else { return }
-        tab = LauncherView.audioPage
-        inPage = true
-        row = 2
-        scrollPx = 0
-        needsDisplay = true
-    }
-
     func chooseKeyBindings() {
         let dialog = KeyBindingsDialog()
         if dialog.run() {
@@ -652,7 +634,7 @@ final class LauncherView: NSView {
         } else if !built && doa1uSelected {
             pages[LauncherView.gamePage].info = "DOA1 Ultimate is not built yet: choose or drop your Disc 2 ISO"
         } else {
-            pages[LauncherView.gamePage].info = "Starts the game, or builds it from your own Disc 2 ISO"
+            pages[LauncherView.gamePage].info = "Starts the game, builds it from your Disc 2 ISO, or imports optional DOA discs"
         }
     }
 
@@ -683,38 +665,15 @@ final class LauncherView: NSView {
         return panel.runModal() == .OK ? panel.url?.path : nil
     }
 
-    func chooseChristie() {
-        guard built else { notice = "Build the game first, then import Christie"; return }
-        guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
-        guard let doa3 = chooseISO("Import Christie from your Dead or Alive 3 ISO (Japan or Europe)") else { return }
-        let prompt = NSAlert()
-        prompt.messageText = "Also choose a Dead or Alive 4 ISO to add Christie's slope throws?"
-        prompt.informativeText = "Choose No to import from DOA3 only."
-        prompt.addButton(withTitle: "Yes")
-        prompt.addButton(withTitle: "No")
-        prompt.addButton(withTitle: "Cancel")
-        var args = [root.appendingPathComponent("tools/import_christie.py").path, doa3]
-        switch prompt.runModal() {
-        case .alertFirstButtonReturn:
-            guard let doa4 = chooseISO("Choose your Dead or Alive 4 ISO for Christie's slope throws") else { return }
-            args += ["--doa4", doa4]
-        case .alertSecondButtonReturn: break
-        default: return
-        }
-        let venv = root.appendingPathComponent("private/venv/bin/python3").path
-        let python = FileManager.default.isExecutableFile(atPath: venv) ? venv : "python3"
-        startTask("/usr/bin/env", [python] + args, kind: .christie)
-    }
-
     func chooseImportDisc() {
         guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
         let panel = NSOpenPanel()
-        panel.message = "Choose a Dead or Alive 3, 4, Xtreme Beach Volleyball or Dimensions disc image or extracted folder"
+        panel.message = "Choose a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc image or extracted folder"
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         guard panel.runModal() == .OK, let path = panel.url?.path else { return }
-        detectAndImportDisc(path, fallbackToBuild: false)
+        detectAndImportDisc(normalizeDiscPick(path), fallbackToBuild: false)
     }
 
     func detectAndImportDisc(_ path: String, fallbackToBuild: Bool) {
@@ -752,7 +711,7 @@ final class LauncherView: NSView {
                 return
             }
             switch lastLine {
-            case "doa3", "doa4", "doaxbv", "doad":
+            case "doa3", "doa4", "doaxbv", "doad", "playstation":
                 if self.doa1uSelected {
                     self.notice = "Soundtrack and costume imports are for DOA2 Ultimate; switch Title to DOA2 Ultimate first"
                 } else {
@@ -760,27 +719,33 @@ final class LauncherView: NSView {
                 }
             case "doa2u" where fallbackToBuild:
                 self.useGame(path)
+            case "doa2u":
+                var isDir: ObjCBool = false
+                let isFolder = FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+                self.notice = isFolder
+                    ? "That is a Disc 2 folder; choose your Disc 2 .iso or .xiso on the Game page to build."
+                    : "That is your Disc 2 ISO; choose Disc 2 ISO above to build the game."
             default:
                 if isCardImageExtension(path) {
                     self.notice = "Choose a decrypted Dead or Alive Dimensions .cci or .3ds image to import."
                 } else if fallbackToBuild {
-                    self.notice = "\(name) is not Disc 2 or a Dead or Alive 3, 4, Xtreme Beach Volleyball or Dimensions disc."
+                    self.notice = "\(name) is not Disc 2 or a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc."
                 } else {
-                    self.notice = "Choose a Dead or Alive 3, 4, Xtreme Beach Volleyball or Dimensions disc to import."
+                    self.notice = "Choose a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc to import."
                 }
             }
         }
     }
 
     func startDiscImport(_ path: String) {
-        tab = LauncherView.jukeboxPage
+        tab = LauncherView.gamePage
         inPage = true
-        row = 0
-        scrollPx = 0
+        row = rows.firstIndex { $0 === importDiscRow } ?? 3
+        clampScroll()
         let venv = root.appendingPathComponent("private/venv/bin/python3").path
         let python = FileManager.default.isExecutableFile(atPath: venv) ? venv : "python3"
-        startTask("/usr/bin/env", [python, root.appendingPathComponent("tools/import_soundtrack.py").path, path],
-                  kind: .soundtrack)
+        startTask("/usr/bin/env", [python, root.appendingPathComponent("tools/import_soundtrack.py").path, "--refresh", path],
+                  kind: .discImport)
     }
 
     func useGame(_ path: String) {
@@ -811,7 +776,9 @@ final class LauncherView: NSView {
         let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self],
                                                          options: [.urlReadingFileURLsOnly: true]) as? [URL]
         guard let url = urls?.first else { return false }
-        detectAndImportDisc(url.path, fallbackToBuild: true)
+        let rawPath = url.path
+        let normalized = normalizeDiscPick(rawPath)
+        detectAndImportDisc(normalized, fallbackToBuild: normalized == rawPath)
         needsDisplay = true
         return true
     }
@@ -844,16 +811,14 @@ final class LauncherView: NSView {
         taskKind = .build
         updateBuild = false
         if kind == .build { showGame() }
-        notice = kind == .christie ? "Christie import cancelled"
-            : kind == .costumes ? "Costume import cancelled"
-            : kind == .soundtrack ? "Disc import cancelled"
-            : kind == .voices ? "Voice import cancelled"
-            : "Build cancelled"
+        notice = kind == .discImport ? "Disc import cancelled" : "Build cancelled"
         // The stopped task may already have saved Hit Voices On over the player's Off.
         if hitVoicesEditedDuringTask && hitVoices.index == 0, let error = saveHitVoicesOff() {
             notice = (notice ?? "") + ", but " + error
         }
-        if kind == .soundtrack || kind == .costumes { syncSavedDiscSources(); showCostumes() }
+        if kind == .discImport { syncSavedDiscSources() }
+        pages[LauncherView.jukeboxPage].info = jukeboxStatus()
+        importedDiscsSummaryText = importedDiscsSummary()
         needsDisplay = true
     }
 
@@ -989,11 +954,7 @@ final class LauncherView: NSView {
     }
 
     func startTask(_ executable: String, _ args: [String], kind: TaskKind) {
-        let logURL = kind == .christie ? root.appendingPathComponent("private/christie-import.log")
-            : kind == .costumes ? root.appendingPathComponent("private/costume-import.log")
-            : kind == .soundtrack ? root.appendingPathComponent("private/import.log")
-            : kind == .voices ? root.appendingPathComponent("private/voice-import.log")
-            : buildLogURL
+        let logURL = kind == .discImport ? root.appendingPathComponent("private/import.log") : buildLogURL
         let manager = FileManager.default
         try? manager.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         guard manager.createFile(atPath: logURL.path, contents: nil),
@@ -1014,11 +975,7 @@ final class LauncherView: NSView {
             DispatchQueue.main.async { self?.taskFinished(finished, status: status, exited: exited) }
         }
         do { try process.run() } catch {
-            notice = (kind == .christie ? "Cannot start Christie import: "
-                : kind == .costumes ? "Cannot start costume import: "
-                : kind == .soundtrack ? "Cannot start import: "
-                : kind == .voices ? "Cannot start voice import: "
-                : "Cannot start the build: ") + error.localizedDescription
+            notice = (kind == .discImport ? "Cannot start import: " : "Cannot start the build: ") + error.localizedDescription
             return
         }
         taskKind = kind
@@ -1030,10 +987,7 @@ final class LauncherView: NSView {
         stopDeadline = .distantPast
         buildStart = Date()
         if kind != .build {
-            taskProgress = kind == .christie ? "Importing Christie..."
-                : kind == .costumes ? "Importing costumes..."
-                : kind == .soundtrack ? "Importing disc..."
-                : "Importing DOA4 hit voices..."
+            taskProgress = "Importing disc..."
             notice = nil
             needsDisplay = true
             return
@@ -1070,33 +1024,12 @@ final class LauncherView: NSView {
         taskProgress = nil
         let kind = taskKind
         taskKind = .build
-        if kind == .christie {
-            notice = exited && status == 0
-                ? "Christie imported. Pick her at the end of the second row on Character Select"
-                : "Christie import failed; see private/christie-import.log"
-            needsDisplay = true
-            return
-        }
-        if kind == .costumes {
+        if kind == .discImport {
             syncSavedDiscSources()
-            showCostumes()
-            let logURL = root.appendingPathComponent("private/costume-import.log")
-            let tail = logTail(logURL)
-            if exited && status == 0 {
-                notice = tail.isEmpty ? "Costumes imported." : tail
-            } else {
-                notice = "Costume import failed" + (tail.isEmpty ? "" : ": " + tail) + " (see private/costume-import.log)"
-            }
-            needsDisplay = true
-            return
-        }
-        if kind == .soundtrack {
-            syncSavedDiscSources()
-            showCostumes()
             pages[LauncherView.jukeboxPage].info = jukeboxStatus()
+            importedDiscsSummaryText = importedDiscsSummary()
             if exited && status == 0 {
                 let logURL = root.appendingPathComponent("private/import.log")
-                let tail = logTail(logURL)
                 let logText = (try? String(contentsOf: logURL, encoding: .utf8)) ?? ""
                 let lines = logText.split(whereSeparator: \.isNewline)
                     .map { String($0).trimmingCharacters(in: .whitespaces) }
@@ -1112,12 +1045,36 @@ final class LauncherView: NSView {
                         voiceSaveNotice = "Voices imported, but " + error
                     }
                 }
+                let doaxSuitsOnly = lines.last(where: { $0.hasPrefix("DOAXBV swimsuits disc set to ") })
+                let doa3Status = lines.last(where: {
+                    $0.hasPrefix("DOA3 soundtrack imported; restart the game") ||
+                    $0.hasPrefix("DOA3 soundtrack imported; build the game")
+                })
                 let doa4Status = lines.last(where: {
                     $0.hasPrefix("DOA4 soundtrack imported; restart the game") ||
                     $0.hasPrefix("DOA4 soundtrack imported; build the game")
                 })
-                if logText.contains("Warning: DOA3 costumes") {
-                    notice = "Soundtrack imported, but DOA3 costumes failed; see private/import.log"
+                let christieRegionNote = lines.contains("Note: playable Christie requires a DOA3 Japan (3.1) or Europe (3.2) disc.")
+                if let doaxSuitsOnly = doaxSuitsOnly {
+                    notice = doaxSuitsOnly
+                } else if let playstation = lines.last(where: { $0.hasSuffix("costumes imported. Open Character Select to wear them.") }) {
+                    notice = playstation
+                } else if logText.contains("Warning: DOA4 soundtrack and hit voices need FFmpeg") {
+                    var failed: [String] = []
+                    if lines.contains(where: { $0.contains("Warning: DOA4 costumes") }) { failed.append("costumes") }
+                    if lines.contains(where: { $0.contains("Warning: DOA4 slope throws") }) { failed.append("slope throws") }
+                    notice = failed.isEmpty
+                        ? "DOA4 extras imported, but soundtrack and hit voices need FFmpeg; see private/import.log"
+                        : "DOA4 " + failed.joined(separator: " and ") + " failed, and soundtrack/voices need FFmpeg; see private/import.log"
+                } else if lines.contains(where: { $0.contains("Warning: DOA3") }) {
+                    var failed: [String] = []
+                    if lines.contains(where: { $0.contains("Warning: DOA3 Christie") || $0.contains("Warning: DOA3 costumes and Christie") }) { failed.append("Christie") }
+                    if lines.contains(where: { $0.contains("Warning: DOA3 costumes") }) { failed.append("costumes") }
+                    var message = failed.isEmpty
+                        ? "Soundtrack imported, but a DOA3 extra failed; see private/import.log"
+                        : "Soundtrack imported, but DOA3 " + failed.joined(separator: " and ") + " failed; see private/import.log"
+                    if let doa3Status = doa3Status { message += ". " + doa3Status }
+                    notice = message
                 } else if logText.contains("Warning: DOAXBV disc path could not be saved") {
                     notice = "Soundtrack imported, but the DOAXBV swimsuit disc path could not be saved; see private/import.log"
                 } else if logText.contains("DOAXBV soundtrack imported (music only)") {
@@ -1132,41 +1089,33 @@ final class LauncherView: NSView {
                         : "Soundtrack imported, but DOA4 " + failed.joined(separator: " and ") + " failed; see private/import.log"
                     if let doa4Status = doa4Status { message += ". " + doa4Status }
                     notice = message
-                } else if tail.hasPrefix("DOA3 soundtrack") {
-                    notice = tail
+                } else if logText.contains("DOA3 soundtrack, costumes, and playable Christie imported.") {
+                    notice = "DOA3 imported with soundtrack, costumes, and playable Christie"
+                } else if let doa3Status = doa3Status {
+                    notice = christieRegionNote ? doa3Status + " (Christie needs DOA3 Japan 3.1/Europe 3.2)" : doa3Status
+                } else if logText.contains("Playable Christie imported.") {
+                    notice = "DOA3 soundtrack and playable Christie imported"
+                } else if logText.contains("DOA3 soundtrack and costumes imported.") {
+                    notice = christieRegionNote
+                        ? "DOA3 soundtrack and costumes imported (Christie needs DOA3 Japan 3.1/Europe 3.2)"
+                        : "DOA3 soundtrack and costumes imported. Open JUKEBOX or Character Select"
+                } else if christieRegionNote {
+                    notice = "DOA3 imported (Christie needs DOA3 Japan 3.1/Europe 3.2)"
                 } else if let doa4Status = doa4Status {
                     notice = doa4Status
                 } else {
                     var extras: [String] = []
-                    if voicesImported { extras.append("hit voices") }
+                    if voicesImported || logText.contains("DOA4 hit voices refreshed.") { extras.append("hit voices") }
                     if logText.contains("DOA4 costumes imported.") { extras.append("costumes") }
                     if logText.contains("Christie DOA4 slope throws imported.") { extras.append("slope throws") }
                     notice = extras.isEmpty
-                        ? "Soundtrack imported. Open the Jukebox in-game to play it"
-                        : "DOA4 soundtrack imported with " + extras.joined(separator: ", ") + ". Open the Jukebox in-game to play it"
+                        ? "Disc imported. Open the Jukebox in-game to play it"
+                        : "DOA4 soundtrack imported with " + extras.joined(separator: ", ")
                 }
                 if let voiceSaveNotice = voiceSaveNotice { notice = voiceSaveNotice }
             } else {
                 let tail = logTail(root.appendingPathComponent("private/import.log"))
                 notice = "Import failed" + (tail.isEmpty ? "" : ": " + tail) + " (see private/import.log)"
-            }
-            needsDisplay = true
-            return
-        }
-        if kind == .voices {
-            if exited && status == 0 {
-                if hitVoices.index == 0 && !hitVoicesEditedDuringTask {
-                    hitVoices.index = hitVoices.defaultIndex
-                    saveSettings()
-                    notice = "Voices imported. Hit Voices is on; adjust its volume on the Audio page"
-                } else if hitVoices.index == 0, let error = saveHitVoicesOff() {
-                    notice = "Voices imported, but " + error
-                } else {
-                    notice = "Voices imported. Existing clip selections are kept"
-                }
-            } else {
-                let tail = logTail(root.appendingPathComponent("private/voice-import.log"))
-                notice = "Voice import failed" + (tail.isEmpty ? "" : ": " + tail) + " (see private/voice-import.log)"
             }
             needsDisplay = true
             return
@@ -1178,8 +1127,8 @@ final class LauncherView: NSView {
             needsRebuild = built && (hadNeedsRebuild || needsUpdateRebuild(for: selectedGame))
         }
         pages[LauncherView.jukeboxPage].info = jukeboxStatus()
+        importedDiscsSummaryText = importedDiscsSummary()
         showGame()
-        showCostumes()
         var saveError: String?
         if exited && status == 0 {
             if let data = try? Data(contentsOf: settingsURL),
@@ -1238,10 +1187,7 @@ final class LauncherView: NSView {
         guard buildProcess != nil else { return false }
         if Date() < stopDeadline { stopBuild(); return false }
         stopDeadline = Date().addingTimeInterval(4)
-        notice = taskKind == .christie ? "Quit again or click Cancel to stop importing Christie"
-            : taskKind == .costumes ? "Quit again or click Cancel to stop importing costumes"
-            : taskKind == .soundtrack ? "Quit again to stop the import"
-            : taskKind == .voices ? "Quit again or click Cancel to stop importing voices"
+        notice = taskKind == .discImport ? "Quit again or click Cancel to stop importing the disc"
             : "A build is running. Quit again (or click Cancel) to stop it"
         needsDisplay = true
         return true
@@ -1614,6 +1560,7 @@ final class LauncherView: NSView {
 
     func rowDetail(_ r: Row) -> String? {
         if r === chooseGame { return gameSource.isEmpty ? "No ISO selected" : (gameSource as NSString).lastPathComponent }
+        if r === importDiscRow { return importedDiscsSummaryText }
         if r === updateRow {
             if let p = pending { return "v\(p) available" }
             return updaterAvailable ? "Up to date" : "Source checkout"

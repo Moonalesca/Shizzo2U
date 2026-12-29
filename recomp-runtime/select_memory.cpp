@@ -441,7 +441,8 @@ void cycle_costume()
     if (!selected && (up ? *group >= before : *group <= before) &&
         costume_select::enter(slot, kernel_arg(1), record, side, keep ? before : *group, keep ? beforeVar : 0u)) {
         if (keep) {
-            *group = before;
+            /* Without suits, enter() has set the group of the costume it shows. */
+            if (costume_select::hasSuits(slot)) *group = before;
             changed = 0;
         }
         if (changed == 0u) refresh_preview_camera(slot);

@@ -47,26 +47,26 @@ and the build starts automatically. The launcher shows progress, keeps the
 full output in private/build.log, and asks twice before it stops a build.
 The launcher compiles on first use with the Xcode command line tools.
 
-Choose IMPORT DISC on the JUKEBOX page or drop a DOA3, DOA4 or DOAXBV
-ISO or decrypted Dimensions .cci onto the launcher to add music. A DOA3
-disc also adds costumes and a DOA4 disc also imports its hit voices;
-AUDIO > IMPORT DOA4 VOICES imports hit voices on their own. The game
-installs NumPy in private/venv automatically when a costume import needs
-it. Keep your disc accessible and connect to the internet for the first
-import. See private/import.log for Jukebox details.
+Choose GAME > IMPORT DISC or drop a DOA3, DOA4, DOAXBV, or decrypted
+Dimensions disc image or folder onto the launcher to import soundtracks and
+extras. A DOA3 disc also adds costumes and playable Christie (Japan 3.1 /
+Europe 3.2), a DOA4 disc also imports hit voices, costumes and Christie's
+slope throws, and a DOAXBV disc sets up swimsuits. The game installs NumPy and
+Pillow in private/venv automatically when a costume import needs them. Keep
+your disc accessible and connect to the internet for the first import. See
+private/import.log for details.
 
-Play: ./launcher.sh opens a menu mirroring the Windows launcher:
-DOA2 Ultimate or DOA1 Ultimate under Title on GAME; resolution, display
-mode, VRR, aspect ratio, frame rate, MSAA, SMAA,
-sharpening, ambient occlusion and lighting on VIDEO; stereo or 5.1, Hit
-Voices and Import DOA4 Voices on AUDIO; intro skip, unlocks, CPU costumes,
-dedication card, Stage Select layout, free camera, swimsuits, Import Costumes, texture dump,
-keyboard player, Key Bindings and Import DOA3 Christie on GAMEPLAY; and
-Import Disc and Music Folder on JUKEBOX. Disc images can also be dropped on
-the window: Disc 2 builds the game, and DOA3, DOA4, DOAXBV or Dimensions
-images import their soundtracks (DOA4 also imports its hit voices). Choose
-START GAME on the GAME page. Settings that apply only to DOA2 Ultimate are
-hidden while DOA1 Ultimate is selected.
+Play: ./launcher.sh opens a menu mirroring the Windows launcher: Start Game,
+DOA2 Ultimate or DOA1 Ultimate under Title, Disc 2 ISO and Import Disc on GAME;
+resolution, display mode, VRR, aspect ratio, frame rate, MSAA, SMAA,
+sharpening, ambient occlusion and lighting on VIDEO; stereo or 5.1 and Hit
+Voices on AUDIO; intro skip, unlocks, CPU costumes, dedication card, Stage
+Select layout, free camera, swimsuits, texture dump, keyboard player and Key
+Bindings on GAMEPLAY; and Music Folder on JUKEBOX. Disc images or folders can
+also be dropped on the window: Disc 2 builds the game, and DOA3, DOA4, DOAXBV
+or Dimensions discs import their soundtracks and extras. Choose START GAME on
+the GAME page. Settings that apply only to DOA2 Ultimate are hidden while DOA1
+Ultimate is selected.
 Arrow keys move and change values, Q and E switch pages, Return or Space
 selects and Esc goes back; the mouse works too. It saves the choices and
 starts the chosen game.

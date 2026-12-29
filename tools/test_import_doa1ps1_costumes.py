@@ -362,7 +362,7 @@ class ImportTests(unittest.TestCase):
         (folder / "00.cat").write_bytes(b"theirs")
         self.run_import(only=["kas13"])
         self.assertEqual((folder / "00.cat").read_bytes(), b"theirs")
-        self.assertEqual(importer.installed(self.mod, importer.MANIFEST_REL), {"kas13": "costumes/05/01"})
+        self.assertEqual(importer.installed(self.mod, importer.MANIFEST_REL, {"kas13"}), {"kas13": "costumes/05/01"})
 
     def test_a_failed_conversion_changes_nothing(self):
         self.run_import(only=["kas13"])

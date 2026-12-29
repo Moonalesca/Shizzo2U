@@ -509,7 +509,8 @@ static void build_follow_cache(RecompCostumeAsset *a, RecompCostumePart *p,
 
 static void skin_part(RecompCostumeAsset *a, RecompCostumePart *p,
     const float bank[RECOMP_COSTUME_DOAX_BONES][16], const float *soft_offset,
-    const NeckCarriage *carriage, const float hand_weights[2])
+    const NeckCarriage *carriage, const float hand_weights[2],
+    const RecompCostumeHandBind *hand_bind, const float *hand_delta)
 {
     RecompD3dVertexLayout layout;
     if (!recomp_d3d_fvf_layout(p->fvf, &layout)) { p->vertex_count = 0; return; }
@@ -550,7 +551,15 @@ static void skin_part(RecompCostumeAsset *a, RecompCostumePart *p,
         const uint8_t *src = p->vertices + (size_t)v * p->stride;
         float pos[3], nrm[3] = {0, 0, 0}, uv[2] = {0, 0}, wt[RECOMP_COSTUME_MAX_WORLDS] = {1, 0, 0, 0};
         memcpy(pos, src, 12);
-        if (p->fist) {
+        if (hand_bind && hand_delta) {
+            const RecompCostumeHandBind *hb = &hand_bind[v];
+            for (unsigned j = 0u; j < RECOMP_COSTUME_HAND_K; ++j) {
+                const float w = hb->w[j];
+                if (w == 0.0f) break;
+                const float *d = hand_delta + 3u * hb->idx[j];
+                for (unsigned c = 0u; c < 3u; ++c) pos[c] += w * d[c];
+            }
+        } else if (p->fist) {
             for (unsigned c = 0; c < 3; ++c)
                 pos[c] += hand_weights[0] * p->fist[3u * v + c] + hand_weights[1] * p->flat[3u * v + c];
         }
@@ -1100,11 +1109,237 @@ static void move_skirts(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
     for (uint32_t i = 0; i < a->part_count && i < 256u; ++i) if (moved[i]) moved_normals(pose, &a->parts[i]);
 }
 
+static bool hand_vertex_morphed(const RecompCostumePart *p, uint32_t v)
+{
+    const float *fi = p->fist + 3u * v;
+    const float *fl = p->flat + 3u * v;
+    return fi[0] != 0.0f || fi[1] != 0.0f || fi[2] != 0.0f ||
+           fl[0] != 0.0f || fl[1] != 0.0f || fl[2] != 0.0f;
+}
+
+static void free_hand_map(RecompCostumeHandMap *hm)
+{
+    free(hm->part_offsets);
+    free(hm->binds);
+    memset(hm, 0, sizeof *hm);
+}
+
+static RecompCostumeHandBind fit_hand_vertex(const float pos[3], const float *rest, uint32_t count)
+{
+    RecompCostumeHandBind bind;
+    memset(&bind, 0, sizeof bind);
+    float best_d2[RECOMP_COSTUME_HAND_K];
+    uint16_t best_idx[RECOMP_COSTUME_HAND_K];
+    unsigned found = 0u;
+    for (unsigned k = 0u; k < RECOMP_COSTUME_HAND_K; ++k) {
+        best_d2[k] = INFINITY;
+        best_idx[k] = 0u;
+    }
+    for (uint32_t m = 0u; m < count; ++m) {
+        const float *r = rest + 3u * m;
+        const float dx = pos[0] - r[0], dy = pos[1] - r[1], dz = pos[2] - r[2];
+        const float d2 = dx * dx + dy * dy + dz * dz;
+        if (!isfinite(d2)) continue;
+        if (found == RECOMP_COSTUME_HAND_K && d2 >= best_d2[RECOMP_COSTUME_HAND_K - 1u]) continue;
+        unsigned slot = found < RECOMP_COSTUME_HAND_K ? found++ : RECOMP_COSTUME_HAND_K - 1u;
+        while (slot > 0u && d2 < best_d2[slot - 1u]) {
+            best_d2[slot] = best_d2[slot - 1u];
+            best_idx[slot] = best_idx[slot - 1u];
+            --slot;
+        }
+        best_d2[slot] = d2;
+        best_idx[slot] = (uint16_t)m;
+    }
+    if (found == 0u) return bind;
+    const float d0 = sqrtf(best_d2[0]);
+    /* Exact bare-hand match (< 0.5 mm): 1-NN preserves every DOA2U pose exactly. */
+    if (d0 < 0.0005f) {
+        bind.idx[0] = best_idx[0];
+        bind.w[0] = 1.0f;
+        return bind;
+    }
+    /* Close gloved hand (0.5..12 mm): inverse-distance K-NN within a 3 mm band so
+       adjacent fingers never blend together, gated smoothly to 0 past bulky pads
+       (e.g. Hitomi's padded karate back-of-hand). */
+    if (!(d0 < 0.012f)) return bind;
+    const float gate = clamp01((0.012f - d0) / (0.012f - 0.004f));
+    float sum = 0.0f;
+    unsigned out_n = 0u;
+    for (unsigned j = 0u; j < found; ++j) {
+        const float dj = sqrtf(best_d2[j]);
+        if (dj > d0 + 0.003f) break;
+        const float w = 1.0f / (dj + 0.0005f);
+        bind.idx[out_n] = best_idx[j];
+        bind.w[out_n] = w;
+        sum += w;
+        ++out_n;
+    }
+    if (sum > 0.0f) {
+        const float scale = gate / sum;
+        for (unsigned j = 0u; j < out_n; ++j) bind.w[j] *= scale;
+    }
+    return bind;
+}
+
+static bool hand_bind_strong(const RecompCostumeHandBind *b)
+{
+    float total = 0.0f;
+    for (unsigned j = 0u; j < RECOMP_COSTUME_HAND_K; ++j) total += b->w[j];
+    return total >= 0.5f;
+}
+
+/* Reject swap-mesh hand channels (such as DOA1U imports) that merge several
+   discrete hand variants and hide inactive ones collapsed at a single wrist
+   point; switching variants would pull mapped fingertips into the wrist.
+   Three Misra-Gries candidate slots guarantee detecting any coordinate at or
+   above exact one-third frequency (exact * 3 >= count). */
+static bool rest_cloud_collapsed(const float *rest, uint32_t count)
+{
+    if (count < 16u) return false;
+    enum { CANDS = 3u };
+    float cand[CANDS][3] = {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    uint32_t votes[CANDS] = {0u, 0u, 0u};
+    for (uint32_t m = 0u; m < count; ++m) {
+        const float *r = rest + 3u * m;
+        unsigned free_slot = CANDS;
+        bool matched = false;
+        for (unsigned k = 0u; k < CANDS; ++k) {
+            if (votes[k] > 0u && r[0] == cand[k][0] && r[1] == cand[k][1] && r[2] == cand[k][2]) {
+                ++votes[k];
+                matched = true;
+                break;
+            }
+            if (votes[k] == 0u && free_slot == CANDS) free_slot = k;
+        }
+        if (matched) continue;
+        if (free_slot < CANDS) {
+            memcpy(cand[free_slot], r, sizeof cand[free_slot]);
+            votes[free_slot] = 1u;
+        } else {
+            for (unsigned k = 0u; k < CANDS; ++k) --votes[k];
+        }
+    }
+    for (unsigned k = 0u; k < CANDS; ++k) {
+        if (votes[k] == 0u) continue;
+        uint32_t exact = 0u;
+        for (uint32_t m = 0u; m < count; ++m) {
+            const float *r = rest + 3u * m;
+            if (r[0] == cand[k][0] && r[1] == cand[k][1] && r[2] == cand[k][2]) ++exact;
+        }
+        if ((uint64_t)exact * 3u >= (uint64_t)count) return true;
+    }
+    return false;
+}
+
+static bool ensure_hand_map(RecompCostumeHandMap *hm, const RecompCostumeAsset *a,
+    unsigned hand_idx, const RecompCostumeHandMorph *morph)
+{
+    if (!morph || morph->count == 0u || morph->count > UINT16_MAX || !morph->rest || !morph->delta)
+        return false;
+    if (hm->built && hm->asset_serial == a->serial && hm->asset == a &&
+        hm->asset_part_count == a->part_count && hm->source_key == morph->source_key &&
+        hm->source_count == morph->count)
+        return hm->usable;
+
+    free_hand_map(hm);
+    hm->asset_serial = a->serial;
+    hm->asset = a;
+    hm->asset_part_count = a->part_count;
+    hm->source_key = morph->source_key;
+    hm->source_count = morph->count;
+
+    if (rest_cloud_collapsed(morph->rest, morph->count)) {
+        hm->built = true;
+        return false;
+    }
+
+    uint32_t total_verts = 0u;
+    uint32_t ref_part_idx = UINT32_MAX;
+    uint32_t ref_max_verts = 0u;
+    for (uint32_t i = 0u; i < a->part_count; ++i) {
+        const RecompCostumePart *p = &a->parts[i];
+        if (!p->fist || !p->flat || !p->vertex_count || !p->vertices || p->stride < 12u) continue;
+        if ((p->hand_bone == 11u ? 1u : 0u) != hand_idx) continue;
+        if (p->vertex_count > UINT32_MAX - total_verts) {
+            hm->built = true;
+            return false;
+        }
+        total_verts += p->vertex_count;
+        if (p->vertex_count > ref_max_verts) {
+            ref_max_verts = p->vertex_count;
+            ref_part_idx = i;
+        }
+    }
+    if (total_verts == 0u || ref_part_idx == UINT32_MAX) {
+        hm->built = true;
+        return false;
+    }
+
+    hm->part_offsets = malloc((size_t)a->part_count * sizeof *hm->part_offsets);
+    hm->binds = calloc(total_verts, sizeof *hm->binds);
+    if (!hm->part_offsets || !hm->binds) {
+        free_hand_map(hm);
+        return false;
+    }
+    uint32_t cursor = 0u;
+    for (uint32_t i = 0u; i < a->part_count; ++i) {
+        const RecompCostumePart *p = &a->parts[i];
+        if (p->fist && p->flat && p->vertex_count && p->vertices && p->stride >= 12u &&
+            (p->hand_bone == 11u ? 1u : 0u) == hand_idx) {
+            hm->part_offsets[i] = cursor;
+            cursor += p->vertex_count;
+        } else {
+            hm->part_offsets[i] = UINT32_MAX;
+        }
+    }
+
+    /* Fit the largest hand part first so sibling material slices sharing the
+       same vertex prefix reuse its correspondence in O(1). */
+    uint32_t morphed_total = 0u, matched_total = 0u;
+    const RecompCostumePart *ref_part = &a->parts[ref_part_idx];
+    const uint32_t ref_off = hm->part_offsets[ref_part_idx];
+    for (uint32_t v = 0u; v < ref_part->vertex_count; ++v) {
+        if (!hand_vertex_morphed(ref_part, v)) continue;
+        ++morphed_total;
+        float pos[3];
+        memcpy(pos, ref_part->vertices + (size_t)v * ref_part->stride, sizeof pos);
+        hm->binds[ref_off + v] = fit_hand_vertex(pos, morph->rest, morph->count);
+        if (hand_bind_strong(&hm->binds[ref_off + v])) ++matched_total;
+    }
+    for (uint32_t i = 0u; i < a->part_count; ++i) {
+        if (i == ref_part_idx || hm->part_offsets[i] == UINT32_MAX) continue;
+        const RecompCostumePart *p = &a->parts[i];
+        const uint32_t off = hm->part_offsets[i];
+        for (uint32_t v = 0u; v < p->vertex_count; ++v) {
+            if (!hand_vertex_morphed(p, v)) continue;
+            const uint8_t *src = p->vertices + (size_t)v * p->stride;
+            if (v < ref_part->vertex_count &&
+                hand_vertex_morphed(ref_part, v) &&
+                memcmp(src, ref_part->vertices + (size_t)v * ref_part->stride, 12u) == 0) {
+                hm->binds[off + v] = hm->binds[ref_off + v];
+                continue;
+            }
+            ++morphed_total;
+            float pos[3];
+            memcpy(pos, src, sizeof pos);
+            hm->binds[off + v] = fit_hand_vertex(pos, morph->rest, morph->count);
+            if (hand_bind_strong(&hm->binds[off + v])) ++matched_total;
+        }
+    }
+    hm->built = true;
+    /* Require at least 75% of morphed vertices to have strong (>= 0.5) transfer
+       weight so poorly aligned imported hand meshes fall back to fist/flat. */
+    hm->usable = morphed_total > 0u &&
+        (uint64_t)matched_total * 4u >= (uint64_t)morphed_total * 3u;
+    return hm->usable;
+}
+
 void recomp_costume_pose_reset(RecompCostumeFighterPose *pose)
 {
     free(pose->soft_state);
     pose->soft_state = NULL;
     pose->history_count = 0u;
+    for (unsigned h = 0u; h < 2u; ++h) free_hand_map(&pose->hand_map[h]);
 }
 
 void recomp_costume_pose_free(RecompCostumeFighterPose *pose)
@@ -1125,7 +1360,8 @@ void recomp_costume_pose_free(RecompCostumeFighterPose *pose)
 void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
     const float game_bones[RECOMP_COSTUME_DOAX_BONES][16], uint32_t present,
     bool keep_head, bool keep_native_hands,
-    const float hand_fist[2], const float hand_flat[2])
+    const float hand_fist[2], const float hand_flat[2],
+    const RecompCostumeHandMorph hand_morph[2])
 {
     float bank[RECOMP_COSTUME_DOAX_BONES][16];
     doax_bank(a, game_bones, bank);
@@ -1136,6 +1372,11 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     step_soft(pose, a, bank, present);
 
     const bool skip_doax_hands = keep_head && keep_native_hands;
+    bool use_hand_morph[2] = {false, false};
+    if (!skip_doax_hands && hand_morph) {
+        for (unsigned h = 0u; h < 2u; ++h)
+            use_hand_morph[h] = ensure_hand_map(&pose->hand_map[h], a, h, &hand_morph[h]);
+    }
     const bool follow_on = keep_head && neck_follow_enabled();
     NeckCarriage carriage;
     const NeckCarriage *carriage_ptr = (follow_on && neck_carriage(a, bank, &carriage)) ? &carriage : NULL;
@@ -1147,12 +1388,21 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
         if (p->joint) bend_joint(p, bank);
         if (p->leg_count) place_leg(a, p, bank);
         float hw[2] = {0.0f, 0.0f};
-        if (p->fist && hand_fist && hand_flat) {
+        const RecompCostumeHandBind *hand_bind = NULL;
+        const float *hand_delta = NULL;
+        if (p->fist) {
             const unsigned h = p->hand_bone == 11u ? 1u : 0u;
-            hw[0] = hand_fist[h];
-            hw[1] = hand_flat[h];
+            if (use_hand_morph[h] && i < pose->hand_map[h].asset_part_count &&
+                pose->hand_map[h].part_offsets[i] != UINT32_MAX) {
+                hand_bind = pose->hand_map[h].binds + pose->hand_map[h].part_offsets[i];
+                hand_delta = hand_morph[h].delta;
+            } else if (hand_fist && hand_flat) {
+                hw[0] = hand_fist[h];
+                hw[1] = hand_flat[h];
+            }
         }
-        skin_part(a, p, bank, p->soft && pose->soft_state ? pose->soft_state + i * 6u : NULL, carriage_ptr, hw);
+        skin_part(a, p, bank, p->soft && pose->soft_state ? pose->soft_state + i * 6u : NULL,
+            carriage_ptr, hw, hand_bind, hand_delta);
     }
     if (carriage_ptr != NULL) wrap_cloth(a);
     move_skirts(pose, a, bank);

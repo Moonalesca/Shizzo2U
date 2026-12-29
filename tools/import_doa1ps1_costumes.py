@@ -92,7 +92,7 @@ def import_costumes(source, disc_dir, out_dir, *, only=None, jobs=1):
     rows = select(only)
     read_pack(source)  # refuse a wrong disc before reading anything else
     require_numpy()
-    owned = installed(safe_mod_dir(out_dir, MOD_NAME), MANIFEST_REL)
+    owned = installed(safe_mod_dir(out_dir, MOD_NAME), MANIFEST_REL, {stem for row in ROWS for stem in row})
     chosen = {stem for row in rows for stem in row}
     replaced = {stem: rel for stem, rel in owned.items() if not only or stem in chosen}
     plan = plan_layout(rows, {}, out_dir, replaced, MOD_NAME)

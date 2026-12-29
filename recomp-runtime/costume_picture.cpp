@@ -810,7 +810,7 @@ bool drawSuit(Suits &suits, const Job &job, uint32_t index, Canvas &canvas)
     static_assert(sizeof bones == sizeof pose.world);
     std::memcpy(bones, pose.world.data(), sizeof bones);
     SuitPose suitPose;
-    recomp_costume_pose_fighter(&suitPose, asset.get(), bones, 1u, false, false, relaxed, relaxed);
+    recomp_costume_pose_fighter(&suitPose, asset.get(), bones, 1u, false, false, relaxed, relaxed, nullptr);
 
     std::vector<Texture> textures(asset->texture_count);
     std::vector<Draw> draws;
