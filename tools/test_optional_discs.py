@@ -844,7 +844,7 @@ class ImportAndCliTests(unittest.TestCase):
         self.assertFalse(optional_discs.doa4_import_failed(self.root, "costumes", "doa4.iso"))
         run.assert_not_called()
         self.assertEqual(receipt.read_bytes(), b"earlier import")
-        self.assertIn("Close DOA2U", err.getvalue())
+        self.assertIn("Close the game", err.getvalue())
 
     def test_costume_import_never_installs_into_unrelated_python(self):
         with patch.dict("sys.modules", {"numpy": None}), patch("sys.prefix", str(self.base / "other")):
