@@ -1590,6 +1590,23 @@ bool test_browser_filters()
     check(stubLastPreviewHair == costume_select::kNativeHair &&
         stubHairOverride[hairSide] == costume_select::kNativeHair &&
         chosen[1] == -1, "leaving the row puts the first hairstyle back and restores native buttons");
+    /* If taken-variant fallback switches to a 1-hairstyle variant while on DOAXBV,
+       the row drops the stale hairstyle hint and confirms hair 0 rather than 1. */
+    setupNewMatch();
+    record(0)[0] = 0u;
+    stubSelectedVariant[hairSide] = 0u;
+    stepList(1);
+    stepList(0x100);
+    stepList(RT);
+    stubSelectedVariant[hairSide] = 1u;
+    stubHairs = 1u;
+    check(std::strstr(stepList(0u).suits[1].hint, "Hair") == nullptr && stubHairOverride[hairSide] == 0,
+        "fallback to a 1-hair variant drops the hairstyle hint and clamps override to 0");
+    stubConfirmHairOverride = -99;
+    stepList(0x100);
+    check(stubConfirmHairOverride == 0 && stubHairOverride[hairSide] == costume_select::kNativeHair,
+        "confirm after variant fallback uses the clamped hairstyle");
+    stubSelectedVariant[hairSide] = 0u;
     stubHairs = 1u;
 
     /* Online / Live still disables the browser completely. Pictures are kept by

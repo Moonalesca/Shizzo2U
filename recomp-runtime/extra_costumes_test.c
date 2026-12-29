@@ -1243,6 +1243,29 @@ int main(void)
         CHECK(recomp_extra_costumes_hairs(0u, 1u, 1u, 1u) == 0u);
         CHECK(recomp_extra_costumes_hairs(0u, 0u, 1u, 1u) == 1u);
         unlocked_side1 = 0u;
+        /* Taken-variant fallback that drops a previewed hairstyle must refresh the preview
+           and defer confirmation so A confirms the hairstyle shown rather than clamping silently. */
+        CHECK(recomp_extra_costumes_hairs(0u, 0u, 5u, 1u) == 2u && recomp_extra_costumes_hairs(0u, 0u, 5u, 0u) == 1u);
+        CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 5u, 1u, 1, false, false));
+        CHECK(recomp_extra_costumes_selected_variant(0u) == 1u && stub_last_resolve_col == 2u);
+        ram[0x00df5898u + 7u] = 5u;
+        ram[0x00855bf4u + 7u] = 0u;
+        ram[0x0087d3b8u + 7u] = ram[st + 0x13u];
+        WORD(st + 0x38u) = 1u;
+        stub_confirm = true;
+        stub_confirmed_col = 0xffu;
+        stub_load_calls = 0u;
+        call(0x123e90u, 0x1234u, st, 0u);
+        CHECK(stub_confirmed_col == 0xffu && stub_load_calls == 1u &&
+              recomp_extra_costumes_selected_variant(0u) == 0u && stub_last_resolve_col == 0u);
+        pad_held_override = 1u;
+        call(0x123e90u, 0x1234u, st, 0u);
+        CHECK(stub_confirmed_col == 0u && stub_confirm_preview_col == 0u);
+        ram[0x00df5898u + 7u] = 0xffu;
+        pad_held_override = 0u;
+        stub_confirm = false;
+        CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 1u, 1u, RECOMP_EXTRA_COSTUME_HAIR_NATIVE, true, false));
+        CHECK(recomp_extra_costumes_selected_variant(0u) == 1u);
         ram[st + 0x12u] = 20u; /* Christie (stock-only with christie_mods=false) */
         CHECK(!recomp_extra_costumes_preview_entry(0x1234u, st, 0u, 0u, RECOMP_EXTRA_COSTUME_HAIR_NATIVE, true, false));
         CHECK(recomp_extra_costumes_selected_variant(0u) == 1u);

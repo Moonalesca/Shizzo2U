@@ -1659,28 +1659,46 @@ static void costume_menu_tick(void)
     const uint8_t char_before = *recomp_memory(state + 0x12u, 1u);
     const uint8_t group_before = read_group(state);
     const uint32_t open_before = *recomp_memory_u32(state + 0x38u);
-    if (side < MAX_SIDES && (char_before != last_char[side] || group_before != last_group[side])) {
-        const bool switched = last_char[side] != 0xffu;
-        last_char[side] = char_before;
-        last_group[side] = group_before;
-        if (switched) {
-            preview_hair[side] = 0u;
-            preview_hair_override[side] = false;
-        }
+    if (side < MAX_SIDES) {
+        const bool changed = char_before != last_char[side] || group_before != last_group[side];
         const CostumeRow *init_row = sync_row_for_side(char_before, side);
-        uint8_t init_var = variant_of_id(init_row, group_before, *recomp_memory(state + 0x13u, 1u));
+        uint8_t init_var;
+        if (changed) {
+            const bool switched = last_char[side] != 0xffu;
+            last_char[side] = char_before;
+            last_group[side] = group_before;
+            if (switched) {
+                preview_hair[side] = 0u;
+                preview_hair_override[side] = false;
+            }
+            init_var = variant_of_id(init_row, group_before, *recomp_memory(state + 0x13u, 1u));
+        } else {
+            init_var = selected_var[side];
+        }
+        bool defer_confirm = false;
         if (init_row != NULL && group_before < init_row->total_groups && init_row->vis_var_count[group_before] > 1u) {
+            if (init_var >= init_row->vis_var_count[group_before]) init_var = 0u;
             const RecompRegisters saved = recomp_runtime.registers;
             const uint64_t taken = confirmed_taken_variants_mask(state, char_before, group_before, init_row);
             uint8_t free_v = init_var;
             if (init_var < 64u && (taken & (1ULL << init_var)) != 0u &&
                 first_free_variant(init_row->vis_var_count[group_before], taken, &free_v)) {
+                const bool keep_override = !changed && preview_hair_override[side];
+                const uint8_t old_hair = preview_hair[side];
+                const uint8_t next_hair = (keep_override && old_hair < init_row->vis_vars[group_before][free_v].hairs)
+                    ? old_hair : 0u;
                 init_var = free_v;
-                apply_variant_preview(menu, state, side, char_before, group_before, init_row, init_var, 0u, false, false);
+                apply_variant_preview(menu, state, side, char_before, group_before, init_row, init_var,
+                    next_hair, keep_override, false);
+                defer_confirm = keep_override && next_hair != old_hair;
             }
             recomp_runtime.registers = saved;
         }
         selected_var[side] = init_var;
+        if (defer_confirm) {
+            kernel_return_caller_cleanup(1u);
+            return;
+        }
     }
     active_side = side < MAX_SIDES ? (uint8_t)side : 0xffu;
     active_state = state;

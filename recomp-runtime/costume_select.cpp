@@ -189,6 +189,15 @@ unsigned hairCount(const Picker &p)
     return outfitProvider.hairs != nullptr ? outfitProvider.hairs(p.character, p.side, p.baseGroup, p.baseVariant) : 1u;
 }
 
+void syncBaseVariant(Picker &p)
+{
+    if (!p.selected || p.previewingCostume || outfitProvider.selectedVariant == nullptr) return;
+    const uint8_t cur = outfitProvider.selectedVariant(p.side);
+    if (cur == p.baseVariant) return;
+    p.baseVariant = cur;
+    if (p.hair >= hairCount(p)) p.hair = 0u;
+}
+
 /* The suit keeps the head of the stock costume under it, so its hairstyle is that costume's. */
 bool wearHair(Picker &p, unsigned hair)
 {
@@ -654,6 +663,7 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
     if (!p.browsing && pad == recomp_input_host_keyboard_port())
         recomp_input_keyboard_poll_key(0x71u); // discard F2 taps from outside the browser
     if (!p.selected) return false;
+    syncBaseVariant(p);
     constexpr unsigned accept = 0x110, back = 0x220, x = 0x400, y = 0x800, peek = 0x1000;
     constexpr unsigned prevFilter = 0x4000, nextFilter = 0x8000;
     bool refreshed = false;
@@ -808,6 +818,7 @@ void draw(unsigned slot, unsigned group)
 {
     auto &p = pickers[slot];
     if (p.items.empty()) return;
+    syncBaseVariant(p);
     if (syncFavorites(p)) refreshFavorites(slot);
     auto &out = overlay.suits[slot % 2];
     out = {};
