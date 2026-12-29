@@ -516,7 +516,11 @@ static void *portmap_worker(void *arg)
     (void)arg;
 #ifdef _WIN32
     WSADATA wsa;
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return 0;
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        const RecompLivePortmapStatus failed = {RECOMP_LIVE_PORTMAP_FAILED, RECOMP_LIVE_PORTMAP_NONE, 0u, 0u, 0, 0};
+        pm_set_status(&failed);
+        return 0;
+    }
 #endif
     PortmapSession session;
     portmap_session_init(&session);

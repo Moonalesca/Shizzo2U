@@ -302,7 +302,7 @@ typedef struct UpnpStub {
     bool trailing_space_location;
     bool multi_service_fallback;
     bool existing_user_rule;
-    bool omit_existing_enabled;
+    const char *existing_enabled;   /* NULL: "1", "": omit <NewEnabled>, else literal value */
     bool stall_existing_check;
     bool cross_host_control;
     bool keep_alive_response;
@@ -427,7 +427,13 @@ static void *upnp_stub_thread(void *arg)
                             }
                         }
                     } else if (st->existing_user_rule) {
-                        char body[512];
+                        char body[512], enabled_tag[64];
+                        if (st->existing_enabled != NULL && st->existing_enabled[0] == '\0') {
+                            enabled_tag[0] = '\0';
+                        } else {
+                            snprintf(enabled_tag, sizeof enabled_tag, "<NewEnabled>%s</NewEnabled>",
+                                st->existing_enabled != NULL ? st->existing_enabled : "1");
+                        }
                         snprintf(body, sizeof body,
                             "<s:Envelope><s:Body><u:GetSpecificPortMappingEntryResponse>"
                             "<NewInternalPort>%u</NewInternalPort>"
@@ -435,8 +441,7 @@ static void *upnp_stub_thread(void *arg)
                             "%s"
                             "<NewPortMappingDescription>Manual Forward</NewPortMappingDescription>"
                             "</u:GetSpecificPortMappingEntryResponse></s:Body></s:Envelope>",
-                            (unsigned)st->existing_port,
-                            st->omit_existing_enabled ? "" : "<NewEnabled>1</NewEnabled>");
+                            (unsigned)st->existing_port, enabled_tag);
                         rlen = format_http(resp, sizeof resp, "200 OK", conn, body);
                     } else if (st->mapped_active) {
                         char body[512];
@@ -679,7 +684,7 @@ int main(void)
             stub.add_calls == 2 && stub.saw_ppp_add && stub.saw_delete);
     }
 
-    /* --- 7. UPnP IGD: pre-existing manual rule is preserved; missing NewEnabled fails closed --- */
+    /* --- 7. UPnP IGD: pre-existing manual rule is preserved (incl. legacy yes/no); missing NewEnabled fails closed --- */
     {
         UpnpStub stub = {.existing_user_rule = true, .existing_port = 47716u};
         const RecompLivePortmapStatus st = run_upnp_case("UPnP existing rule", &stub, 47716u, 500u, 0u, mapped);
@@ -688,7 +693,21 @@ int main(void)
         check("UPnP neither overwrote nor deleted pre-existing user rule",
             stub.add_calls == 0 && !stub.saw_delete);
 
-        UpnpStub no_enabled = {.existing_user_rule = true, .omit_existing_enabled = true, .existing_port = 47727u};
+        UpnpStub yes_rule = {.existing_user_rule = true, .existing_enabled = "Yes", .existing_port = 47731u};
+        const RecompLivePortmapStatus st_yes =
+            run_upnp_case("UPnP NewEnabled=Yes", &yes_rule, 47731u, 500u, 0u, mapped);
+        check("UPnP accepts legacy NewEnabled=Yes",
+            st_yes.state == mapped && st_yes.proto == RECOMP_LIVE_PORTMAP_UPNP &&
+            yes_rule.add_calls == 0 && !yes_rule.saw_delete);
+
+        UpnpStub no_rule = {.existing_user_rule = true, .existing_enabled = "No", .existing_port = 47732u};
+        const RecompLivePortmapStatus st_no =
+            run_upnp_case("UPnP NewEnabled=No", &no_rule, 47732u, 500u, 0u, mapped);
+        check("UPnP treats legacy NewEnabled=No as conflict",
+            st_no.state == failed && st_no.upnp_error == PORTMAP_UPNP_CONFLICT &&
+            no_rule.add_calls == 0 && !no_rule.saw_delete);
+
+        UpnpStub no_enabled = {.existing_user_rule = true, .existing_enabled = "", .existing_port = 47727u};
         const RecompLivePortmapStatus st2 =
             run_upnp_case("UPnP missing NewEnabled", &no_enabled, 47727u, 500u, 0u, mapped);
         check("UPnP missing NewEnabled fails closed",
@@ -772,6 +791,12 @@ int main(void)
         const RecompLivePortmapStatus st2 = run_upnp_case("UPnP non-SOAP 200", &html, 47730u, 500u, 0u, mapped);
         check("non-SOAP HTTP 200 body is not treated as AddPortMapping success",
             st2.state == failed && html.add_calls == 1 && html.saw_delete);
+
+        UpnpStub html_reassigned = {.non_soap_add_body = true, .reassign_after_map = true};
+        const RecompLivePortmapStatus st3 =
+            run_upnp_case("UPnP non-SOAP 200 reassigned", &html_reassigned, 47733u, 500u, 0u, mapped);
+        check("ambiguous Add cleanup rechecks ownership and preserves another client's rule",
+            st3.state == failed && html_reassigned.add_calls == 1 && !html_reassigned.saw_delete);
     }
 
     /* --- 11. HTTP: chunked description is joined; a 0x-prefixed chunk size is rejected --- */

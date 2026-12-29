@@ -3084,7 +3084,7 @@ int main(void)
             recomp_live_transport_forget(multi_ina);
 
             /* A stale learned alternate port expires after LIVE_UPGRADE_WINDOW_MS (30 s),
-               so a delayed answer cannot promote it later. */
+               even if a periodic reverse probe refreshed learned_probe_ms meanwhile. */
             const uint32_t stale_ina = net_ina(0x0a000066u);
             const uint8_t stale_token[8] = {81u, 82u, 83u, 84u, 85u, 86u, 87u, 88u};
             memset(&intro, 0, sizeof intro);
@@ -3099,8 +3099,15 @@ int main(void)
             drain_socket(sym_socket);
             send_punch_from(sym_socket, &client_endpoint, stale_ina, port_1000, stale_token, false);
             recomp_live_transport_pump(stale_t0 + 100u);
-            drain_socket(sym_socket);
-            /* Jump past 30 s and deliver a delayed answer: must expire instead of upgrading. */
+            check("stale-candidate peer answers and reverse-probes the learned port",
+                read_guest_kind(sym_socket, 2u, 9u, NULL) &&
+                read_guest_kind(sym_socket, 2u, 8u, (const char *)stale_token));
+            /* Refresh learned_probe_ms via periodic punch at +20 s while learned_ms stays at +0.1 s. */
+            recomp_live_transport_pump(stale_t0 + 20000u);
+            check("periodic reverse probe refreshes learned_probe_ms before candidate expiry",
+                read_guest_kind(sym_socket, 2u, 8u, (const char *)stale_token));
+            /* At +35 s, learned_probe_ms (+20 s) is still inside the 30 s probe window,
+               so only receive-side candidate expiry (learned_ms + 30 s) rejects the answer. */
             send_punch_from(sym_socket, &client_endpoint, stale_ina, port_1000, stale_token, true);
             recomp_live_transport_pump(stale_t0 + 35000u);
             check("delayed answer after learned candidate expires does not upgrade",

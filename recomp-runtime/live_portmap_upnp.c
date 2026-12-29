@@ -429,9 +429,9 @@ int portmap_upnp_check_existing(const PortmapUpnpService *svc, uint32_t local_ip
         !parse_strict_uint(iport_str, 65535u, &existing_port) ||
         !xml_tag_value(resp, rend, "NewEnabled", enabled_str, sizeof enabled_str))
         return -1;
-    if (strcmp(enabled_str, "0") == 0 || ci_equal(enabled_str, "false"))
+    if (strcmp(enabled_str, "0") == 0 || ci_equal(enabled_str, "false") || ci_equal(enabled_str, "no"))
         return PORTMAP_UPNP_CONFLICT;
-    if (strcmp(enabled_str, "1") != 0 && !ci_equal(enabled_str, "true"))
+    if (strcmp(enabled_str, "1") != 0 && !ci_equal(enabled_str, "true") && !ci_equal(enabled_str, "yes"))
         return -1;
     portmap_format_ipv4(local_ipv4, local_str);
     return strcmp(client, local_str) == 0 && existing_port == (unsigned)udp_port
@@ -567,9 +567,11 @@ static bool upnp_map_service(const PortmapUpnpService *svc, uint32_t local_ipv4,
         *owned_out = true;
         return true;
     }
-    /* Safe best-effort cleanup: the router confirmed SOAP 714 absent before we
-       sent Add, and the Add outcome was unknown. */
-    if (unknown) portmap_upnp_soap_delete(svc, internal_port, unmap_timeout_ms);
+    /* Re-check ownership before deleting after an ambiguous Add so a concurrent
+       replacement rule from another host is never removed. */
+    if (unknown &&
+        portmap_upnp_check_existing(svc, local_ipv4, internal_port, unmap_timeout_ms, true) == PORTMAP_UPNP_OK)
+        portmap_upnp_soap_delete(svc, internal_port, unmap_timeout_ms);
     if (err != 0) *soap_err = err;
     return false;
 }
