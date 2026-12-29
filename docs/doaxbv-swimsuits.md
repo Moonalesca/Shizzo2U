@@ -14,8 +14,11 @@ Lisa has no DOA2U fighter.
 The swimsuits are built on the fly from **your own DOAXBV disc**. No DOAXBV
 data ships: the suit recipes (`recipes/doaxbv-suits.pack.gz`, in this
 repository) hold only numbers and locations on the disc (see
-[How it works](#how-it-works)). The pack holds 2,149 recipes across its seven
-girls, 307 for each of the six fighters above.
+[How it works](#how-it-works)). The pack holds 2,152 base recipes across its
+seven girls (including Lisa's three exclusives on Helena's matching body), and
+at load time every girl's character-exclusive swimsuits are refitted onto every
+other supported fighter's body so all 328 DOAXBV swimsuits are available to each
+fighter.
 
 ## Getting the swimsuits
 
@@ -178,9 +181,10 @@ once.
 At run time the costume injector (`recomp-runtime/costume_inject.c`) loads a
 suit when it is chosen: `costume_menu.c` manages the suit catalog, favorites
 and overlay controls, `costume_asset.c` and `suit_recipe.c` read the ranges
-the recipe names from the disc image or folder and parse its `DXC1` image,
-`costume_pose.c` retargets DOAXBV's skeleton and simulates physics, and the
-injector draws the suit over the fighter's body. Ankles, elbows, wrists and
+the recipe names from the disc image or folder and parse its `DXC1` image
+(composing cross-character exclusive suits onto the target girl's body via
+`suit_refit.c`), `costume_pose.c` retargets DOAXBV's skeleton and simulates
+physics, and the injector draws the suit over the fighter's body. Ankles, elbows, wrists and
 toes bend each frame as DOAXBV bends them (`suit_joints.c`, with
 `body_joints.c`); legs, skirts and tassels follow `suit_legs.c`,
 `suit_skirt.c` and `suit_chain.c`. `costume_teams.c` keeps each girl's suit per
