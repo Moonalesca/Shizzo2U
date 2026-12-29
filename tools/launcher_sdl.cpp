@@ -1785,7 +1785,10 @@ struct Launcher {
         } else if (isCardImageExtension(path)) {
             notice = "Choose a decrypted Dead or Alive Dimensions .cci or .3ds image to import.";
         } else if (last == "doa2u") {
-            notice = "That is your Disc 2 ISO; choose Disc 2 ISO above to build the game.";
+            std::error_code ec;
+            notice = std::filesystem::is_directory(path, ec)
+                ? "That is a Disc 2 folder; choose your Disc 2 .iso or .xiso on the Game page to build."
+                : "That is your Disc 2 ISO; choose Disc 2 ISO above to build the game.";
         } else if (fallback) {
             notice = name + " is not Disc 2 or a Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc.";
         } else {

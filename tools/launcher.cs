@@ -1811,7 +1811,13 @@ class LauncherForm : Form
     void ImportDisc(string path, string game = null)
     {
         if (game == null) { DetectDiscAsync(path, result => ImportDisc(path, result)); return; }
-        if (game == "doa2u") { notice = "That is your Disc 2 ISO; choose Disc 2 ISO above to build the game."; return; }
+        if (game == "doa2u")
+        {
+            notice = Directory.Exists(path)
+                ? "That is a Disc 2 folder; choose your Disc 2 .iso or .xiso on the Game page to build."
+                : "That is your Disc 2 ISO; choose Disc 2 ISO above to build the game.";
+            return;
+        }
         if (game != "doa3" && game != "doa4" && game != "doaxbv" && game != "doad") { notice = "Choose a Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc to import."; return; }
         StartImport(path);
     }

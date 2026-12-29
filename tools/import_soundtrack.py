@@ -1159,7 +1159,8 @@ def _sync_doa4(source_path, settings_before, *, refresh=False, ffmpeg_error=None
         try:
             before = optional_discs._christie_identity(root)
             if refresh and had_slopes and optional_discs._saved_christie_doa3(root) is None:
-                print(f"Warning: DOA4 slope throws need a DOA3 Japan (3.1) or Europe (3.2) disc{suffix}.", flush=True)
+                print("Kept the existing Christie DOA4 slope throws "
+                      "(refreshing them needs a DOA3 Japan 3.1 or Europe 3.2 disc).", flush=True)
                 code = None
             else:
                 code = (optional_discs._import_christie_slope_throws(root, disc_path, subprocess.call, force=True)
@@ -1501,7 +1502,7 @@ def main():
             import_doa3(source, args.out, find_encoder(args.adx_encoder))
             sync_doa3 = (not args.soundtrack_only
                          and _is_disc_or_folder_source(source_arg)
-                         and (source.find("loadfile.afs") is not None or source.find("default.xbe") is not None)
+                         and source.find("loadfile.afs") is not None
                          and _is_install_jukebox_out(args.out))
         elif game == "doaxbv":
             before_doaxbv_path = _read_doaxbv_path_state(ROOT)

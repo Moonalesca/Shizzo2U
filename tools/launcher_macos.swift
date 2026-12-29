@@ -643,7 +643,11 @@ final class LauncherView: NSView {
             case "doa2u" where fallbackToBuild:
                 self.useGame(path)
             case "doa2u":
-                self.notice = "That is your Disc 2 ISO; choose Disc 2 ISO above to build the game."
+                var isDir: ObjCBool = false
+                let isFolder = FileManager.default.fileExists(atPath: path, isDirectory: &isDir) && isDir.boolValue
+                self.notice = isFolder
+                    ? "That is a Disc 2 folder; choose your Disc 2 .iso or .xiso on the Game page to build."
+                    : "That is your Disc 2 ISO; choose Disc 2 ISO above to build the game."
             default:
                 if isCardImageExtension(path) {
                     self.notice = "Choose a decrypted Dead or Alive Dimensions .cci or .3ds image to import."
