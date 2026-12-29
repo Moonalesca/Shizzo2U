@@ -54,6 +54,11 @@ int main()
     expect(sendFrame(pair[1], OP_PING, "idle") && readFrames(pair[0], false) &&
         receive(pair[1], OP_PONG, "idle"), "a ping between updates is answered");
 
+    expect(sendFrame(pair[1], OP_PING, "") && sendFrame(pair[1], OP_FRAME, "{}") &&
+        !readFrames(pair[0], true, std::chrono::seconds(0)), "waiting data does not extend the deadline");
+    expect(readFrames(pair[0], false), "the late frames are drained");
+    while (readable(pair[1], Clock::now())) receive(pair[1], OP_PONG, "");
+
     const Clock::time_point start = Clock::now();
     expect(!exchange(pair[0], OP_FRAME, "{}"), "a silent client fails the exchange");
     expect(Clock::now() - start < REPLY_TIMEOUT * 5, "a silent client does not block");

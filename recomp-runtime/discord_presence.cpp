@@ -150,10 +150,11 @@ bool sendFrame(Pipe pipe, std::uint32_t opcode, const std::string &body)
 /* Answers pings until the reply arrives or, with none expected, until no frame
    is waiting. False when the client is gone, silent past the deadline or
    refuses (opcode 2 closes, as for an unknown application). */
-bool readFrames(Pipe pipe, bool expectReply)
+bool readFrames(Pipe pipe, bool expectReply, std::chrono::seconds timeout = REPLY_TIMEOUT)
 {
-    const Clock::time_point deadline = Clock::now() + REPLY_TIMEOUT;
+    const Clock::time_point deadline = Clock::now() + timeout;
     while (expectReply || readable(pipe, Clock::now())) {
+        if (Clock::now() >= deadline) return false; /* pings alone must not extend the wait */
         std::uint32_t header[2];
         if (!transfer(pipe, reinterpret_cast<char *>(header), sizeof header, false, deadline)) return false;
         if ((header[0] != OP_FRAME && header[0] != OP_PING) || header[1] > 65536u) return false;

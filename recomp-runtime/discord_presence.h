@@ -7,7 +7,8 @@ extern "C" {
 #endif
 
 /* Shows the two lines in the local Discord client's activity, from a thread of
-   its own. Both must need no JSON escaping; an empty state is left out.
+   its own. Both must need no JSON escaping. Details must not be empty; an
+   empty state is left out.
    Does nothing when RECOMP_DISCORD=0 or no Discord application is set. */
 void recomp_discord_presence_set(const char *details, const char *state);
 
