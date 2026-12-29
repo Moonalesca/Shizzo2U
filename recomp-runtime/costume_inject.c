@@ -54,6 +54,11 @@ enum {
     ADDR_MATCH_SIDE_BANK = 0x0087ae51u,    /* u8[2], stride 0x94: active fighter model slot (0..3) */
     MATCH_SIDE_STRIDE = 0x94u,
     GAME_MODE_STORY = 3u,
+    ADDR_HAND_MORPH_TABLE = 0x00852f40u,   /* 4 slots x 0xe0: two 0x70 hand morph blocks per slot */
+    HAND_MORPH_SLOT_STRIDE = 0xe0u,
+    HAND_MORPH_CHANNEL_STRIDE = 0x70u,
+    HAND_MORPH_CHANNEL_OFFSET = 0x0cu,     /* morph_channel: +0 apv_set, +4 obj_ptr, +0x21 mirror */
+    MAX_HAND_MORPH_VERTS = 8192u,
 };
 
 typedef struct SlotMap {
@@ -89,12 +94,16 @@ static struct {
     SlotMap slot_map[FIGHTERS];
 } inject;
 
-/* Fallback hand-closure measurement for suits that draw DOAXBV's own hands. */
+/* Fallback hand-closure measurement and reusable live-morph scratch buffers
+   for suits that draw DOAXBV's own hands. */
 static struct {
     uint32_t present[FIGHTERS][2];
     bool seen[FIGHTERS][2];
     float lo[FIGHTERS][2], hi[FIGHTERS][2];
     float fist[FIGHTERS][2], flat[FIGHTERS][2];
+    uint32_t morph_cap[2];
+    float *morph_rest[2];
+    float *morph_delta[2];
 } hands;
 
 static int native_hands_pref = -1;
@@ -155,6 +164,10 @@ void recomp_costume_inject_install(void)
     if (inject.initialized) {
         for (unsigned f = 0; f < FIGHTERS; ++f)
             recomp_costume_pose_free(&inject.pose[f]);
+        for (unsigned h = 0u; h < 2u; ++h) {
+            free(hands.morph_rest[h]);
+            free(hands.morph_delta[h]);
+        }
     }
     memset(&inject, 0, sizeof inject);
     memset(&hands, 0, sizeof hands);
@@ -377,7 +390,13 @@ static void submit_native_hand(const RecompD3dPresenterDrawCommand *original,
 
 static bool guest_addr_ok(uint32_t addr, uint32_t size)
 {
-    const uint32_t phys = addr >= 0x80000000u ? addr - 0x80000000u : addr;
+    uint32_t phys;
+    if (addr >= RECOMP_XBOX_PHYSICAL_ALIAS && addr - RECOMP_XBOX_PHYSICAL_ALIAS < RECOMP_XBOX_RAM_SIZE)
+        phys = addr - RECOMP_XBOX_PHYSICAL_ALIAS;
+    else if (addr >= RECOMP_XBOX_CACHED_ALIAS && addr - RECOMP_XBOX_CACHED_ALIAS < RECOMP_XBOX_RAM_SIZE)
+        phys = addr - RECOMP_XBOX_CACHED_ALIAS;
+    else
+        phys = addr;
     return phys >= 0x00010000u && phys <= RECOMP_XBOX_RAM_SIZE && size <= RECOMP_XBOX_RAM_SIZE - phys;
 }
 
@@ -596,6 +615,89 @@ static void measure_hand_obj(unsigned fighter, unsigned hand_idx, uint32_t prese
     }
 }
 
+/* Reads DOA2U's live apv hand morph cloud for model slot `s` and hand `hand_idx`
+   (0 = bone 5, 1 = bone 11) from fighter_apv_section_bind's channel table at
+   0x00852f40 + s * 0xe0. fighter_draw updates and applies these channels before
+   fighter_mesh_draw_list runs, so the guest vertex buffer already holds the
+   current frame's exact morphed hand vertices. Zero guest RAM writes. */
+static bool read_live_hand_morph(unsigned s, const SlotMap *sm, unsigned hand_idx,
+    RecompCostumeHandMorph *out)
+{
+    memset(out, 0, sizeof *out);
+    if (s >= FIGHTERS || hand_idx >= 2u || sm->hand_obj[hand_idx] < 0 ||
+        sm->hand_obj[hand_idx] >= SLOT_OBJECTS)
+        return false;
+    const uint32_t want_obj = sm->obj_ptrs[sm->hand_obj[hand_idx]];
+    if (want_obj == 0u) return false;
+
+    for (unsigned k = 0u; k < 2u; ++k) {
+        const uint32_t ch = ADDR_HAND_MORPH_TABLE + s * HAND_MORPH_SLOT_STRIDE +
+            k * HAND_MORPH_CHANNEL_STRIDE + HAND_MORPH_CHANNEL_OFFSET;
+        const uint32_t apv_set = *recomp_memory_u32(ch + 0x00u);
+        const uint32_t obj_ptr = *recomp_memory_u32(ch + 0x04u);
+        if (apv_set == 0u || obj_ptr != want_obj) continue;
+        if (!guest_addr_ok(apv_set, 28u)) return false;
+
+        uint32_t set[7];
+        recomp_guest_load(set, apv_set, sizeof set);
+        const uint32_t nshapes = set[0], npos = set[2], table_ptr = set[4], plist_ptr = set[5];
+        if (nshapes == 0u || nshapes > 256u || npos == 0u || npos > MAX_HAND_MORPH_VERTS ||
+            !guest_addr_ok(table_ptr, 8u) || !guest_addr_ok(plist_ptr, npos * 4u))
+            return false;
+        uint32_t rest_ptr = 0u;
+        recomp_guest_load(&rest_ptr, table_ptr, sizeof rest_ptr);
+        if (!guest_addr_ok(rest_ptr, npos * 12u)) return false;
+        const bool mirror = *recomp_memory(ch + 0x21u, 1u) != 0u;
+
+        if (npos > hands.morph_cap[hand_idx]) {
+            float *nr = malloc((size_t)npos * 3u * sizeof(float));
+            float *nd = malloc((size_t)npos * 3u * sizeof(float));
+            if (!nr || !nd) {
+                free(nr);
+                free(nd);
+                return false;
+            }
+            free(hands.morph_rest[hand_idx]);
+            free(hands.morph_delta[hand_idx]);
+            hands.morph_rest[hand_idx] = nr;
+            hands.morph_delta[hand_idx] = nd;
+            hands.morph_cap[hand_idx] = npos;
+        }
+        float *rest = hands.morph_rest[hand_idx];
+        float *delta = hands.morph_delta[hand_idx];
+        recomp_guest_load(rest, rest_ptr, (size_t)npos * 12u);
+
+        uint64_t hash = 14695981039346656037ull;
+        hash = (hash ^ npos) * 1099511628211ull;
+        hash = (hash ^ (uint64_t)mirror) * 1099511628211ull;
+        for (uint32_t m = 0u; m < npos; ++m) {
+            uint32_t dst = 0u;
+            recomp_guest_load(&dst, plist_ptr + m * 4u, sizeof dst);
+            if (!guest_addr_ok(dst, 12u)) return false;
+            float live[3];
+            recomp_guest_load(live, dst, sizeof live);
+            float *r = rest + 3u * m;
+            float *d = delta + 3u * m;
+            if (mirror) r[0] = -r[0];
+            for (unsigned c = 0u; c < 3u; ++c) {
+                if (!isfinite(r[c]) || !isfinite(live[c])) return false;
+                d[c] = live[c] - r[c];
+                if (fabsf(d[c]) > 0.25f) return false;
+                const float rc = r[c] == 0.0f ? 0.0f : r[c];
+                uint32_t bits;
+                memcpy(&bits, &rc, sizeof bits);
+                hash = (hash ^ bits) * 1099511628211ull;
+            }
+        }
+        out->count = npos;
+        out->source_key = hash ? hash : 1ull;
+        out->rest = rest;
+        out->delta = delta;
+        return true;
+    }
+    return false;
+}
+
 static uint64_t pass_key(const RecompD3dPresenterDrawCommand *draw, const float view[16])
 {
     uint64_t h = 14695981039346656037ull;
@@ -802,8 +904,10 @@ bool recomp_costume_inject_draw(uint32_t vertex_data, const float world[16],
     const bool is_head = obj >= 0 && mask_has(sm->head_mask, (uint32_t)obj);
     const bool is_head_rigid = obj >= 0 && mask_has(sm->head_rigid_mask, (uint32_t)obj);
     if (obj >= 0 && mask_has(sm->prop_mask, (uint32_t)obj)) return false;
+    const bool keep_head = recomp_costume_menu_keep_head();
     const bool keep_native_hands = native_hands_enabled(ch);
-    if (!keep_native_hands && obj >= 0) {
+    const bool use_native_hands = keep_head && keep_native_hands;
+    if (!use_native_hands && obj >= 0) {
         if (obj == sm->hand_obj[0]) measure_hand_obj(f, 0u, present, template_draw);
         if (obj == sm->hand_obj[1]) measure_hand_obj(f, 1u, present, template_draw);
     }
@@ -820,7 +924,6 @@ bool recomp_costume_inject_draw(uint32_t vertex_data, const float world[16],
     }
     if (!asset) return false;
 
-    const bool keep_head = recomp_costume_menu_keep_head();
     if (keep_head && is_head_rigid) {
         if (neckwear(template_draw)) return true;
         if (template_draw->directional.enabled && template_material &&
@@ -858,8 +961,16 @@ bool recomp_costume_inject_draw(uint32_t vertex_data, const float world[16],
         inject.posed_present[f] = present;
         float bones[DOA2U_BONES][16];
         recomp_guest_load(bones, bank_addr, sizeof bones);
+        RecompCostumeHandMorph hand_morph[2];
+        memset(hand_morph, 0, sizeof hand_morph);
+        bool have_morph = false;
+        if (!use_native_hands) {
+            have_morph |= read_live_hand_morph(s, sm, 0u, &hand_morph[0]);
+            have_morph |= read_live_hand_morph(s, sm, 1u, &hand_morph[1]);
+        }
         recomp_costume_pose_fighter(&inject.pose[f], asset, bones, present,
-            keep_head, keep_native_hands, hands.fist[f], hands.flat[f]);
+            keep_head, keep_native_hands, hands.fist[f], hands.flat[f],
+            have_morph ? hand_morph : NULL);
     }
 
     if (inject.pass_present[f] != present) {
