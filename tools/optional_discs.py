@@ -139,7 +139,7 @@ def _has_christie_slope_throws(root):
 
 
 DOA3_COSTUMES_RECEIPT = ".doa3-costumes.json"
-DOA3_COSTUMES_LAYOUT = 5
+DOA3_COSTUMES_LAYOUT = 6
 _DOA3_DISC_DUPLICATE_STEMS = frozenset({
     "kas00", "kas01", "kas02", "kas03", "kas04", "kas05",
     "kas11", "kas12", "kas13", "kas14", "kas15", "kas16",
