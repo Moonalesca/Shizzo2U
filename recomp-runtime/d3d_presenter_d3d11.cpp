@@ -11,6 +11,7 @@
 #include "d3d_motion.h"
 #include "d3d_shader_cache.h"
 #include "d3d_vblank.h"
+#include "d3d_window_events.h"
 #include "input_keyboard_win32.h"
 #include "overlay_d3d11.h"
 #include "screenshot.h"
@@ -282,6 +283,7 @@ struct RecompD3dPresenter {
     unsigned preferred_fullscreen = 1u;
     bool exclusive = false;            // the swap chain is in DXGI exclusive fullscreen
     bool toggle_requested = false;     // F11 or Alt+Enter, applied after the next present
+    RecompCursorIdle cursor;
     unsigned display_mode_applied = 0u;
     bool widescreen = false;
     uint32_t aspect_w = 16u, aspect_h = 9u; // widescreen shape, from RECOMP_D3D_WIDESCREEN
@@ -847,6 +849,9 @@ LRESULT CALLBACK presenterWindowProc(
             presenter->display_mode = 1u;
         }
         if (message == WM_DISPLAYCHANGE && presenter != nullptr) presenter->refresh.next_check_ns = 0;
+        if (recompOpensKeyMenu(message, wparam)) return 0;
+        if (message == WM_SETCURSOR && presenter != nullptr &&
+            recompHideCursor(window, lparam, presenter->cursor, presenter->fullscreen)) return TRUE;
         if (message == WM_CLOSE) {
             if (presenter != nullptr) {
                 presenter->close_requested = true;
@@ -1049,6 +1054,7 @@ void releaseGraphics(RecompD3dPresenter *presenter, bool keep_device = false, bo
 
 void releasePresenter(RecompD3dPresenter *presenter, bool keep_device = false)
 {
+    SetThreadExecutionState(ES_CONTINUOUS);
     releaseGraphics(presenter, keep_device, false);
     if (presenter->present_log != nullptr) {
         std::fclose(presenter->present_log);
@@ -5407,6 +5413,8 @@ RecompD3dPresenterError d3d_backend_create(
         }
     }
     created->owner_thread = GetCurrentThreadId();
+    // Pad input and movies do not count as use, so Windows would turn the display off.
+    SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED);
     if (!createWindow(created)) {
         releasePresenter(created);
         delete created;
@@ -5774,6 +5782,7 @@ RecompD3dPresenterError d3d_backend_pump(RecompD3dPresenter *presenter)
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
+    recompRestCursor(presenter->window, presenter->cursor, presenter->fullscreen);
     return presenter->close_requested ? RECOMP_D3D_PRESENTER_CLOSED : RECOMP_D3D_PRESENTER_OK;
 }
 
