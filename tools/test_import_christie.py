@@ -869,6 +869,33 @@ class ImporterTests(unittest.TestCase):
                     self.assertEqual(output.getvalue().count("\n"), 1)
                     self.assertIn("changed while", output.getvalue())
 
+    def test_a_refresh_without_the_doa4_disc_keeps_only_current_slope_throws(self):
+        import optional_discs
+
+        throws = {"christie.bin": b"throws", "christie.mot": b"throws", "edges.bin": b"throws"}
+        base = {"christie.bin": b"base", "christie.mot": b"base", "command_list.bin": b"new"}
+        current = {name: hashlib.sha256(data).hexdigest() for name, data in throws.items()}
+        for case, results, expected in (
+                ("current", current, {**throws, "command_list.bin": b"new"}),
+                ("outdated", {**current, "christie.mot": "0" * 64}, base)):
+            with self.subTest(case), tempfile.TemporaryDirectory() as root, mock.patch.object(importer, "ROOT", root):
+                out = os.path.join(root, "private", "christie")
+                os.makedirs(os.path.join(root, "tools"))
+                for name in (os.path.join("tools", "import_christie.py"), "DOA2.xbe"):
+                    open(os.path.join(root, name), "wb").close()
+                importer.write_outputs(out, {**throws, "command_list.bin": b"old"})
+                with mock.patch.object(importer, "convert", return_value=(base, {})), \
+                        mock.patch.object(importer, "RESULTS_DOA4", results), \
+                        mock.patch.object(optional_discs, "_christie_disc_dir", return_value=root), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    code = optional_discs._import_christie(root, root, lambda command: importer.main(command[2:]))
+                self.assertEqual(code, 0)
+                installed = {}
+                for name in os.listdir(out):
+                    with open(os.path.join(out, name), "rb") as file:
+                        installed[name] = file.read()
+                self.assertEqual(installed, expected)
+
     def test_archive_entries_are_found_by_name_and_by_content(self):
         with tempfile.TemporaryDirectory() as disc:
             with open(os.path.join(disc, "loadfile.afs"), "wb") as file:

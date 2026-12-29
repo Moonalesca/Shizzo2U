@@ -347,6 +347,8 @@ def _import_christie(root, disc_path, run, all_discs=None):
     doa4 = (all_discs or {}).get("doa4") or remembered_discs(root, needed=("doa4",)).get("doa4")
     if doa4:
         cmd.extend(["--doa4", str(doa4)])
+    elif (Path(root) / "private" / "christie" / "edges.bin").is_file():
+        cmd.append("--keep-slope-throws")
     return run(cmd)
 
 

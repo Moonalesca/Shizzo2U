@@ -573,6 +573,18 @@ def installed_identity(out_dir):
         return "none"
 
 
+def has_current_slope_throws(out_dir):
+    """True when out_dir holds the DOA4 slope-throw files this version writes."""
+    try:
+        for name, digest in RESULTS_DOA4.items():
+            with open(os.path.join(out_dir, name), "rb") as file:
+                if sha256(file.read()) != digest:
+                    return False
+    except OSError:
+        return False
+    return True
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("source", help="your DOA3 ISO or extracted disc folder (Japan or Europe release)")
@@ -583,6 +595,8 @@ def main(argv=None):
     parser.add_argument("--out", default=os.path.join(ROOT, "private", "christie"))
     # The installed_identity() a rebuild was decided for: an import that finished since then stays.
     parser.add_argument("--replacing", help=argparse.SUPPRESS)
+    # A launcher refresh without the DOA4 disc: her installed slope throws stay if they are current.
+    parser.add_argument("--keep-slope-throws", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.doa4 is not None and args.doa4_pos is not None:
         parser.error("pass the DOA4 disc either as the second argument or with --doa4, not both")
@@ -614,6 +628,9 @@ def main(argv=None):
         if doa4 is not None:
             doa4.close()
     stale = ("continue.bin", "edges.bin") if doa4 is None else ("continue.bin",)
+    if args.keep_slope_throws and doa4 is None and has_current_slope_throws(args.out):
+        files = {name: data for name, data in files.items() if name not in RESULTS_DOA4}
+        stale = ("continue.bin",)
     try:
         if _is_install_christie_out(args.out):
             from game_process import RUNNING_EXIT, christie_install_lock, refuse_if_running
