@@ -688,7 +688,9 @@ unsigned recomp_costume_inject_menu_bank(unsigned fighter)
     if (fighter >= FIGHTERS) return fighter;
     const unsigned resolved = tag_actor_bank(fighter);
     const int active = active_side_slot(resolved);
-    if (active >= 0) {
+    /* Only if that side draws the bone bank asked for; else find the slot that does. */
+    if (active >= 0 && fighter_for_slot((unsigned)active,
+            *recomp_memory_u32(ADDR_SLOT_DRAW_CTX + (unsigned)active * SLOT_DRAW_CTX_STRIDE + 0x28u)) == resolved) {
         const unsigned s = (unsigned)active;
         const uint8_t ch = *recomp_memory(ADDR_SLOT_INFO + s * SLOT_INFO_STRIDE + 2u, 1u);
         const uint8_t costume = *recomp_memory(ADDR_SLOT_INFO + s * SLOT_INFO_STRIDE + 3u, 1u);

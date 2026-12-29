@@ -962,6 +962,14 @@ static int test_story_menu_bank_lookup_by_bone_bank(void)
     CHECK(recomp_costume_inject_menu_bank(0u) == 1u);
     CHECK(recomp_costume_inject_menu_bank(2u) == 2u);
 
+    /* The same with both sides drawn: side 1's slot 1 does not draw bank 1. */
+    *recomp_memory(ADDR_MATCH_SIDE_VISIBLE, 1u) = 1u;
+    *recomp_memory(ADDR_MATCH_SIDE_BANK, 1u) = 0u;
+    *recomp_memory(ADDR_MATCH_SIDE_VISIBLE + MATCH_SIDE_STRIDE, 1u) = 1u;
+    *recomp_memory(ADDR_MATCH_SIDE_BANK + MATCH_SIDE_STRIDE, 1u) = 1u;
+    CHECK(recomp_costume_inject_menu_bank(1u) == 0u);
+    CHECK(recomp_costume_inject_menu_bank(0u) == 1u);
+
     *recomp_memory(ADDR_BATTLE_DEMO_SCENE, 1u) = 0u;
     CHECK(recomp_costume_inject_menu_bank(1u) == 1u);
     CHECK(recomp_costume_inject_menu_bank(0u) == 0u);

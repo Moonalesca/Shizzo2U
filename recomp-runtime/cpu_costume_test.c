@@ -463,16 +463,24 @@ int main(void)
         call_costume(tengu, 6u) == tengu_g1 && story[6] == tengu_g1);
     expect("Tengu Story scripted group 1 stays in scene",
         call_find(tengu) == tengu_g1 && story[6] == tengu_g1);
-    /* Group 0 in Story (0x69/0x6b) still randomizes and agrees across scene & fight. */
-    begin();
-    unlocked_groups = 3u;
-    story_player_char = 0x05u;
-    opponents[6] = tengu;
-    story[6] = tengu_g0;
-    const uint32_t tengu_scene = call_find(tengu);
-    base_result = story[6];
-    expect("Tengu Story group 0 randomizes consistently between scene and fight",
-        story[6] == tengu_scene && call_costume(tengu, 6u) == tengu_scene);
+    /* Group 0 in Story (0x69/0x6b) still randomizes and agrees across scene &
+       fight. The first opponent's low bit flips the hash's, so with two groups
+       exactly one of these runs changes his costume. */
+    unsigned tengu_changed = 0u;
+    for (uint8_t first = 0u; first < 2u; ++first) {
+        begin();
+        unlocked_groups = 2u;
+        story_player_char = 0x05u;
+        opponents[0] = first;
+        opponents[6] = tengu;
+        story[6] = tengu_g0;
+        const uint32_t tengu_scene = call_find(tengu);
+        base_result = story[6];
+        expect("Tengu Story group 0 agrees between scene and fight",
+            story[6] == tengu_scene && call_costume(tengu, 6u) == tengu_scene);
+        tengu_changed += tengu_scene != tengu_g0;
+    }
+    expect("Tengu Story group 0 still randomizes", tengu_changed == 1u);
     /* Outside Story (e.g. Time Attack), Tengu group 1 is still plain and replaced. */
     begin();
     battle_mode = 4u;
