@@ -1854,9 +1854,7 @@ RecompD3dPresenterError bindTarget(
                     presenter->context->End(vis);
                     if (presenter->visibility_drew) {
                         UINT64 prior = 0u;
-                        HRESULT hr;
-                        while ((hr = recompD3dQueryData(presenter->context, presenter->device, vis, &prior)) == S_FALSE) {}
-                        if (FAILED(hr)) {
+                        if (FAILED(recompD3dWaitQuery(presenter->context, presenter->device, vis, &prior))) {
                             releaseCom(render);
                             releaseCom(sample);
                             return RECOMP_D3D_PRESENTER_HOST_FAILURE;
