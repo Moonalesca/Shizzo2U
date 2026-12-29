@@ -201,11 +201,22 @@ static RecompCostumeAsset *make_girl_asset(float rx, float rz, float y0, float y
         sk->collider[0].type = 5u; /* ellipsoid */
         sk->collider[0].p[0] = 0.0f; sk->collider[0].p[1] = y0 + 0.05f; sk->collider[0].p[2] = 0.0f;
         sk->collider[0].p[3] = rx;   sk->collider[0].p[4] = 0.10f;      sk->collider[0].p[5] = rz;
-        a->skirts[0].ref_count = 1u;
-        a->skirts[0].ref = calloc(1, sizeof *a->skirts[0].ref);
+        /* Two vertices sharing physics point 0 with symmetric authored offsets. */
+        const Vtx2 *sv3 = (const Vtx2 *)a->parts[3].vertices;
+        a->skirts[0].ref_count = 2u;
+        a->skirts[0].ref = calloc(2, sizeof *a->skirts[0].ref);
         a->skirts[0].ref[0].point = 0u;
         a->skirts[0].ref[0].part = 3u;
         a->skirts[0].ref[0].vertex = 0u;
+        a->skirts[0].ref[1].point = 0u;
+        a->skirts[0].ref[1].part = 3u;
+        a->skirts[0].ref[1].vertex = 1u;
+        for (unsigned q = 0; q < 3u; ++q) {
+            const float p0 = (&sv3[0].x)[q], p1 = (&sv3[1].x)[q];
+            const float mid = 0.5f * (p0 + p1);
+            a->skirts[0].ref[0].offset[q] = p0 - mid;
+            a->skirts[0].ref[1].offset[q] = p1 - mid;
+        }
     }
     return a;
 }
@@ -269,12 +280,14 @@ int main(void)
     CHECK(out->chains[0].shape.collider[0].radius < rxA &&
           fabsf(out->chains[0].shape.collider[0].radius - rxB) < 0.012f);
 
-    /* Skirt roots, spacing, and ellipsoid collider must shrink to Girl B's waist. */
+    /* Skirt roots, link lengths, spacing, and ellipsoid collider must shrink to Girl B. */
     CHECK(fabsf(out->skirts[0].shape.root[1][0] - rxB) < 0.008f);
+    CHECK(out->skirts[0].shape.length[0] < 0.05f && out->skirts[0].shape.length[0] > 0.035f);
     CHECK(out->skirts[0].shape.spacing[0] < 2.0f * rxA);
     CHECK(fabsf(out->skirts[0].shape.collider[0].p[3] - rxB) < 0.012f);
 
-    /* Pose the refitted asset through the real pose engine to ensure finite outputs. */
+    /* Pose the refitted asset through the real pose engine to ensure finite outputs
+       and verify posed skirt vertices preserve their refitted separation. */
     float bones[RECOMP_COSTUME_DOAX_BONES][16];
     for (unsigned b = 0; b < RECOMP_COSTUME_DOAX_BONES; ++b) set_trans(bones[b], 0.0f, 0.0f, 0.0f);
     set_trans(bones[23], 0.0f, b23B, 0.0f);
@@ -288,6 +301,24 @@ int main(void)
         const RecompCostumePart *p = &out->parts[i];
         for (uint32_t v = 0; v < p->vertex_count * 8u; ++v)
             CHECK(isfinite(p->skinned[v]));
+    }
+    {
+        const RecompCostumeAssetSkirt *sk_out = &out->skirts[0];
+        const RecompCostumePart *sp_out = &out->parts[sk_out->ref[0].part];
+        const float *q0 = sp_out->skinned + (size_t)sk_out->ref[0].vertex * 8u;
+        const float *q1 = sp_out->skinned + (size_t)sk_out->ref[1].vertex * 8u;
+        const float posed_sep = sqrtf((q1[0] - q0[0]) * (q1[0] - q0[0]) +
+            (q1[1] - q0[1]) * (q1[1] - q0[1]) + (q1[2] - q0[2]) * (q1[2] - q0[2]));
+        const Vtx2 *src_v = (const Vtx2 *)girlA->parts[3].vertices;
+        const float src_sep = sqrtf((src_v[1].x - src_v[0].x) * (src_v[1].x - src_v[0].x) +
+            (src_v[1].y - src_v[0].y) * (src_v[1].y - src_v[0].y) +
+            (src_v[1].z - src_v[0].z) * (src_v[1].z - src_v[0].z));
+        const Vtx2 *dst_v = (const Vtx2 *)sp_out->vertices;
+        const float refit_sep = sqrtf((dst_v[1].x - dst_v[0].x) * (dst_v[1].x - dst_v[0].x) +
+            (dst_v[1].y - dst_v[0].y) * (dst_v[1].y - dst_v[0].y) +
+            (dst_v[1].z - dst_v[0].z) * (dst_v[1].z - dst_v[0].z));
+        CHECK(refit_sep < src_sep - 0.004f);
+        CHECK(fabsf(posed_sep - refit_sep) < 1e-4f);
     }
     recomp_costume_pose_free(&pose);
 
@@ -328,13 +359,13 @@ int main(void)
         CHECK(memcmp(p->vertices, girlA->parts[2].vertices, (size_t)p->vertex_count * p->stride) == 0);
     }
 
-    /* 4. Unmatched shared region must NOT trigger the identity shortcut: shift back
-       skin outward and perturb its UVs so all back-zone landmark matches are rejected
-       while front-zone matches and anchor bones coincide. */
+    /* 4. Partially matched shared region must NOT trigger the identity shortcut:
+       leave half of back skin matching identically while shifting the other half
+       outward with perturbed UVs so zone_matches > 0 yet zone_matches != na. */
     recomp_suit_refit_clear_cache();
     RecompCostumeAsset *girlD = make_girl_asset(rxA, rzA, y0A, y1A, b0A, b23A, nA, 0.07f, false);
     Vtx2 *d_back = (Vtx2 *)girlD->parts[1].vertices;
-    for (uint32_t v = 0; v < girlD->parts[1].vertex_count; ++v) {
+    for (uint32_t v = girlD->parts[1].vertex_count / 2u; v < girlD->parts[1].vertex_count; ++v) {
         d_back[v].z -= 0.015f;
         d_back[v].u += 0.5f;
     }

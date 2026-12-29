@@ -640,7 +640,7 @@ static bool fit_rbf_warp(const BodySurface *src, const float rest_src[RECOMP_COS
                 ++zone_matches;
             }
         }
-        if (zone_matches == 0u) all_shared_zones_matched = false;
+        if (zone_matches != na) all_shared_zones_matched = false;
     }
 
     /* Check skeleton displacement on torso/neck bones too for exact-fit detection. */
@@ -1252,6 +1252,22 @@ static void warp_skirt_shape(RecompSuitSkirtShape *sh, const RbfWarp *warp,
     for (uint32_t c = 0; c < sh->cols && c < RECOMP_SUIT_SKIRT_MAX; ++c) {
         memcpy(old_roots[c], sh->root[c], 12);
         warp_bone_point(warp, sh->bone, rest_src, rest_dst, old_roots[c], sh->root[c], NULL);
+        const float rl = len3(sh->rest[c]);
+        if (rl > 1e-6f && sh->length[c] > 1e-6f) {
+            const float span = sh->length[c] * (float)(sh->rows > 0u ? sh->rows : 1u);
+            float old_tip[3], new_tip[3];
+            for (unsigned q = 0; q < 3u; ++q)
+                old_tip[q] = old_roots[c][q] + (sh->rest[c][q] / rl) * span;
+            warp_bone_point(warp, sh->bone, rest_src, rest_dst, old_tip, new_tip, NULL);
+            float dvec[3];
+            for (unsigned q = 0; q < 3u; ++q) dvec[q] = new_tip[q] - sh->root[c][q];
+            const float new_span = len3(dvec);
+            const float ratio = new_span / span;
+            if (ratio > 0.5f && ratio < 2.0f) {
+                sh->length[c] *= ratio;
+                for (unsigned q = 0; q < 3u; ++q) sh->rest[c][q] = (dvec[q] / new_span) * rl;
+            }
+        }
     }
     for (uint32_t c = 0; c + 1u < sh->cols && c + 1u < RECOMP_SUIT_SKIRT_MAX; ++c) {
         orig_perim += sqrtf(dist2_3(old_roots[c], old_roots[c + 1u]));
@@ -1484,6 +1500,20 @@ bool recomp_suit_refit_compose(const RecompCostumeAsset *body_src,
                 if (sp < suit_src->part_count && suit_part_map[sp] != UINT32_MAX) {
                     kd->ref[rn] = ks->ref[r];
                     kd->ref[rn].part = suit_part_map[sp];
+                    if (!warp->identity) {
+                        const RecompCostumePart *ps = &suit_src->parts[sp];
+                        const RecompCostumePart *pd = &out->parts[suit_part_map[sp]];
+                        RecompD3dVertexLayout ls, ld;
+                        if (ks->ref[r].vertex < ps->vertex_count && ks->ref[r].vertex < pd->vertex_count &&
+                            recomp_d3d_fvf_layout(ps->fvf, &ls) && recomp_d3d_fvf_layout(pd->fvf, &ld)) {
+                            float vs_w[3], vd_w[3], ns_w[3], nd_w[3], p_src[3], p_dst[3];
+                            vertex_rest_world(ps, &ls, rest_src, ks->ref[r].vertex, vs_w, ns_w);
+                            vertex_rest_world(pd, &ld, rest_dst, ks->ref[r].vertex, vd_w, nd_w);
+                            for (unsigned q = 0; q < 3u; ++q) p_src[q] = vs_w[q] - ks->ref[r].offset[q];
+                            eval_rbf(warp, p_src, p_dst, NULL);
+                            for (unsigned q = 0; q < 3u; ++q) kd->ref[rn].offset[q] = vd_w[q] - p_dst[q];
+                        }
+                    }
                     ++rn;
                 }
             }
