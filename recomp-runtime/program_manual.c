@@ -15,6 +15,7 @@
 #include "big_xpr.h"
 #include "cpu_costume.h"
 #include "extra_costumes.h"
+#include "fighter_props.h"
 #include "multi_cloth.h"
 #include "dsound_api_adapter.h"
 #include "fiber_adapter.h"
@@ -402,6 +403,13 @@ static void unlocked_costume_groups(void)
     recomp_extra_costumes_unlocked_groups_with_base(recomp_christie_lookup_manual(0x0011e410u));
 }
 
+static void fighter_physics_init_dispatch(void)
+{
+    /* Chain fighter_props (appends missing cutscene/victory props before 0x587f0)
+       into multi_cloth (loads any companion .mcl after 0x587f0). */
+    recomp_multi_cloth_physics_init_with_base(recomp_fighter_props_lookup_manual(0x000587f0u));
+}
+
 static void fighter_render_task_dispatch(void)
 {
     /* Always chain live_fight's 0x8000 hidden-frame skip-draw wrapper into
@@ -409,6 +417,9 @@ static void fighter_render_task_dispatch(void)
        deterministic cloth physics identically to visible frames. */
     recomp_multi_cloth_render_task_with_base(recomp_live_fight_lookup(0x0005a740u));
 }
+
+extern void sub_000216E0(void);
+void recomp_live_save_blob_decrypt_orig(void) { sub_000216E0(); }
 
 RecompFunction recomp_lookup_manual(uint32_t guest_address)
 {
@@ -470,6 +481,7 @@ RecompFunction recomp_lookup_manual(uint32_t guest_address)
     if (function == NULL) function = recomp_fiber_lookup_manual(guest_address);
     if (function == NULL) function = recomp_input_lookup_manual(guest_address);
     if (function == NULL) function = recomp_xvoice_lookup_manual(guest_address);
+    if (function == NULL) function = recomp_xvoice_doa2u_menu_lookup(guest_address);
     /* CRI Sofdec: movies decode on a host thread (mwply_adapter.c). */
     if (function == NULL) function = recomp_mwply_lookup_manual(guest_address);
     /* The free camera wraps the camera build, only while it is allowed. */
@@ -495,8 +507,15 @@ RecompFunction recomp_lookup_manual(uint32_t guest_address)
     if (function == NULL) function = recomp_extra_costumes_lookup_manual(guest_address);
     /* A mod's fighter model over the 2 MiB load slot (big_xpr.c). */
     if (function == NULL) function = recomp_big_xpr_lookup_manual(guest_address);
+    /* Both multi_cloth.c and fighter_props.c hook fighter_physics_table_load (0x587f0). */
+    if (function == NULL && guest_address == 0x000587f0u &&
+        recomp_multi_cloth_lookup_manual(guest_address) != NULL &&
+        recomp_fighter_props_lookup_manual(guest_address) != NULL)
+        return fighter_physics_init_dispatch;
     /* Native DOA4 MULTI_CLOTH solver for offline add-on costumes (multi_cloth.c). */
     if (function == NULL) function = recomp_multi_cloth_lookup_manual(guest_address);
+    /* Fallback stock cutscene/victory props missing from add-on costumes (fighter_props.c). */
+    if (function == NULL) function = recomp_fighter_props_lookup_manual(guest_address);
     /* Offline Character Select wraps the stock list for DOAXBV and remembers picks. */
     if (function == NULL) function = recomp_select_memory_lookup_manual(guest_address);
     /* Options -> Language persists across restarts (.recomp-storage/language.json). */

@@ -14,8 +14,11 @@ Lisa has no DOA2U fighter.
 The swimsuits are built on the fly from **your own DOAXBV disc**. No DOAXBV
 data ships: the suit recipes (`recipes/doaxbv-suits.pack.gz`, in this
 repository) hold only numbers and locations on the disc (see
-[How it works](#how-it-works)). The pack holds 2,149 recipes across its seven
-girls, 307 for each of the six fighters above.
+[How it works](#how-it-works)). The pack holds 2,152 base recipes across its
+seven girls (including Lisa's three exclusives on Helena's matching body), and
+at load time every girl's character-exclusive swimsuits are refitted onto every
+other supported fighter's body so all 328 DOAXBV swimsuits are available to each
+fighter.
 
 ## Getting the swimsuits
 
@@ -78,6 +81,7 @@ until a picture is ready.
 | Previous or next suit on the DOAXBV row | Left / Right | Left / Right |
 | Reopen the list from the DOAXBV row | X | A |
 | Random suit on the DOAXBV row | Y | S |
+| Previous or next hairstyle on the DOAXBV row | LT / RT | E / R |
 | Move between pictures; hold to scroll | D-pad or left stick | Arrow keys |
 | Previous or next group | LT / RT | E / R |
 | Open or close Favorites in the browser | X | A |
@@ -104,11 +108,15 @@ so your fighter stays unobstructed; when both players browse at once, each
 browser narrows to pages of six over the `COS.` tabs, and **LB** (**Q** on
 keyboard) hides or restores the list while you keep scrolling.
 
-The row uses the first available stock costume for hair. Tina, Lei Fang and
+The row uses the first available stock costume for hair. If that costume has
+more than one hairstyle (Kasumi and Lei Fang), **LT / RT** on the row changes
+it, and the suit is confirmed with the one you see. For the hair of another
+costume, confirm that costume and put the swimsuit on in the fight. Tina, Lei Fang and
 Christie keep that costume's bare DOA2U hands; the other girls use the suit's
 own bare hands rather than its gloves, hand armor or wrist bands. DOA2U and
 Remember Picks receive that stock costume. Confirming a normal costume clears
-the swimsuit. Online selection keeps the game's own list.
+the swimsuit. Online selection keeps the game's own list; use the
+[L3 menu](#online) there.
 
 ## In a fight
 
@@ -142,6 +150,17 @@ her DOA2U costume through every DOAXBV swimsuit she can wear.
 Favorites are kept per girl in `private/suit-favorites.txt` and last between
 sessions.
 
+### Online
+
+On DOA ONLINE, **L3** opens the same menu on Character Select and in the fight,
+and **LB / LT**, **RB / RT** or **1** dress your own fighter, whichever side you
+are on. She keeps the suit for the next fights until you leave DOA ONLINE.
+
+Everyone in the room who has a DOAXBV disc set sees it, spectators too: the
+games tell each other which suit is worn, never its files, and each draws it
+from its own disc. A player without a disc sees the costume under it.
+DOA TV viewers do not see the fighters' suits.
+
 ### In Free Camera
 
 In [Free Camera and Photo Mode](free-camera.md), press **D-Pad Left** (without
@@ -152,7 +171,8 @@ cycles the camera speed there and does not open the Swimsuits menu.
 
 ## How it works
 
-Offline, `select_memory.cpp` wraps the game's costume list and its cycle
+Online, `live_costumes.c` sends each player's suits to the room and puts the
+others' on their fighters. Offline, `select_memory.cpp` wraps the game's costume list and its cycle
 routine. `costume_select.cpp` handles browsing and sends a suit to the
 renderer for the selected fighter and side. No new costume ID is stored in
 the game or the save file.
@@ -178,9 +198,10 @@ once.
 At run time the costume injector (`recomp-runtime/costume_inject.c`) loads a
 suit when it is chosen: `costume_menu.c` manages the suit catalog, favorites
 and overlay controls, `costume_asset.c` and `suit_recipe.c` read the ranges
-the recipe names from the disc image or folder and parse its `DXC1` image,
-`costume_pose.c` retargets DOAXBV's skeleton and simulates physics, and the
-injector draws the suit over the fighter's body. Ankles, elbows, wrists and
+the recipe names from the disc image or folder and parse its `DXC1` image
+(composing cross-character exclusive suits onto the target girl's body via
+`suit_refit.c`), `costume_pose.c` retargets DOAXBV's skeleton and simulates
+physics, and the injector draws the suit over the fighter's body. Ankles, elbows, wrists and
 toes bend each frame as DOAXBV bends them (`suit_joints.c`, with
 `body_joints.c`); legs, skirts and tassels follow `suit_legs.c`,
 `suit_skirt.c` and `suit_chain.c`. `costume_teams.c` keeps each girl's suit per

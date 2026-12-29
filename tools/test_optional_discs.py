@@ -513,8 +513,16 @@ class ImportAndCliTests(unittest.TestCase):
             with patch.object(Path, "read_bytes", side_effect=PermissionError):
                 self.assertTrue(optional_discs._christie_current(self.root))
             current = hashlib.sha256(b"data").hexdigest()
+            command_list = christie_dir / "command_list.bin"
             for results in ("RESULTS", "RESULTS_DOA4"):
-                with patch.dict(getattr(import_christie, results), {"christie.bin": current}):
+                with patch.dict(getattr(import_christie, results), {"christie.bin": current}), \
+                        patch.dict(import_christie.RESULTS, {"command_list.bin": current}):
+                    # So is one with a missing or outdated command list, which online play compares too.
+                    command_list.unlink(missing_ok=True)
+                    self.assertIn("christie", optional_discs.missing_assets(self.root, "doa3"))
+                    command_list.write_bytes(b"old")
+                    self.assertIn("christie", optional_discs.missing_assets(self.root, "doa3"))
+                    command_list.write_bytes(b"data")
                     self.assertNotIn("christie", optional_discs.missing_assets(self.root, "doa3"))
 
             with patch("optional_discs.discover_discs", return_value={}):
@@ -707,7 +715,7 @@ class ImportAndCliTests(unittest.TestCase):
         self.assertFalse(optional_discs._has_christie_slope_throws(self.root))
         self.assertTrue(optional_discs._has_doa4_costumes(self.root))
 
-        # Older v1-v4 receipts trigger a re-import (stock variants in v2, Tengu wind tag 0x10 in v3, Helena bow overrides in v4, tin03 object pruning in v5).
+        # Older v1-v5 receipts trigger a re-import (stock variants in v2, Tengu wind tag 0x10 in v3, Helena bow overrides in v4, tin03 object pruning in v5, the same files on every CPU in v6).
         receipt = self.root / "mods" / optional_discs.DOA4_COSTUMES_RECEIPT
         receipt.write_text(json.dumps({"christie": True}) + "\n", encoding="utf-8")
         self.assertFalse(optional_discs._has_doa4_costumes(self.root))
@@ -716,6 +724,8 @@ class ImportAndCliTests(unittest.TestCase):
         receipt.write_text(json.dumps({"christie": True, "layout": 3}) + "\n", encoding="utf-8")
         self.assertFalse(optional_discs._has_doa4_costumes(self.root))
         receipt.write_text(json.dumps({"christie": True, "layout": 4}) + "\n", encoding="utf-8")
+        self.assertFalse(optional_discs._has_doa4_costumes(self.root))
+        receipt.write_text(json.dumps({"christie": True, "layout": 5}) + "\n", encoding="utf-8")
         self.assertFalse(optional_discs._has_doa4_costumes(self.root))
 
         # Legacy install without receipt still re-imports when old rNN stock replacements are present.
@@ -844,7 +854,7 @@ class ImportAndCliTests(unittest.TestCase):
         self.assertFalse(optional_discs.doa4_import_failed(self.root, "costumes", "doa4.iso"))
         run.assert_not_called()
         self.assertEqual(receipt.read_bytes(), b"earlier import")
-        self.assertIn("Close DOA2U", err.getvalue())
+        self.assertIn("Close the game", err.getvalue())
 
     def test_costume_import_never_installs_into_unrelated_python(self):
         with patch.dict("sys.modules", {"numpy": None}), patch("sys.prefix", str(self.base / "other")):

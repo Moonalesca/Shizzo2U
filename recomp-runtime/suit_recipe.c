@@ -1075,7 +1075,12 @@ bool recomp_suit_recipe_build(const uint8_t *recipe, size_t recipe_size, RecompS
 
 /* ---- the shipped pack --------------------------------------------------- */
 
-typedef struct PackSuit { RecompSuitPackSuit info; uint32_t first, count; } PackSuit;
+typedef struct PackSuit {
+    RecompSuitPackSuit info;
+    uint32_t first, count;
+    bool refit;
+    uint32_t body_source, suit_source;
+} PackSuit;
 
 struct RecompSuitPack {
     FILE *file;
@@ -1086,6 +1091,113 @@ struct RecompSuitPack {
     uint32_t *chunk_offset, *chunk_length;
     uint64_t data;            /* file offset of the chunk data */
 };
+
+/* Expands girl-exclusive suits (suit IDs present on exactly one girl in the
+   pack) to every other girl who has a native base body in the pack, sorted
+   by suit ID within each girl's list. */
+static bool synthesize_exclusive_suits(RecompSuitPack *k)
+{
+    if (k->girl_count < 2u || k->suit_count == 0u) return true;
+    uint32_t *base_raw = malloc((size_t)k->girl_count * sizeof *base_raw);
+    typedef struct UniqueSuit { uint32_t suit, owner_raw, count; } UniqueSuit;
+    UniqueSuit *uniq = malloc((size_t)k->suit_count * sizeof *uniq);
+    if (!base_raw || !uniq) { free(base_raw); free(uniq); return false; }
+
+    for (uint32_t g = 0; g < k->girl_count; ++g) base_raw[g] = UINT32_MAX;
+    uint32_t uniq_n = 0u;
+    for (uint32_t i = 0; i < k->suit_count; ++i) {
+        const uint32_t g = k->suits[i].info.girl, sid = k->suits[i].info.suit;
+        if (base_raw[g] == UINT32_MAX) base_raw[g] = i;
+        uint32_t found = UINT32_MAX;
+        for (uint32_t u = 0; u < uniq_n; ++u)
+            if (uniq[u].suit == sid) { found = u; break; }
+        if (found == UINT32_MAX) {
+            uniq[uniq_n].suit = sid;
+            uniq[uniq_n].owner_raw = i;
+            uniq[uniq_n].count = 1u;
+            ++uniq_n;
+        } else {
+            ++uniq[found].count;
+        }
+    }
+
+    uint32_t excl_n = 0u;
+    for (uint32_t u = 0; u < uniq_n; ++u)
+        if (uniq[u].count == 1u) uniq[excl_n++] = uniq[u];
+    if (excl_n == 0u) { free(base_raw); free(uniq); return true; }
+
+    /* Sort exclusives by suit ID so merged per-girl lists stay sorted. */
+    for (uint32_t i = 0; i < excl_n; ++i)
+        for (uint32_t j = i + 1u; j < excl_n; ++j)
+            if (uniq[j].suit < uniq[i].suit) {
+                UniqueSuit t = uniq[i];
+                uniq[i] = uniq[j];
+                uniq[j] = t;
+            }
+
+    uint32_t added = 0u;
+    for (uint32_t g = 0; g < k->girl_count; ++g) {
+        if (base_raw[g] == UINT32_MAX) continue;
+        for (uint32_t e = 0; e < excl_n; ++e)
+            if (k->suits[uniq[e].owner_raw].info.girl != g) ++added;
+    }
+    if (added == 0u) { free(base_raw); free(uniq); return true; }
+
+    PackSuit *expanded = calloc((size_t)k->suit_count + added + 1u, sizeof *expanded);
+    uint32_t *raw_to_new = malloc((size_t)k->suit_count * sizeof *raw_to_new);
+    if (!expanded || !raw_to_new) {
+        free(expanded); free(raw_to_new); free(base_raw); free(uniq);
+        return false;
+    }
+
+    uint32_t out_n = 0u;
+    for (uint32_t g = 0; g < k->girl_count; ++g) {
+        uint32_t e = 0u;
+        for (uint32_t i = 0; i < k->suit_count; ++i) {
+            if (k->suits[i].info.girl != g) continue;
+            while (base_raw[g] != UINT32_MAX && e < excl_n && uniq[e].suit < k->suits[i].info.suit) {
+                const uint32_t owner_raw = uniq[e].owner_raw;
+                if (k->suits[owner_raw].info.girl != g) {
+                    PackSuit *dst = &expanded[out_n++];
+                    dst->info = k->suits[owner_raw].info;
+                    dst->info.girl = g;
+                    dst->refit = true;
+                    dst->body_source = base_raw[g];
+                    dst->suit_source = owner_raw;
+                }
+                ++e;
+            }
+            raw_to_new[i] = out_n;
+            expanded[out_n++] = k->suits[i];
+        }
+        while (base_raw[g] != UINT32_MAX && e < excl_n) {
+            const uint32_t owner_raw = uniq[e].owner_raw;
+            if (k->suits[owner_raw].info.girl != g) {
+                PackSuit *dst = &expanded[out_n++];
+                dst->info = k->suits[owner_raw].info;
+                dst->info.girl = g;
+                dst->refit = true;
+                dst->body_source = base_raw[g];
+                dst->suit_source = owner_raw;
+            }
+            ++e;
+        }
+    }
+
+    for (uint32_t i = 0; i < out_n; ++i) {
+        if (!expanded[i].refit) continue;
+        expanded[i].body_source = raw_to_new[expanded[i].body_source];
+        expanded[i].suit_source = raw_to_new[expanded[i].suit_source];
+    }
+
+    free(k->suits);
+    k->suits = expanded;
+    k->suit_count = out_n;
+    free(raw_to_new);
+    free(base_raw);
+    free(uniq);
+    return true;
+}
 
 RecompSuitPack *recomp_suit_pack_open(const char *path)
 {
@@ -1128,6 +1240,7 @@ RecompSuitPack *recomp_suit_pack_open(const char *path)
 #else
         k->data = (uint64_t)ftello(k->file);
 #endif
+        ok = synthesize_exclusive_suits(k);
     }
     if (!ok) { recomp_suit_pack_close(k); return NULL; }
     return k;
@@ -1152,9 +1265,18 @@ const RecompSuitPackSuit *recomp_suit_pack_suit(const RecompSuitPack *k, uint32_
     return k && i < k->suit_count ? &k->suits[i].info : NULL;
 }
 
+bool recomp_suit_pack_refit_sources(const RecompSuitPack *k, uint32_t index,
+    uint32_t *body_source, uint32_t *suit_source)
+{
+    if (!k || index >= k->suit_count || !k->suits[index].refit) return false;
+    if (body_source) *body_source = k->suits[index].body_source;
+    if (suit_source) *suit_source = k->suits[index].suit_source;
+    return true;
+}
+
 bool recomp_suit_pack_recipe(RecompSuitPack *k, uint32_t index, uint8_t **recipe, size_t *size)
 {
-    if (!k || index >= k->suit_count || !recipe || !size) return false;
+    if (!k || index >= k->suit_count || k->suits[index].refit || !recipe || !size) return false;
     const PackSuit *s = &k->suits[index];
     size_t total = 0;
     for (uint32_t i = 0; i < s->count; ++i) total += k->chunk_length[k->refs[s->first + i]];

@@ -1588,7 +1588,9 @@ class BoosterLayoutTests(unittest.TestCase):
             "kas00", "kas01", "kas02", "kas03", "kas04", "kas05",
             "kas06", "kas07", "kas08", "kas10",
             "kas11", "kas12", "kas13", "kas14", "kas15", "kas16",
-            "kor00", "kor02", "kor04", "kor05", "kor09",
+            "gen00", "gen01", "hik00", "hik03", "jan00", "jan01", "jan02", "jan03", "jan04",
+            "kor00", "kor02", "kor04", "kor05", "kor07", "kor09",
+            "ryu00", "ryu01", "ryu02", "ryu03", "sam00", "sam01", "zac00", "zac01",
             "kte00", "kte01", "kte02",
             "nin00", "nin01", "nin02", "nin03",
             "tin00", "tin01", "tin02", "tin03",
@@ -1606,6 +1608,28 @@ class BoosterLayoutTests(unittest.TestCase):
             "aya00": ("aya", "costumes/13/s01_0"),
             "aya01": ("aya", "costumes/13/s01_1"),
             "kte00": ("ein", "costumes/03/00"),
+            "nin00": ("ein", "costumes/03/01"),
+            "nin01": ("ein", "costumes/03/02"),
+            "nin02": ("ein", "costumes/03/03"),
+            "nin03": ("ein", "costumes/03/04"),
+            "bas00": ("bas", "costumes/09/00"),
+            "bas01": ("bas", "costumes/09/01"),
+            "bas02": ("bas", "costumes/09/02"),
+            "bay01": ("leo", "costumes/08/00"),
+            "bay02": ("leo", "costumes/08/01"),
+            "bay03": ("leo", "costumes/08/02"),
+            "gen01": ("gen", "costumes/06/00"),
+            "hik03": ("hel", "costumes/07/00"),
+            "jan00": ("jan", "costumes/02/00"),
+            "jan02": ("jan", "costumes/02/00_1"),
+            "jan01": ("jan", "costumes/02/01"),
+            "jan03": ("jan", "costumes/02/01_1"),
+            "kor07": ("kor", "costumes/21/00"),
+            "ryu00": ("ryu", "costumes/04/00"),
+            "ryu01": ("ryu", "costumes/04/01"),
+            "ryu02": ("ryu", "costumes/04/01_1"),
+            "sam01": ("bay", "costumes/24/00"),
+            "zac01": ("zac", "costumes/00/00"),
         })
         # Dependency order: parents precede variants and hairstyles in ascending hair index.
         order = [stem for stem, _h, _r in planned]
@@ -1613,9 +1637,11 @@ class BoosterLayoutTests(unittest.TestCase):
         self.assertLess(order.index("kas08"), order.index("kas07"))
         self.assertLess(order.index("kas07"), order.index("kas06"))
 
-        # USA 3.0 disc (no kas11..kas16, no Booster dupes) yields the exact same default catalog.
-        usa_stems = [s for s in jp_stems if s not in ("aya03", "aya04", "tin03", "kas11", "kas12", "kas13", "kas14", "kas15", "kas16")]
-        self.assertEqual(import_doa3_costumes.plan_doa3_disc_layout(usa_stems), planned)
+        # USA 3.0 disc (no kas11..kas16, no Booster dupes) yields the same catalog but for hik03 and nin03.
+        usa_stems = [s for s in jp_stems if s not in ("aya03", "aya04", "tin03", "hik03", "nin03",
+                                                      "kas11", "kas12", "kas13", "kas14", "kas15", "kas16")]
+        self.assertEqual(import_doa3_costumes.plan_doa3_disc_layout(usa_stems),
+                         [p for p in planned if p[0] not in ("hik03", "nin03")])
 
     def test_disc_layout_include_duplicates_handles_usa_vs_jp_and_shares_stock_rows(self):
         usa_stems = [
@@ -1965,7 +1991,7 @@ class BoosterLayoutTests(unittest.TestCase):
             receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
             self.assertEqual(receipt, {"layout": import_doa3_costumes.DOA3_DISC_LAYOUT, "include_duplicates": True})
 
-            # A partial --only refresh on a current layout-5 --include-duplicates install keeps the receipt.
+            # A partial --only refresh on a current-layout --include-duplicates install keeps the receipt.
             with mock.patch.object(import_doa3_costumes, "require_numpy"), \
                  mock.patch.object(import_doa3_costumes, "load_stock_templates", return_value=tmpls), \
                  mock.patch.object(import_doa3_costumes, "run_parallel", side_effect=self._fake_disc_convert([])):

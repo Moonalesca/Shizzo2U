@@ -394,8 +394,10 @@ Polygon offset now survives the simple-state model, captured draw and native
 rasterizer. The 5849 `ZBias(1)` receiver state is slope `-0.25`, D24 units
 `-1`, with fill offset enabled; resetting it restores zero bias. The reflection
 and floor-mirror receivers both use this state to separate their polygons
-from the floor. Active nonfinite parameters or fractional/out-of-range constant
-units stop explicitly. Disabled offset does not consume those parameters.
+from the floor. Active nonfinite parameters or out-of-range constant units stop explicitly;
+finite fractional constant units (used by DOA1U's camera-distance polygon
+offset) snap to 16 steps per power of two, because SDL_GPU needs a pipeline for
+each value. Disabled offset does not consume those parameters.
 The native rasterizer uses the [D3D11 depth-bias equation](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-output-merger-stage-depth-bias)
 with the existing D24 depth surfaces. Scaled main targets reconstruct slope
 per guest pixel in the receiver pixel shader, independently for X and Y, after
@@ -1407,18 +1409,20 @@ in Versus against the CPU: both picks, Stage Select, rounds, a KO replay and
 the next round, with no runtime stop. Still omitted: Story mode. Her only pair
 tag throws are with Helena, as in DOA3; other partners get the generic one. Her Pause Command List and Sparring
 Exercise list are converted from DOA3 (`0x26c6c0` Japan / `0x26d0c0` Europe,
-identical) into `command_list.bin` (`christie_bank.command_list`): 7 pages
+identical) into `command_list.bin` (`christie_tables.command_list`): 7 pages
 (omitting DOA3's Brad Wong stance page 3), UTF-16LE English/Japanese names and
 inputs, `4F -> 6F` on her Mid and Anti-air Kick Holds (`sit` `0x0e`/`0x14`),
 DOA3 `X!` analog markers converted to DOA2U `強X` (`0x2903b0`), situation codes
-remapped (`0x36 -> 0x31` crouching, `0x31 -> 0x00` running), backwards
-`0xffff`-prefixed Exercise move sequences renumbered to DOA2U moves, and her 5
-removed `2P+K`/`8P+K` Jakeiho sidestep entries dropped while keeping her
-ground-attack `8P+K` (`sit 0x0a`); `christie.c` relocates `command_list.bin` in
-runner memory and swaps it into stat slot 0 (`0x447950`/`0x44798c`/`0x4479c8`/
-`0x447914`) while Pause Command List and Exercise functions (`0x28b3a0`,
-`0x28b4c0`, `0x28b590`, `0x28b760`, `0x28b8f0`, `0x28d3c0`, `0x28d580`,
-`0x28d960`) run for her. Her hit slots also name 12 common reaction records that DOA2U
+remapped (`0x36 -> 0x31` crouching, `0x31 -> 0x39` running with DOA3's 6-language
+"While running" label from `0x21c77c` Japan / `0x21d0bc` Europe stored in the v2
+header), backwards `0xffff`-prefixed Exercise move sequences renumbered to DOA2U
+moves, and her 5 removed `2P+K`/`8P+K` Jakeiho sidestep entries dropped while
+keeping her ground-attack `8P+K` (`sit 0x0a`); `christie.c` relocates
+`command_list.bin` in runner memory and swaps it into stat slot 0
+(`0x447950`/`0x44798c`/`0x4479c8`/`0x447914`) while Pause Command List and
+Exercise functions (`0x28b3a0`, `0x28b4c0`, `0x28b590`, `0x28b760`, `0x28b8f0`,
+`0x28d3c0`, `0x28d580`, `0x28d960`) run for her, and `0x28cf30` swaps her
+running situation strings over text id `0x3d2` (`0x670bb8`) for `sit 0x39`. Her hit slots also name 12 common reaction records that DOA2U
 dropped with their motions: two guard breaks, ground knockdowns and airborne
 slams. `REACTION_OVERRIDES` in `import_christie.py` gives each hit-slot column
 the DOA2U reaction Team Ninja used for the shared fighters, so a guarded 4P+K,
@@ -2631,3 +2635,20 @@ initialization reports hardware unavailable either way.
 
 Record each observed frontier privately. A public model-test pass or a
 completed lift alone is not a gameplay result.
+
+## DOA1 Ultimate
+
+Both retail discs carry `Doa1.xbe` alongside `DOA2.xbe`. The shared XDK 5849
+adapters (`xdk5849_config.h`/`.c`) take a per-title address table so DOA1U binds
+its own entry points (`doa1u_sdk_config.c`, `doa1u_manual.c`, `doa1u_runner.cpp`)
+while reusing the native runtime, presenters, audio and input libraries without
+DOA2U-only game hooks. `doa1u_runner.cpp` enables `recomp_kernel_hide_doa2_flag`
+in `kernel_file.c` so `Doa1.xbe` does not chain-launch `d:\doa2.xbe` when run
+from an unmodified Disc 2 tree.
+
+DOA1U's lift metadata lives in `tools/doa1u/seed_functions.json` and
+`tools/doa1u/functions/00.json`..`13.json`. `tools/build_game.py` lifts DOA1U
+into `private/program-doa1u/` and builds `recomp_doa1u_runner` (plus
+`recomp_doa1u_runner_vulkan` on Windows) alongside DOA2U in one CMake pass
+(`--doa2u-only` and `--doa1u-only` select a single title). Launch DOA1U with
+`python tools/run_game.py --game doa1u --play`.
