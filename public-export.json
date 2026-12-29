@@ -64,6 +64,7 @@
     "tools/costume_format.py",
     "tools/costume_doa1.py",
     "tools/costume_doa1_exe.py",
+    "tools/costume_doa1_joints.py",
     "tools/costume_doa1_physics.py",
     "tools/import_doa1_costumes.py",
     "tools/test_import_doa1_costumes.py",
