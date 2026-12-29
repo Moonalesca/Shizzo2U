@@ -224,8 +224,8 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   clears the active profile's entries with the corresponding **Reset ranking**
   option. Older imports without `dummy.bin` still load, with Christie skipped
   in-place for Sparring dummy picks and random rolls until you reimport; supply
-  the DOA4 source again if you want to keep slope throws, as a DOA3-only
-  reimport removes `edges.bin`.
+  the DOA4 source again if you want to keep slope throws, as running the tool
+  with only a DOA3 disc removes `edges.bin`.
   **DOA ONLINE > Ranking** supports her Time Attack and Survival uploads.
   Popularity and win rate require an updated matchmaker. Her runs still
   skip Xbox profile statistics, unlocks and replay saving.
