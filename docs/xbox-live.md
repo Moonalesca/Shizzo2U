@@ -188,6 +188,30 @@ replaces them at the API boundary, like the D3D8 and DirectSound adapters:
   `--relay-only` was forced, upgrading seamlessly to direct P2P once a checked
   punch answer arrives). One-way punch requests neither move a player off
   the relay nor extend the 500 ms grace period before accepting relay fallback.
+  While relayed, a valid token-checked punch request arriving from a different
+  non-zero port on a matchmaker-introduced IP (a symmetric NAT such as mobile
+  carrier CGNAT) learns that alternate port (rate-limited and expiring after
+  30 s without renewal), preserves it across identical `LPEER` refreshes,
+  answers and probes back on it, and upgrades to direct P2P once the peer
+  answers that recent probe (while unsolicited answers from unprobed or stale
+  ports and punches from a different IP stay rejected, with a one-time
+  privacy-safe diagnostic log for multi-IP CGNAT). When the Live socket opens
+  against a non-loopback IPv4 matchmaker, `recomp-runtime/live_portmap.c`
+  asynchronously requests an automatic UDP port mapping on the local router
+  (PCP, then NAT-PMP, then UPnP IGD, preserving any pre-existing UPnP rule
+  for this host and port, renewing finite leases we created, falling back to a
+  lease-0
+  mapping on IGD:1 routers that return SOAP 725, and sending a best-effort
+  removal on exit; mapping runs once per Live socket open and can be disabled
+  with `RECOMP_LIVE_UPNP=0`) so Port-Restricted Cone
+  home routers accept direct punches from symmetric-NAT peers when the router
+  preserves the port observed by the matchmaker. Peers cannot use any other
+  external port, so a PCP or NAT-PMP mapping on a different one is logged,
+  removed and skipped in favor of the next protocol; if a renewal moves the
+  port, the mapping is removed and given up. Players whose router refuses
+  automatic mapping can set `RECOMP_LIVE_PORT=<port>` to bind a fixed UDP port
+  for manual port forwarding (falling back to an ephemeral port if it cannot be
+  bound).
   The relay carries the largest rollback packet (1,185 bytes). A larger game
   datagram on the relay fails with `WSAEMSGSIZE`. When the game or a bound
   rollback session has sent to a player and heard nothing checked back for
@@ -444,7 +468,7 @@ connection errors may include the configured matchmaker hostname or IP address.
 ## Testing
 
 The Live unit tests are the ctest entries `recomp-runtime-live-xapi`,
-`-live-transport`, `-live-identity`, `-live-client`, `-live-fight`, `-live-tv`,
+`-live-transport`, `-live-portmap`, `-live-identity`, `-live-client`, `-live-fight`, `-live-tv`,
 `-netplay-session` and `-game-state`, and
 `tools/test_matchmaker.py`. The client test and the
 Python test share the byte transcript in `tools/live_vectors.json`.

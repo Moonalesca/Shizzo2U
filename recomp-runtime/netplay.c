@@ -209,8 +209,9 @@ bool recomp_netplay_decode(RecompNetplay *net, RecompRollbackSession *s,
 
 /* A non-blocking UDP socket on every interface; an IPv6 one with
    IPV6_V6ONLY off, so IPv4 peers reach it as ::ffff:a.b.c.d. */
-static SOCKET bind_socket(int family, uint16_t local_port)
+static SOCKET bind_socket(int family, uint16_t local_port, bool *in_use)
 {
+    if (in_use != NULL) *in_use = false;
     const SOCKET handle = socket(family, SOCK_DGRAM, IPPROTO_UDP);
     if (handle == INVALID_SOCKET) return INVALID_SOCKET;
     struct sockaddr_storage local; /* zero is INADDR_ANY and in6addr_any */
@@ -237,6 +238,14 @@ static SOCKET bind_socket(int family, uint16_t local_port)
     configured = configured && fcntl(handle, F_SETFL, fcntl(handle, F_GETFL) | O_NONBLOCK) == 0;
 #endif
     if (!configured || bind(handle, (const struct sockaddr *)&local, length) != 0) {
+        if (configured && in_use != NULL && local_port != 0u) {
+#ifdef _WIN32
+            const int err = WSAGetLastError();
+            *in_use = err == WSAEADDRINUSE || err == WSAEACCES;
+#else
+            *in_use = errno == EADDRINUSE;
+#endif
+        }
         closesocket(handle);
         return INVALID_SOCKET;
     }
@@ -252,10 +261,18 @@ static bool open_socket(RecompNetplay *net, uint16_t local_port)
     WSADATA data;
     if (WSAStartup(MAKEWORD(2, 2), &data) != 0) return false;
 #endif
-    SOCKET handle = bind_socket(AF_INET6, local_port);
+    bool in_use = false;
+    SOCKET handle = bind_socket(AF_INET6, local_port, &in_use);
     net->socket_ipv6 = handle != INVALID_SOCKET;
-    if (handle == INVALID_SOCKET) handle = bind_socket(AF_INET, local_port);
-    if (handle == INVALID_SOCKET) return false;
+    /* Do not fall back to IPv4 when the port is already bound on dual-stack,
+       which on Windows would silently share the port with the existing listener. */
+    if (handle == INVALID_SOCKET && !in_use) handle = bind_socket(AF_INET, local_port, NULL);
+    if (handle == INVALID_SOCKET) {
+#ifdef _WIN32
+        WSACleanup();
+#endif
+        return false;
+    }
     net->socket = (uintptr_t)handle;
     return true;
 }
