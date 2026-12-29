@@ -224,8 +224,8 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   clears the active profile's entries with the corresponding **Reset ranking**
   option. Older imports without `dummy.bin` still load, with Christie skipped
   in-place for Sparring dummy picks and random rolls until you reimport; supply
-  the DOA4 source again if you want to keep slope throws, as a DOA3-only
-  reimport removes `edges.bin`.
+  the DOA4 source again if you want to keep slope throws, as running the tool
+  with only a DOA3 disc removes `edges.bin`.
   **DOA ONLINE > Ranking** supports her Time Attack and Survival uploads.
   Popularity and win rate require an updated matchmaker. Her runs still
   skip Xbox profile statistics, unlocks and replay saving.
@@ -282,7 +282,8 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
 
 Every woman DOA2U shares with _Dead or Alive Xtreme Beach Volleyball_ (Kasumi,
 Tina, Helena, Lei Fang, Ayane and Hitomi, plus Christie when present) can wear
-any of her 307 DOAXBV swimsuits, built on the fly from your own DOAXBV Xbox
+all 328 DOAXBV swimsuits (including every character-exclusive suit refitted
+onto her own body), built on the fly from your own DOAXBV Xbox
 disc (an `.iso` or its extracted `datahdd.afs` / `datadvd.afs`). Each keeps
 DOA2U's animated head, face and hair physics; Tina, Lei Fang and Christie keep
 its live animated hands, while Kasumi, Helena, Ayane and Hitomi use the suit's
@@ -293,7 +294,10 @@ show.
   **Up** from the first to open the costume browser. It shows small pictures
   of every costume, one group at a time: **LT / RT** changes group, a held
   direction scrolls and **A** picks. On the **DOAXBV** row, press **A** again to
-  confirm, **X** to reopen the list or **Y** for a random suit.
+  confirm, **X** to reopen the list, **Y** for a random suit or **LT / RT**
+  for another of Kasumi's or Lei Fang's hairstyles.
+- **Online.** **L3** on Character Select or in the fight dresses your own
+  fighter. Everyone in the room with a DOAXBV disc sees it.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
   netplay and SyncTest, on Direct3D 11 and SDL_GPU.
@@ -409,8 +413,9 @@ in-game music.
   - `python tools/import_soundtrack.py <image or extracted folder>`.
   Importing a DOA4 disc also imports its hit voices, DOA4 costumes and
   Christie's slope throws when available; importing a DOAXBV disc sets it up
-  for swimsuits. If the DOA4 costumes or slope throws fail to import, later
-  starts skip them until you choose the disc again.
+  for swimsuits. After an import from the in-game Jukebox, restart the game to
+  use its costumes, slope throws or swimsuits. If the DOA4 costumes or slope
+  throws fail to import, later starts skip them until you choose the disc again.
   Build the game first so the importer can use `recomp_adx_encode` for
   Dimensions and match each album's volume to DOA2U. Windows fetches ffmpeg
   automatically when decoding DOA4.
@@ -488,6 +493,13 @@ DOA2U's fighters are silent when struck. With your own copy of *Dead or Alive
 ---
 
 ## Launcher and PC Settings
+
+### Discord activity
+
+With the Discord desktop app open, your activity shows the mode you are in
+(offline or online, Tag, spectating), the fighters in the match with your side
+first, or your online lobby's size. It never includes player names. Turn it off
+with `RECOMP_DISCORD=0` or in Discord's Activity Privacy settings.
 
 ### Launcher
 
@@ -606,6 +618,7 @@ game's 2 MiB costume slot.
 
 Online, two players need not have the same added costumes: one the other player
 lacks shows to them as a stock costume, and a message says what you are missing
+or which imported costumes differ from yours
 ([matchmaking](matchmaking.md)). An added costume whose bone lengths differ from
 that stock costume's can be picked only when both players have the same files
 (and that match can be watched only with them too), and a complete `r<id>` replacement with its own bone lengths, or another joint
@@ -625,6 +638,11 @@ python tools/import_doa4_costumes.py <DOA4 ISO or folder>
 
 Run any of these with `--help` for more options. If you have an older flat
 `mods/doa3-disc` folder, a full DOA3 import updates it to the current layout.
+
+The DOA3 import adds 31 costumes (29 from the USA disc) that DOA2U, its
+Booster Pack costumes and DOA4 do not have. Hayate's are on Ein. Bass's blue
+one is too large to import. Add `--include-duplicates` for Kasumi's DOA3
+versions of outfits DOA2U already has.
 
 The DOA1U import adds the 35 costumes DOA2U has no version of, in
 `mods/doa1u-costumes`. Setup runs it once, unless a mod folder, active or
@@ -768,7 +786,7 @@ the runner with a diagnostic line in `private/play-logs`.
 | High-FPS interpolation (120 / 180 / 240 fps) | Verified in unit and GPU presenter tests on D3D11 and Vulkan; not yet verified in live playthroughs |
 | Audio (3D HRTF, I3DL2 reverb, 5.1) & movies | Working |
 | Controllers, keyboard & rebinding | Working; PlayStation prompts and the Rebind rows' PlayStation symbols verified in tests/disassembly (not yet tried on a real PlayStation pad) |
-| DOAXBV swimsuits | Six shared fighters (and Christie when present) draw all 307 suits each as a host overlay on Direct3D 11 and SDL_GPU; see [swimsuits](doaxbv-swimsuits.md) |
+| DOAXBV swimsuits | Six shared fighters (and Christie when present) draw all 328 suits each as a host overlay on Direct3D 11 and SDL_GPU; see [swimsuits](doaxbv-swimsuits.md) |
 | Free camera & Photo Mode | Working in attract demo on macOS; fight-mode gate and tightened near clip verified in tests/disassembly |
 | Frame Data, Frame Meter, Hold Feedback, Remember Picks, Sparring Dummy, Netplay Stats card | Verified against disassembly and synthetic/presenter tests; not yet fully verified in live Sparring or Live matches |
 | Online play (DOA ONLINE & rollback) | Local multi-runner Quick Match, lobbies, Team Battle rollback (no desync) and 3–4 runner spectating verified; friends, invites, rankings and cross-internet play tested in unit tests only ([Xbox Live](xbox-live.md)) |

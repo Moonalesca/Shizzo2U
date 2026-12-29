@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "host_diagnostics.h"
 #include "d3d8_adapter.h"
+#include "discord_presence.h"
 #include "d3d_interp.h"
 #include "d3d_presenter.h"
 #include "d3d_presenter_backend.h"
@@ -33,6 +34,7 @@
 #include "costume_inject.h"
 #include "costume_picture.h"
 #include "extra_costumes.h"
+#include "fighter_props.h"
 #include "multi_cloth.h"
 #include "christie.h"
 #include "unlock_profile.h"
@@ -740,6 +742,11 @@ static void onSwap(std::uint32_t frame)
     recomp_unlock_profile_frame(unlockAll);
     if (storyFinale) applyStoryFinale();
     recomp_netplay_session_on_swap();
+    if (frame % 60u == 0u) {
+        char details[64], state[128];
+        recomp_game_presence(details, sizeof details, state, sizeof state);
+        recomp_discord_presence_set(details, state);
+    }
     const std::uint64_t voice_now = recomp_host_monotonic_ms_u64();
     recomp_xvoice_pump(voice_now);
     recomp_dsound_streams_pump(voice_now);
@@ -1062,6 +1069,7 @@ static void bootGuest()
     recomp_runner_assets_reset();
     recomp_big_xpr_reset();
     recomp_multi_cloth_reset();
+    recomp_fighter_props_reset();
     recomp_christie_install_assets();
     recomp_extra_costumes_install();
     recomp_live_costumes_install();
@@ -1085,6 +1093,9 @@ static void bootGuest()
     if (categories == nullptr || std::strcmp(categories, "0") != 0)
         recomp_menu_categories_install(recomp_menu_picture_palette());
     recomp_live_tv_ui_install(recomp_menu_picture_palette());
+    if (!recomp_fighter_props_install(recomp_disc_root_path))
+        std::fprintf(stderr, "recomp runner: Helena's hand props are unavailable; "
+                             "added costumes show without them\n");
     if (const char *card = std::getenv("RECOMP_DEDICATION_CARD"); card != nullptr && *card != '\0') {
         if (loadCard(card)) recomp_kernel_read_hook = noteRead;
         else std::fprintf(stderr, "recomp runner: dedication card is not a 24/32-bit BMP; skipped\n");

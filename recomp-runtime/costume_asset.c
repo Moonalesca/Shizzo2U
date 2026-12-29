@@ -3,6 +3,7 @@
 #include "costume_asset.h"
 
 #include "d3d_draw_model.h"
+#include "suit_refit.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -280,7 +281,7 @@ static void sort_parts_and_remap(RecompCostumeAsset *a)
     free(remap);
 }
 
-bool recomp_costume_asset_load(RecompSuitPack *pack, uint32_t pack_index,
+static bool load_native_asset(RecompSuitPack *pack, uint32_t pack_index,
     unsigned slot, RecompSuitDisc *disc, RecompCostumeAsset *a)
 {
     if (!pack || !disc || !a) return false;
@@ -315,6 +316,25 @@ bool recomp_costume_asset_load(RecompSuitPack *pack, uint32_t pack_index,
     free(built);
     if (ok) sort_parts_and_remap(a);
     return ok && a->part_count > 0u;
+}
+
+bool recomp_costume_asset_load(RecompSuitPack *pack, uint32_t pack_index,
+    unsigned slot, RecompSuitDisc *disc, RecompCostumeAsset *a)
+{
+    if (!pack || !disc || !a) return false;
+    uint32_t body_index = 0u, suit_index = 0u;
+    if (recomp_suit_pack_refit_sources(pack, pack_index, &body_index, &suit_index)) {
+        RecompCostumeAsset *body_src = calloc(1, sizeof *body_src);
+        RecompCostumeAsset *suit_src = calloc(1, sizeof *suit_src);
+        const bool ok = body_src && suit_src &&
+            load_native_asset(pack, body_index, 0u, disc, body_src) &&
+            load_native_asset(pack, suit_index, 0u, disc, suit_src) &&
+            recomp_suit_refit_compose(body_src, suit_src, slot, a);
+        recomp_costume_asset_free(body_src);
+        recomp_costume_asset_free(suit_src);
+        return ok;
+    }
+    return load_native_asset(pack, pack_index, slot, disc, a);
 }
 
 void recomp_costume_asset_free(RecompCostumeAsset *a)

@@ -60,8 +60,12 @@ std::size_t RecompDesyncLog::hashSpans(const std::uint8_t *guestRam, std::size_t
     const RecompRamRange *own, std::size_t ownCount, std::uint64_t out[maxSpans])
 {
     const std::size_t count = std::min(keptCount, maxSpans);
-    for (std::size_t i = 0u; i < count; ++i)
-        if (!recomp_snapshots_hash_ranges(guestRam, ramSize, &kept[i], 1u, own, ownCount, &out[i])) out[i] = 0u;
+    // A game with more spans than a packet holds shares each hash among neighbouring spans.
+    for (std::size_t i = 0u; i < count; ++i) {
+        const std::size_t first = i * keptCount / count, next = (i + 1u) * keptCount / count;
+        if (!recomp_snapshots_hash_ranges(guestRam, ramSize, kept + first, next - first, own, ownCount, &out[i]))
+            out[i] = 0u;
+    }
     return count;
 }
 

@@ -498,10 +498,11 @@ def _pack_mcl_layer(model, cl, base, is_head, spare):
     if max_err >= 2e-4:
         raise ValueError(f"MULTI_CLOTH rest mismatch on {model.name}/{name}: {max_err:.6f}")
 
+    # Without axis, norm goes through the CPU-dependent library costume_format.matmul avoids.
     edges = [
         (a, b, ek, rlen)
         for (a, b), ek in sorted(edge_map.items())
-        if (rlen := float(np.linalg.norm(rest[b] - rest[a]))) > 1e-6
+        if (rlen := float(np.linalg.norm(rest[b] - rest[a], axis=0))) > 1e-6
     ]
 
     pins = []
@@ -533,7 +534,7 @@ def _pack_mcl_layer(model, cl, base, is_head, spare):
                     raise ValueError(f"unaligned THREAD_DATA point in {name}")
                 nodes.append((pt_off - pt_start) // 48)
             for a, b in zip(nodes[:-1], nodes[1:]):
-                rlen = float(np.linalg.norm(rest[b] - rest[a]))
+                rlen = float(np.linalg.norm(rest[b] - rest[a], axis=0))
                 if rlen > 1e-6:
                     thread_links.append((a, b, rlen))
 
