@@ -2131,7 +2131,7 @@ static RecompNetplayStatsSample sessionAtWindow(unsigned choice, const char *env
     peer.know(60u);
     peer.send();
     CHECK(startSession());
-    // A 1 s round trip: Auto picks its 4-frame maximum whatever the hidden budget.
+    // A 1 s round trip: Auto picks its maximum (RECOMP_ROLLBACK_WINDOW) whatever the hidden budget.
     boundNet->rtt_known = true;
     boundNet->rtt_ms = 1000u;
     runFrames(12u); // the window opens at frame 10, and the delay is chosen then
@@ -2232,7 +2232,7 @@ static void testInputDelayChoice()
     // The PC SETTINGS choice holds unless RECOMP_ROLLBACK_DELAY is set; choice 0 is Auto.
     CHECK(sessionAtWindow(3u, nullptr).delay == 2u);
     CHECK(sessionAtWindow(3u, "0").delay == 0u);
-    CHECK(sessionAtWindow(0u, nullptr).delay == 4u);
+    CHECK(sessionAtWindow(0u, nullptr).delay == RECOMP_ROLLBACK_WINDOW);
     setRollbackDelayEnv("0");
     recomp_netplay_session_set_delay_choice(0u);
 }
