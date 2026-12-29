@@ -327,12 +327,39 @@ class PrerequisiteTests(unittest.TestCase):
         downloads = {"win32": [], "non_win32": [], "common": []}
         in_function = False
         if_stack = []
-        for match in re.finditer(
-            r"\b(function|endfunction|if|elseif|else|endif|set|recomp_download_verified)\s*\(([^()]*)\)",
-            cleaned,
+        pos = 0
+        cmd_re = re.compile(
+            r"\b(function|endfunction|if|elseif|else|endif|set|recomp_download_verified)\s*\(",
             re.IGNORECASE,
-        ):
-            cmd, raw_args = match.group(1).lower(), match.group(2)
+        )
+        while True:
+            match = cmd_re.search(cleaned, pos)
+            if not match:
+                break
+            cmd = match.group(1).lower()
+            start = match.end()
+            depth = 1
+            in_quote = False
+            escaped = False
+            i = start
+            while i < len(cleaned) and depth > 0:
+                ch = cleaned[i]
+                if escaped:
+                    escaped = False
+                elif ch == '\\' and in_quote:
+                    escaped = True
+                elif ch == '"':
+                    in_quote = not in_quote
+                elif not in_quote:
+                    if ch == '(':
+                        depth += 1
+                    elif ch == ')':
+                        depth -= 1
+                i += 1
+            if depth != 0:
+                raise AssertionError(f"Unbalanced parentheses in {cmd}(...)")
+            raw_args = cleaned[start:i - 1]
+            pos = i
             if cmd == "function":
                 in_function = True
                 continue
@@ -344,21 +371,25 @@ class PrerequisiteTests(unittest.TestCase):
             if cmd == "if":
                 cond = " ".join(raw_args.split()).upper()
                 if cond == "WIN32":
-                    if_stack.append("win32")
+                    if_stack.append(("win32", True))
                 elif cond == "NOT WIN32":
-                    if_stack.append("non_win32")
+                    if_stack.append(("non_win32", True))
                 else:
-                    if_stack.append("other")
+                    if_stack.append(("other", False))
                 continue
             if cmd == "elseif":
                 cond = " ".join(raw_args.split()).upper()
                 if if_stack:
-                    if_stack[-1] = "win32" if cond == "WIN32" else ("non_win32" if cond == "NOT WIN32" else "other")
+                    branch = "win32" if cond == "WIN32" else ("non_win32" if cond == "NOT WIN32" else "other")
+                    if_stack[-1] = (branch, False)
                 continue
             if cmd == "else":
                 if if_stack:
-                    prev = if_stack[-1]
-                    if_stack[-1] = "non_win32" if prev == "win32" else ("win32" if prev == "non_win32" else "other")
+                    prev, can_flip = if_stack[-1]
+                    if can_flip:
+                        if_stack[-1] = ("non_win32" if prev == "win32" else "win32", False)
+                    else:
+                        if_stack[-1] = ("other", False)
                 continue
             if cmd == "endif":
                 if if_stack:
@@ -378,7 +409,8 @@ class PrerequisiteTests(unittest.TestCase):
                 prefix = f"{build_sentinel}/"
                 if not dest.startswith(prefix):
                     raise AssertionError(f"Download destination not rooted at build dir: {dest!r}")
-                bucket = "win32" if "win32" in if_stack else ("non_win32" if "non_win32" in if_stack else "common")
+                active = {branch for branch, _ in if_stack}
+                bucket = "win32" if "win32" in active else ("non_win32" if "non_win32" in active else "common")
                 downloads[bucket].append((dest[len(prefix):], url, digest.lower()))
         total_parsed = sum(len(entries) for entries in downloads.values())
         total_calls = len(re.findall(r"\brecomp_download_verified\s*\(", cleaned, re.IGNORECASE))
