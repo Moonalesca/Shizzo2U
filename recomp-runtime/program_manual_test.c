@@ -153,10 +153,15 @@ RecompFunction recomp_dsound_api_lookup_manual(uint32_t address)
 
 static RecompFunction stub_live_fight_render_task;
 static RecompFunction stub_multi_cloth_render_task;
+static RecompFunction stub_multi_cloth_physics_init;
+static RecompFunction stub_fighter_props_physics_init;
 static bool stub_skip_hidden_draw;
 static int dummy_live_fight_calls, dummy_multi_cloth_calls;
+static int dummy_multi_cloth_phys_calls, dummy_fighter_props_phys_calls;
 static void dummy_live_fight_render_task(void) { ++dummy_live_fight_calls; }
 static void dummy_multi_cloth_render_task(void) { ++dummy_multi_cloth_calls; }
+static void dummy_multi_cloth_physics_init(void) { ++dummy_multi_cloth_phys_calls; }
+static void dummy_fighter_props_physics_init(void) { ++dummy_fighter_props_phys_calls; }
 
 static bool stub_accessory_item;
 static RecompFunction accessory_item_body;
@@ -305,12 +310,23 @@ RecompFunction recomp_big_xpr_lookup_manual(uint32_t address)
 }
 RecompFunction recomp_multi_cloth_lookup_manual(uint32_t address)
 {
-    return address == 0x0005a740u ? stub_multi_cloth_render_task : NULL;
+    if (address == 0x000587f0u) return stub_multi_cloth_physics_init;
+    if (address == 0x0005a740u) return stub_multi_cloth_render_task;
+    return NULL;
+}
+void recomp_multi_cloth_physics_init_with_base(RecompFunction base)
+{
+    if (base != NULL) base();
+    if (stub_multi_cloth_physics_init != NULL) stub_multi_cloth_physics_init();
 }
 void recomp_multi_cloth_render_task_with_base(RecompFunction base)
 {
     if (base != NULL) base();
     if (stub_multi_cloth_render_task != NULL) stub_multi_cloth_render_task();
+}
+RecompFunction recomp_fighter_props_lookup_manual(uint32_t address)
+{
+    return address == 0x000587f0u ? stub_fighter_props_physics_init : NULL;
 }
 RecompFunction recomp_cpu_costume_lookup_manual(uint32_t address)
 {
@@ -808,6 +824,18 @@ static int test_fighter_render_task_multi_cloth(void)
     ok &= recomp_lookup_manual(0x00053680u) == dummy_live_accessory_item &&
         accessory_item_body == dummy_decomp_accessory_item;
     stub_accessory_item = false;
+
+    /* 0x587f0 chains fighter_props (base) into multi_cloth when both hook it. */
+    stub_multi_cloth_physics_init = dummy_multi_cloth_physics_init;
+    stub_fighter_props_physics_init = dummy_fighter_props_physics_init;
+    dummy_multi_cloth_phys_calls = dummy_fighter_props_phys_calls = 0;
+    RecompFunction phys_fn = recomp_lookup_manual(0x000587f0u);
+    ok &= phys_fn != NULL && phys_fn != dummy_multi_cloth_physics_init &&
+        phys_fn != dummy_fighter_props_physics_init;
+    phys_fn();
+    ok &= dummy_fighter_props_phys_calls == 1 && dummy_multi_cloth_phys_calls == 1;
+    stub_multi_cloth_physics_init = NULL;
+    stub_fighter_props_physics_init = NULL;
     return ok;
 }
 

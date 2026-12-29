@@ -571,7 +571,7 @@ void confirm_character()
    costume list opens, so both start on it without jumping from costume 0. */
 void setup_new_match()
 {
-    costume_select::reset();
+    if (offline()) costume_select::reset(); /* online the L3 menu's suits last the whole session */
     const uint32_t result = kernel_call_lifted(sub_00121650, nullptr, 0u);
     if (enabled()) {
         for (unsigned pad = 0u; pad < SELECT_RECORD_COUNT; ++pad) {
@@ -628,16 +628,20 @@ uint8_t extraSelectedVariant(unsigned side)
     return recomp_extra_costumes_selected_variant(side);
 }
 
-bool extraPreviewOutfit(uint32_t menu, uint32_t state, unsigned group, unsigned variant,
+static_assert(costume_select::kNativeHair == RECOMP_EXTRA_COSTUME_HAIR_NATIVE);
+
+bool extraPreviewOutfit(uint32_t menu, uint32_t state, unsigned group, unsigned variant, int hair,
     bool checkTaken, bool playSfx)
 {
-    return recomp_extra_costumes_preview_entry(menu, state, group, variant, checkTaken, playSfx);
+    return recomp_extra_costumes_preview_entry(menu, state, group, variant, hair, checkTaken, playSfx);
 }
 
 const costume_select::OutfitProvider kExtraOutfitProvider = {
     extraListOutfits,
     extraSelectedVariant,
     extraPreviewOutfit,
+    recomp_extra_costumes_hairs,
+    recomp_extra_costumes_set_hair_override,
 };
 #endif
 

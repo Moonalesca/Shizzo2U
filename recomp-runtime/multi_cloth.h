@@ -31,6 +31,10 @@ void recomp_multi_cloth_note_cat(uint32_t guest_address, uint32_t size, const ch
 /* Releases all loaded multi-cloth state. */
 void recomp_multi_cloth_reset(void);
 
+/* Runs fighter physics init (0x587f0) through an optional base hook (such as
+   fighter_props's cutscene-prop fallback) and then loads any sibling .mcl. */
+void recomp_multi_cloth_physics_init_with_base(RecompFunction base);
+
 /* Runs the fighter render task (0x5a740) through an optional base hook (such as
    live_fight's hidden-frame skip-draw wrapper) and then steps loaded multi-cloth. */
 void recomp_multi_cloth_render_task_with_base(RecompFunction base);

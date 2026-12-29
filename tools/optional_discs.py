@@ -103,15 +103,20 @@ def _has_christie_core(root):
 
 
 def _christie_current(root):
-    """True when christie.bin is the one this version's importer writes."""
+    """True when christie.bin and command_list.bin are the ones this version's importer writes."""
     import import_christie
 
-    try:
-        data = (Path(root) / "private" / "christie" / "christie.bin").read_bytes()
-    except OSError:
-        return True  # the importer could not replace an unreadable file either
-    return hashlib.sha256(data).hexdigest() in (
-        import_christie.RESULTS["christie.bin"], import_christie.RESULTS_DOA4["christie.bin"])
+    for name in ("christie.bin", "command_list.bin"):
+        try:
+            data = (Path(root) / "private" / "christie" / name).read_bytes()
+        except FileNotFoundError:
+            return False
+        except OSError:
+            continue  # the importer could not replace an unreadable file either
+        if hashlib.sha256(data).hexdigest() not in (
+                import_christie.RESULTS[name], import_christie.RESULTS_DOA4.get(name)):
+            return False
+    return True
 
 
 def _has_christie(root):
@@ -139,7 +144,7 @@ def _has_christie_slope_throws(root):
 
 
 DOA3_COSTUMES_RECEIPT = ".doa3-costumes.json"
-DOA3_COSTUMES_LAYOUT = 5
+DOA3_COSTUMES_LAYOUT = 6
 _DOA3_DISC_DUPLICATE_STEMS = frozenset({
     "kas00", "kas01", "kas02", "kas03", "kas04", "kas05",
     "kas11", "kas12", "kas13", "kas14", "kas15", "kas16",
@@ -221,7 +226,7 @@ def _has_doa3_costumes(root):
 
 
 DOA4_COSTUMES_RECEIPT = ".doa4-costumes.json"
-DOA4_COSTUMES_LAYOUT = 5
+DOA4_COSTUMES_LAYOUT = 6
 
 
 def _doa4_costumes_available(root):
@@ -344,6 +349,8 @@ def _import_christie(root, disc_path, run, all_discs=None):
             or remembered_discs(root, needed=("doa4",), include_skipped=has_throws).get("doa4"))
     if doa4:
         cmd.extend(["--doa4", str(doa4)])
+    elif (Path(root) / "private" / "christie" / "edges.bin").is_file():
+        cmd.append("--keep-slope-throws")
     return run(cmd)
 
 

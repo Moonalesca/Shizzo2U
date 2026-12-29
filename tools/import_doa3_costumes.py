@@ -59,7 +59,7 @@ BOOSTER_PATTERN = re.compile(r"^[a-z]{3}a[012]$")
 # Prefixed with "._" so mod_loader.c skips it (never hashed into online digests).
 MANIFEST_REL = Path("costumes", "._doa3_manifest.json")
 DOA3_DISC_RECEIPT = ".doa3-costumes.json"
-DOA3_DISC_LAYOUT = 5
+DOA3_DISC_LAYOUT = 6
 MAX_STOCK_EXTRAS = 8  # Matches extra_costumes.c's per-stock-group limit.
 
 # DOA3 Booster Pack costumes already present in stock DOA2U.
@@ -88,13 +88,27 @@ BOOSTER_DUPE_STOCK_VARIANTS = {
 }
 
 # Curated DOA3 disc (loadfile.afs) costumes absent from stock DOA2U, the
-# DOA3 Booster Pack, and DOA4. Present on USA 3.0, Japan 3.1, and Europe 3.2.
+# DOA3 Booster Pack, and DOA4. Present on USA 3.0, Japan 3.1, and Europe 3.2,
+# except hik03 and nin03, which USA 3.0 omits. bas03 (bas02 in blue) is absent
+# too, but its converted CAT is over CAT_LIMIT.
 DISC_DEFAULT_STEMS = frozenset({
     "kas08", "kas07", "kas06",  # Kasumi C3 (argyle vest + plaid skirt: ponytail, hair down, braid)
     "tin01", "tin02",           # Tina C1 (blue/zebra) + C1 alt (green/leopard)
     "aya02",                    # Ayane C1 (black sweater/vest/armor)
     "aya00", "aya01",           # Ayane C2 (purple & white butterfly dresses, DOA3 styling)
     "kte00",                    # Ein C1 (black trench coat + sunglasses)
+    "nin00", "nin01", "nin02", "nin03",  # Hayate's, on Ein: green, white, red, bare arms
+    "jan00", "jan02",           # Jann Lee: white / black trousers with a dragon
+    "jan01", "jan03",           # Jann Lee: purple / yellow sleeveless suit
+    "ryu00",                    # Hayabusa: black, face uncovered
+    "ryu01", "ryu02",           # Hayabusa: brown / white, hooded
+    "bas00", "bas01", "bas02",  # Bass: black vest, cow-print vest, red shirt
+    "bay01", "bay02", "bay03",  # Leon: open camouflage, black and red, bare chest
+    "sam01",                    # Bayman: dark uniform and cap
+    "gen01",                    # Gen Fu: straw hat
+    "zac01",                    # Zack: purple shirt, white trousers
+    "hik03",                    # Helena: purple belly dancer
+    "kor07",                    # Hitomi: pink bikini and snorkel
 })
 
 # Optional DOA3 disc stock-duplicate / subtle-variant costumes (imported only
@@ -110,6 +124,9 @@ DISC_DUPLICATE_STEMS = frozenset({
 # DOA3 disc Left/Right color variants grouped onto one standalone Cos. row.
 DISC_VARIANT_OF = {
     "tin02": ("tin01", 1),  # green crop top / leopard pants -> Tina C1 tin01
+    "jan02": ("jan00", 1),  # black trousers -> Jann Lee jan00
+    "jan03": ("jan01", 1),  # yellow -> Jann Lee jan01
+    "ryu02": ("ryu01", 1),  # white -> Hayabusa ryu01
 }
 
 # DOA3 disc held-button hairstyles (base_stem, hair_index 1..3).
