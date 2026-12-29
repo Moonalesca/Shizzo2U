@@ -1018,6 +1018,11 @@ int main(void)
        it; a new session drops it and keeps the game's datagram. */
     check("a rollback packet is queued too", recomp_live_transport_guest_send(ina_b, port_1000,
         (const uint8_t *)"D2R2old", 7u) == 7);
+    uint8_t queued_batch[0xfu + 20u] = {0x20u, 0x00u, 9u, 0x5au};
+    queued_batch[3u + 8u] = 12u;
+    queued_batch[0xfu] = 0x66u;
+    check("so is a lockstep batch", recomp_live_transport_guest_send(ina_b, port_1000, queued_batch,
+        sizeof queued_batch) == (int)sizeof queued_batch);
     recomp_live_transport_session_begin();
     check("the backend is asked to pair once", connects == 1u && connected_ina == ina_b);
     check("not reachable while queued", !reachable(ina_b));
@@ -1075,6 +1080,7 @@ int main(void)
     size = read_socket(peer_socket, packet, sizeof packet, &source, 1000u);
     check("the queued datagram arrives once", size > 0 && parse_guest(packet, (size_t)size, &from_ina, &from_port,
         &payload, &payload_size) && memcmp(payload, "queued", 6u) == 0 && payload_size == 6u && parsed_kind == 1u);
+    check("then the queued batch", reads_datagram(peer_socket, queued_batch, sizeof queued_batch));
     check("the last session's rollback packet does not follow",
         read_socket(peer_socket, packet, sizeof packet, &source, QUIET_MS) < 0);
 
@@ -1397,6 +1403,22 @@ int main(void)
     check("outside a session a type-9 datagram arrives", guest_read(data, sizeof data, &from_ina, &from_port) == 4 &&
         data[2] == 9u);
 
+    /* This side hosts a lockstep of one frame a batch and delay 6, whose batch 6
+       the game never sends, and then the last batch before its session, which
+       the peer lost. */
+    uint8_t host_start[0xfu + 20u] = {0x20u, 0x00u, 9u, 0x5au};
+    memset(host_start + 3u + 8u, 0xff, 4u);
+    host_start[3u + 0x10u] = 1u;
+    host_start[3u + 0x11u] = 6u;
+    recomp_live_transport_guest_send(ina_b, port_1000, host_start, sizeof host_start);
+    uint8_t lost_batch[0xfu + 20u] = {0x20u, 0x00u, 9u, 0x5au};
+    lost_batch[3u + 8u] = 10u;
+    lost_batch[0xfu] = 0x77u;
+    recomp_live_transport_guest_send(ina_b, port_1000, lost_batch, sizeof lost_batch);
+    recomp_live_transport_pump(netplay_now_ms() + 100u);
+    while (read_socket(peer_socket, packet, sizeof packet, &source, 50u) > 0) {
+    }
+
     /* --- a session: the receive log, a rewind and the type-9 drop --- */
     rollback_active = true;
     rollback_hidden = false;
@@ -1438,6 +1460,40 @@ int main(void)
     size = (int)guest_wire(packet, ina_b, port_1000, lockstep, sizeof lockstep);
     send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
     check("in a session a type-9 datagram is dropped", guest_read(data, sizeof data, &from_ina, &from_port) < 0);
+    /* The other side may still be in the lockstep: its request for a batch is
+       answered here, as the game would, and only for the batch it names. */
+    uint8_t ask[0xfu + 20u] = {0x20u, 0x00u, 9u, 0x5au};
+    ask[3u + 8u] = 10u;
+    ask[3u + 8u + 3u] = 0x80u;
+    size = (int)guest_wire(packet, ina_b, port_1000, ask, sizeof ask);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("in a session the guest does not see a request for a batch",
+        guest_read(data, sizeof data, &from_ina, &from_port) < 0);
+    check("and the transport answers it", reads_datagram(peer_socket, lost_batch, sizeof lost_batch));
+    ask[3u + 8u] = 12u;
+    size = (int)guest_wire(packet, ina_b, port_1000, ask, sizeof ask);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("a batch first queued for the route is answered too",
+        guest_read(data, sizeof data, &from_ina, &from_port) < 0 &&
+        reads_datagram(peer_socket, queued_batch, sizeof queued_batch));
+    ask[3u + 8u] = 6u;
+    size = (int)guest_wire(packet, ina_b, port_1000, ask, sizeof ask);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    uint8_t first_batch[0xfu + 20u] = {0x20u, 0x00u, 9u, 0x5au};
+    first_batch[3u + 8u] = 6u;
+    check("the host's first batch, which it never sent, is answered with empty pads",
+        guest_read(data, sizeof data, &from_ina, &from_port) < 0 &&
+        reads_datagram(peer_socket, first_batch, sizeof first_batch));
+    ask[3u + 8u] = 26u; /* the same slot, another batch */
+    size = (int)guest_wire(packet, ina_b, port_1000, ask, sizeof ask);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    ask[3u + 8u] = 10u;
+    ask[3u] = 0x5bu; /* another lockstep's id */
+    size = (int)guest_wire(packet, ina_b, port_1000, ask, sizeof ask);
+    send_socket(peer_socket, &client_endpoint, packet, (size_t)size);
+    check("a request the guest never answered stays unseen", guest_read(data, sizeof data, &from_ina, &from_port) < 0);
+    check("and a batch never sent has no answer",
+        read_socket(peer_socket, packet, sizeof packet, &source, QUIET_MS) < 0);
     rollback_hidden = true;
     check("and was not logged", guest_read(data, sizeof data, &from_ina, &from_port) < 0);
     /* Voice datagrams (type 7) cross on live frames but stay off the rewind log. */
