@@ -295,6 +295,8 @@ show.
   direction scrolls and **A** picks. On the **DOAXBV** row, press **A** again to
   confirm, **X** to reopen the list, **Y** for a random suit or **LT / RT**
   for another of Kasumi's or Lei Fang's hairstyles.
+- **Online.** **L3** on Character Select or in the fight dresses your own
+  fighter. Everyone in the room with a DOAXBV disc sees it.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
   netplay and SyncTest, on Direct3D 11 and SDL_GPU.
@@ -608,6 +610,7 @@ game's 2 MiB costume slot.
 
 Online, two players need not have the same added costumes: one the other player
 lacks shows to them as a stock costume, and a message says what you are missing
+or which imported costumes differ from yours
 ([matchmaking](matchmaking.md)). An added costume whose bone lengths differ from
 that stock costume's can be picked only when both players have the same files
 (and that match can be watched only with them too), and a complete `r<id>` replacement with its own bone lengths, or another joint
@@ -627,6 +630,11 @@ python tools/import_doa4_costumes.py <DOA4 ISO or folder>
 
 Run any of these with `--help` for more options. If you have an older flat
 `mods/doa3-disc` folder, a full DOA3 import updates it to the current layout.
+
+The DOA3 import adds 31 costumes (29 from the USA disc) that DOA2U, its
+Booster Pack costumes and DOA4 do not have. Hayate's are on Ein. Bass's blue
+one is too large to import. Add `--include-duplicates` for Kasumi's DOA3
+versions of outfits DOA2U already has.
 
 The DOA1U import adds the 35 costumes DOA2U has no version of, in
 `mods/doa1u-costumes`. Setup runs it once, unless a mod folder, active or

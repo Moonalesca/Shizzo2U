@@ -58,6 +58,7 @@ typedef struct RecompGameRollbackConfig {
         uint32_t lockstep_flags;        /* g_online_lockstep_flags */
         uint32_t lockstep_player0;      /* g_lockstep_player0_id (8 bytes) */
         uint32_t lockstep_player1;      /* g_lockstep_player1_id (8 bytes) */
+        uint32_t lockstep_player0_side; /* g_lockstep_player0_side, 0 = not found for this title */
         uint32_t online_host_task;      /* g_online_host_task */
         uint32_t frontend_active_pad;   /* g_frontend_active_pad */
 
