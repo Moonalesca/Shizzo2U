@@ -2292,6 +2292,7 @@ struct Launcher {
                     if (logged("Warning: DOA3 costumes")) join(failed, " and ", "costumes");
                     notice = (failed.empty() ? "Soundtrack imported, but a DOA3 extra failed"
                                              : "Soundtrack imported, but DOA3 " + failed + " failed") + "; see private/import.log";
+                    if (!doa3_status.empty()) notice += ". " + utf8Truncate(doa3_status, 140);
                 } else if (logged("Warning: DOAXBV disc path could not be saved")) {
                     notice = "Soundtrack imported, but the DOAXBV swimsuit disc path could not be saved; see private/import.log";
                 } else if (logged("DOAXBV soundtrack imported (music only)")) {

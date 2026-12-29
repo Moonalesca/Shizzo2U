@@ -1953,7 +1953,7 @@ class JukeboxSyncTests(unittest.TestCase):
                 soundtrack.main()
         self.assertNotIn("Christie DOA4 slope throws imported.", err_buf.getvalue())
 
-        # Refreshing DOA4 while the game is running queues it so restart actually refreshes extras.
+        # Refreshing DOA4 while the game is running queues costumes without promising slope throws when no DOA3 disc is saved.
         buf = io.StringIO()
         with mock.patch.object(soundtrack, "ROOT", str(root)), \
                 mock.patch.object(soundtrack, "resolve_ffmpeg", return_value="ffmpeg"), \
@@ -1963,7 +1963,8 @@ class JukeboxSyncTests(unittest.TestCase):
                 mock.patch.object(soundtrack.sys, "argv", argv), \
                 contextlib.redirect_stdout(buf):
             self.assertEqual(soundtrack.main(), 0)
-        self.assertIn("restart the game to load DOA4 costumes and slope throws.", buf.getvalue())
+        self.assertIn("Kept the existing Christie DOA4 slope throws", buf.getvalue())
+        self.assertIn("restart the game to load DOA4 costumes.", buf.getvalue())
         queued = json.loads((root / "private" / "queued-extras.json").read_text(encoding="utf-8"))
         self.assertEqual(queued["doa4"], str(disc.resolve()))
 

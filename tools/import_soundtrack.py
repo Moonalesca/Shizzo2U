@@ -1048,6 +1048,14 @@ def _settings_stamp(root):
     return info.st_mtime_ns, info.st_size
 
 
+def _has_christie_doa3_source(root):
+    if optional_discs._saved_christie_doa3(root) is not None:
+        return True
+    queued = optional_discs._queued_extras(root).get("doa3")
+    return bool(queued and optional_discs.probe_disc(queued) == "doa3"
+                and optional_discs._doa3_supports_christie(Path(queued)))
+
+
 def _sync_doa4(source_path, settings_before, *, refresh=False, ffmpeg_error=None):
     """Import a DOA4 disc added via the launcher or Jukebox: its voices, costumes and Christie slope throws.
 
@@ -1086,8 +1094,8 @@ def _sync_doa4(source_path, settings_before, *, refresh=False, ffmpeg_error=None
     costumes_needed = (optional_discs._doa4_costumes_available(root)
                        and (refresh or not optional_discs._has_doa4_costumes(root)))
     slopes_needed = (
-        (optional_discs._christie_available(root) and optional_discs._has_christie_core(root))
-        if refresh else not optional_discs._has_christie_slope_throws(root)
+        not optional_discs._has_christie_slope_throws(root)
+        or (refresh and optional_discs._christie_available(root) and optional_discs._has_christie_core(root))
     )
     if not costumes_needed and not slopes_needed:
         if ffmpeg_error is not None:
@@ -1105,6 +1113,17 @@ def _sync_doa4(source_path, settings_before, *, refresh=False, ffmpeg_error=None
         return
     if game_process.game_running(root):
         _save_doa4_disc(root, disc_path, replace=True)
+        deferred_slopes = slopes_needed
+        if (refresh and slopes_needed and optional_discs._has_christie_slope_throws(root)
+                and not _has_christie_doa3_source(root)):
+            deferred_slopes = False
+            print("Kept the existing Christie DOA4 slope throws "
+                  "(refreshing them needs a DOA3 Japan 3.1 or Europe 3.2 disc).", flush=True)
+        if not costumes_needed and not deferred_slopes:
+            if ffmpeg_error is not None:
+                raise SystemExit(ffmpeg_error)
+            return
+        deferred_label = _doa4_mods_label(costumes_needed, deferred_slopes)
         queued_ok = False
         if refresh:
             try:
@@ -1116,11 +1135,11 @@ def _sync_doa4(source_path, settings_before, *, refresh=False, ffmpeg_error=None
                        else optional_discs.remembered_discs(root, needed=("doa4",)).get("doa4") == disc_path)
         if can_restart:
             if ffmpeg_error is None:
-                print(f"DOA4 soundtrack imported; restart the game to load {label}.", flush=True)
+                print(f"DOA4 soundtrack imported; restart the game to load {deferred_label}.", flush=True)
             else:
-                print(f"Restart the game to load {label}.", flush=True)
+                print(f"Restart the game to load {deferred_label}.", flush=True)
         else:
-            print(f"Warning: {label} cannot use the saved disc on restart. "
+            print(f"Warning: {deferred_label} cannot use the saved disc on restart. "
                   "Import the disc again with the game closed.", flush=True)
         if ffmpeg_error is not None:
             raise SystemExit(ffmpeg_error)

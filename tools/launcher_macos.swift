@@ -1062,9 +1062,11 @@ final class LauncherView: NSView {
                     var failed: [String] = []
                     if lines.contains(where: { $0.contains("Warning: DOA3 Christie") || $0.contains("Warning: DOA3 costumes and Christie") }) { failed.append("Christie") }
                     if lines.contains(where: { $0.contains("Warning: DOA3 costumes") }) { failed.append("costumes") }
-                    notice = failed.isEmpty
+                    var message = failed.isEmpty
                         ? "Soundtrack imported, but a DOA3 extra failed; see private/import.log"
                         : "Soundtrack imported, but DOA3 " + failed.joined(separator: " and ") + " failed; see private/import.log"
+                    if let doa3Status = doa3Status { message += ". " + doa3Status }
+                    notice = message
                 } else if logText.contains("Warning: DOAXBV disc path could not be saved") {
                     notice = "Soundtrack imported, but the DOAXBV swimsuit disc path could not be saved; see private/import.log"
                 } else if logText.contains("DOAXBV soundtrack imported (music only)") {

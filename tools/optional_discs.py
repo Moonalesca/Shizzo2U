@@ -365,7 +365,7 @@ def _import_christie(root, disc_path, run, all_discs=None):
             or remembered_discs(root, needed=("doa4",), include_skipped=has_throws).get("doa4"))
     if doa4:
         code = run([*cmd, "--doa4", str(doa4)])
-        if code == 0 or code in _UNFINISHED_EXITS or _doa4_supports_slope_throws(doa4):
+        if code <= 0 or code in _UNFINISHED_EXITS or _doa4_supports_slope_throws(doa4):
             return code
         print(
             f"Warning: saved DOA4 disc ({Path(doa4).name}) lacks slope-throw archives; "
@@ -413,7 +413,7 @@ def _import_christie_slope_throws(root, disc_path, run, all_discs=None, *, disc_
     with christie_install_lock(root):  # not halfway through another import's files
         replacing = _christie_identity(root)
     if force:
-        if not _has_christie_core(root):
+        if not _has_christie_core(root) and _has_christie_slope_throws(root):
             return 0
     elif _has_christie_slope_throws(root):
         return 0

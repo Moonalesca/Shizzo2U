@@ -2087,6 +2087,7 @@ class LauncherForm : Form
                     notice = failed.Count > 0
                         ? "Soundtrack imported, but DOA3 " + string.Join(" and ", failed.ToArray()) + @" failed; see private\import.log"
                         : @"Soundtrack imported, but a DOA3 extra failed; see private\import.log";
+                    if (doa3Status != null) notice += ". " + doa3Status;
                 }
                 else if (lines.Any(l => l.Contains("Warning: DOAXBV disc path could not be saved"))) notice = @"Soundtrack imported, but the DOAXBV swimsuit disc path could not be saved; see private\import.log";
                 else if (lines.Any(l => l.Contains("DOAXBV soundtrack imported (music only)"))) notice = "DOAXBV soundtrack imported (music only); disc is missing readable swimsuit archives";
