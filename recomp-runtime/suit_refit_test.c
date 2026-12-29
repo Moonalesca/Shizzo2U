@@ -291,14 +291,32 @@ int main(void)
     }
     recomp_costume_pose_free(&pose);
 
-    /* 2. Cache hit produces identical result; clearing cache still succeeds. */
+    /* 2. Cache hit produces identical result; changing non-first body vertices must
+       invalidate the cache key rather than reusing Girl B's warp. */
     RecompCostumeAsset *out2 = calloc(1, sizeof *out2);
     CHECK(recomp_suit_refit_compose(girlB, girlA, 2u, out2));
     CHECK(out2->part_count == out->part_count);
     for (uint32_t i = 0; i < out->part_count; ++i)
         CHECK(memcmp(out->parts[i].vertices, out2->parts[i].vertices,
             (size_t)out->parts[i].vertex_count * out->parts[i].stride) == 0);
+
+    RecompCostumeAsset *girlB_mod = make_girl_asset(rxB, rzB, y0B, y1B, b0B, b23B, nB, 0.05f, false);
+    Vtx2 *mod_front = (Vtx2 *)girlB_mod->parts[0].vertices;
+    for (uint32_t v = 1u; v < girlB_mod->parts[0].vertex_count; ++v) mod_front[v].z += 0.020f;
+    RecompCostumeAsset *mod_warm = calloc(1, sizeof *mod_warm);
+    CHECK(recomp_suit_refit_compose(girlB_mod, girlA, 2u, mod_warm));
     recomp_suit_refit_clear_cache();
+    RecompCostumeAsset *mod_cold = calloc(1, sizeof *mod_cold);
+    CHECK(recomp_suit_refit_compose(girlB_mod, girlA, 2u, mod_cold));
+    bool mod_differs_from_orig = false;
+    for (uint32_t i = 0; i < mod_warm->part_count; ++i) {
+        const size_t bytes = (size_t)mod_warm->parts[i].vertex_count * mod_warm->parts[i].stride;
+        CHECK(memcmp(mod_warm->parts[i].vertices, mod_cold->parts[i].vertices, bytes) == 0);
+        if ((mod_warm->parts[i].flags & 16u) != 0u &&
+            memcmp(mod_warm->parts[i].vertices, out->parts[i].vertices, bytes) != 0)
+            mod_differs_from_orig = true;
+    }
+    CHECK(mod_differs_from_orig);
 
     /* 3. Exact-fit pair (Girl C shares Girl A's exact body): zero warp drift. */
     RecompCostumeAsset *exact = calloc(1, sizeof *exact);
@@ -310,12 +328,40 @@ int main(void)
         CHECK(memcmp(p->vertices, girlA->parts[2].vertices, (size_t)p->vertex_count * p->stride) == 0);
     }
 
+    /* 4. Unmatched shared region must NOT trigger the identity shortcut: shift back
+       skin outward and perturb its UVs so all back-zone landmark matches are rejected
+       while front-zone matches and anchor bones coincide. */
+    recomp_suit_refit_clear_cache();
+    RecompCostumeAsset *girlD = make_girl_asset(rxA, rzA, y0A, y1A, b0A, b23A, nA, 0.07f, false);
+    Vtx2 *d_back = (Vtx2 *)girlD->parts[1].vertices;
+    for (uint32_t v = 0; v < girlD->parts[1].vertex_count; ++v) {
+        d_back[v].z -= 0.015f;
+        d_back[v].u += 0.5f;
+    }
+    RecompCostumeAsset *partial = calloc(1, sizeof *partial);
+    CHECK(recomp_suit_refit_compose(girlD, girlA, 0u, partial));
+    bool back_suit_pushed = false;
+    for (uint32_t i = 0; i < partial->part_count; ++i) {
+        const RecompCostumePart *p = &partial->parts[i];
+        if ((p->flags & 16u) == 0u || (p->flags & 1u) == 0u) continue;
+        const Vtx2 *sv = (const Vtx2 *)p->vertices;
+        const Vtx2 *av = (const Vtx2 *)girlA->parts[3].vertices;
+        for (uint32_t v = 0; v < p->vertex_count; ++v)
+            if (sv[v].z < av[v].z - 0.005f) back_suit_pushed = true;
+    }
+    CHECK(back_suit_pushed);
+
     recomp_costume_asset_free(out);
     recomp_costume_asset_free(out2);
+    recomp_costume_asset_free(mod_warm);
+    recomp_costume_asset_free(mod_cold);
     recomp_costume_asset_free(exact);
+    recomp_costume_asset_free(partial);
     recomp_costume_asset_free(girlA);
     recomp_costume_asset_free(girlB);
+    recomp_costume_asset_free(girlB_mod);
     recomp_costume_asset_free(girlC);
+    recomp_costume_asset_free(girlD);
 
     if (failures) return 1;
     printf("suit refit: ok\n");

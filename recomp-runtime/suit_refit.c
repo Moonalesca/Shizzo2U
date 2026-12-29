@@ -128,33 +128,10 @@ static uint64_t fnv1a_update(uint64_t h, const void *data, size_t n)
     return h;
 }
 
-static uint64_t body_signature(const RecompCostumeAsset *a)
+static uint64_t fnv1a_float(uint64_t h, float v)
 {
-    uint64_t h = 14695981039346656037ull;
-    h = fnv1a_update(h, &a->relative_count, sizeof a->relative_count);
-    h = fnv1a_update(h, a->relative_bone, a->relative_count * sizeof(uint32_t));
-    h = fnv1a_update(h, a->relative_parent, a->relative_count * sizeof(uint32_t));
-    h = fnv1a_update(h, a->relative, a->relative_count * sizeof(a->relative[0]));
-    h = fnv1a_update(h, &a->hierarchy_count, sizeof a->hierarchy_count);
-    h = fnv1a_update(h, a->hierarchy_bone, a->hierarchy_count * sizeof(uint32_t));
-    h = fnv1a_update(h, a->hierarchy_parent, a->hierarchy_count * sizeof(uint32_t));
-    h = fnv1a_update(h, a->hierarchy_offset, a->hierarchy_count * sizeof(a->hierarchy_offset[0]));
-    uint32_t body_parts = 0u, body_verts = 0u;
-    for (uint32_t i = 0; i < a->part_count; ++i) {
-        const RecompCostumePart *p = &a->parts[i];
-        if (p->flags & 16u) continue;
-        ++body_parts;
-        body_verts += p->vertex_count;
-        /* Sample first vertex position of torso/pelvis parts to distinguish body shapes
-           even when two characters share identical skeleton offsets. */
-        if (p->vertex_count > 0u && p->bones[0] <= 23u) {
-            h = fnv1a_update(h, &p->vertex_count, sizeof p->vertex_count);
-            h = fnv1a_update(h, p->vertices, 12u);
-        }
-    }
-    h = fnv1a_update(h, &body_parts, sizeof body_parts);
-    h = fnv1a_update(h, &body_verts, sizeof body_verts);
-    return h ? h : 1ull;
+    if (v == 0.0f) v = 0.0f; /* canonicalize -0.0f */
+    return fnv1a_update(h, &v, sizeof v);
 }
 
 /* ---- Anatomical zone extraction & skin triangle mesh -------------------- */
@@ -191,6 +168,30 @@ static void body_surface_free(BodySurface *s)
     free(s->cell_start);
     free(s->cell_tris);
     memset(s, 0, sizeof *s);
+}
+
+/* Hashes every warp-fitting input (all rest bone positions and every extracted
+   zone vertex position and UV) so cached warps are reused only on matching inputs. */
+static uint64_t body_surface_signature(const BodySurface *surf,
+    const float rest[RECOMP_COSTUME_DOAX_BONES][3])
+{
+    uint64_t h = 14695981039346656037ull;
+    for (unsigned b = 0; b < RECOMP_COSTUME_DOAX_BONES; ++b)
+        for (unsigned d = 0; d < 3u; ++d)
+            h = fnv1a_float(h, rest[b][d]);
+    for (unsigned z = 0; z < REFIT_ZONE_COUNT; ++z) {
+        const uint32_t n = surf->zone_count[z];
+        h = fnv1a_update(h, &n, sizeof n);
+        const ZoneVert *v = surf->zone_verts[z];
+        for (uint32_t i = 0; i < n; ++i) {
+            h = fnv1a_float(h, v[i].pos[0]);
+            h = fnv1a_float(h, v[i].pos[1]);
+            h = fnv1a_float(h, v[i].pos[2]);
+            h = fnv1a_float(h, v[i].uv[0]);
+            h = fnv1a_float(h, v[i].uv[1]);
+        }
+    }
+    return h ? h : 1ull;
 }
 
 static bool bones_subset_mask(const RecompCostumePart *p, uint32_t mask)
@@ -615,10 +616,12 @@ static bool fit_rbf_warp(const BodySurface *src, const float rest_src[RECOMP_COS
 
     uint32_t raw_n = 0u;
     float max_disp2 = 0.0f;
+    bool all_shared_zones_matched = true;
     for (unsigned z = 0; z < REFIT_ZONE_COUNT; ++z) {
         const uint32_t na = src->zone_count[z], nb = dst->zone_count[z];
         if (na == 0u || nb == 0u) continue;
         const ZoneVert *va = src->zone_verts[z], *vb = dst->zone_verts[z];
+        uint32_t zone_matches = 0u;
         for (uint32_t i = 0; i < na; ++i) {
             uint32_t best_j = UINT32_MAX;
             float best_3d = FLT_MAX;
@@ -634,8 +637,10 @@ static bool fit_rbf_warp(const BodySurface *src, const float rest_src[RECOMP_COS
                 memcpy(pb[raw_n], vb[best_j].pos, 12);
                 if (best_3d > max_disp2) max_disp2 = best_3d;
                 ++raw_n;
+                ++zone_matches;
             }
         }
+        if (zone_matches == 0u) all_shared_zones_matched = false;
     }
 
     /* Check skeleton displacement on torso/neck bones too for exact-fit detection. */
@@ -647,7 +652,7 @@ static bool fit_rbf_warp(const BodySurface *src, const float rest_src[RECOMP_COS
     }
 
     /* Exact-fit body pair (e.g. Kasumi <-> Ayane, Lei Fang <-> Hitomi): no warp needed. */
-    if (raw_n >= 4u && max_disp2 < 0.0005f * 0.0005f) {
+    if (all_shared_zones_matched && raw_n >= 4u && max_disp2 < 0.0005f * 0.0005f) {
         free(pa);
         free(pb);
         out->valid = true;
@@ -1299,8 +1304,10 @@ static void warp_skirt_shape(RecompSuitSkirtShape *sh, const RbfWarp *warp,
 
 /* Draws opaque parts before alpha-blended parts and remaps skirt/chain refs
    (mirroring costume_asset.c:sort_parts_and_remap). */
-static void sort_parts_and_remap(RecompCostumeAsset *a)
+static bool sort_parts_and_remap(RecompCostumeAsset *a)
 {
+    uint32_t *remap = calloc(a->part_count ? a->part_count : 1u, sizeof *remap);
+    if (!remap) return false;
     for (uint32_t i = 0; i < a->part_count; ++i)
         for (uint32_t j = i + 1u; j < a->part_count; ++j)
             if ((a->parts[i].flags & 1u) > (a->parts[j].flags & 1u)) {
@@ -1308,8 +1315,6 @@ static void sort_parts_and_remap(RecompCostumeAsset *a)
                 a->parts[i] = a->parts[j];
                 a->parts[j] = t;
             }
-    uint32_t *remap = malloc((size_t)(a->part_count ? a->part_count : 1u) * sizeof *remap);
-    if (!remap) return;
     for (uint32_t k = 0; k < a->part_count; ++k) remap[a->parts[k].file_index] = k;
     for (uint32_t i = 0; i < a->skirt_count; ++i)
         for (uint32_t r = 0; r < a->skirts[i].ref_count; ++r)
@@ -1318,6 +1323,7 @@ static void sort_parts_and_remap(RecompCostumeAsset *a)
         for (uint32_t r = 0; r < a->chains[i].ref_count; ++r)
             a->chains[i].ref[r].part = remap[a->chains[i].ref[r].part];
     free(remap);
+    return true;
 }
 
 static void cleanup_partial_asset(RecompCostumeAsset *a)
@@ -1368,7 +1374,8 @@ bool recomp_suit_refit_compose(const RecompCostumeAsset *body_src,
     RbfWarp *warp = calloc(1, sizeof *warp);
     if (!warp || !extract_body_surface(body_src, rest_dst, &dst_surf) ||
         !extract_body_surface(suit_src, rest_src, &src_surf) ||
-        !get_or_fit_warp(body_signature(suit_src), body_signature(body_src),
+        !get_or_fit_warp(body_surface_signature(&src_surf, rest_src),
+            body_surface_signature(&dst_surf, rest_dst),
             &src_surf, rest_src, &dst_surf, rest_dst, warp)) {
         free(warp);
         body_surface_free(&dst_surf);
@@ -1525,10 +1532,9 @@ bool recomp_suit_refit_compose(const RecompCostumeAsset *body_src,
     body_surface_free(&dst_surf);
     body_surface_free(&src_surf);
 
-    if (!ok) {
+    if (!ok || !sort_parts_and_remap(out)) {
         cleanup_partial_asset(out);
         return false;
     }
-    sort_parts_and_remap(out);
     return true;
 }
