@@ -348,11 +348,12 @@ RecompGameLiveLeave recomp_game_live_leave_action(uint32_t opponent_ina)
     return action;
 }
 
-bool recomp_game_live_fighters(uint32_t pair[2])
+/* Player 0's address, then player 1's. */
+static bool live_players(uint32_t at[2])
 {
     const RecompGameRollbackConfig *cfg = recomp_game_rollback_config();
     if (cfg->state.session_players == 0u || cfg->state.session_player_count == 0u) return false;
-    uint32_t at[2] = {0u, 0u};
+    at[0] = at[1] = 0u;
     if (cfg->state.lockstep_flags != 0u && (*recomp_memory(cfg->state.lockstep_flags, 1u) & 1u) != 0u) {
         if (cfg->state.lockstep_player0 == 0u || cfg->state.lockstep_player1 == 0u) return false;
         const uint64_t first = read_xuid(cfg->state.lockstep_player0), second = read_xuid(cfg->state.lockstep_player1);
@@ -366,7 +367,40 @@ bool recomp_game_live_fighters(uint32_t pair[2])
             if (member != 0u) at[slot] = *recomp_memory_u32(member + SESSION_PLAYER_SOCKADDR_INA);
         }
     }
-    if (at[0] == 0u || at[1] == 0u || at[0] == at[1]) return false;
+    return at[0] != 0u && at[1] != 0u && at[0] != at[1];
+}
+
+bool recomp_game_live_member(uint32_t ina)
+{
+    const RecompGameRollbackConfig *cfg = recomp_game_rollback_config();
+    if (cfg->state.session_players == 0u || cfg->state.session_player_count == 0u) return false;
+    uint32_t count = *recomp_memory_u32(cfg->state.session_player_count);
+    if (count > SESSION_SLOTS) count = SESSION_SLOTS;
+    for (uint32_t slot = 0u; slot < count; ++slot) {
+        const uint32_t member = *recomp_memory_u32(cfg->state.session_players + 4u * slot);
+        if (member != 0u && *recomp_memory_u32(member + SESSION_PLAYER_SOCKADDR_INA) == ina) return true;
+    }
+    return false;
+}
+
+bool recomp_game_live_sides(uint32_t side[2])
+{
+    uint32_t at[2];
+    const RecompGameRollbackConfig *cfg = recomp_game_rollback_config();
+    if (cfg->state.lockstep_player0_side == 0u || cfg->state.session_player0_flags == 0u || !live_players(at))
+        return false;
+    const unsigned first = cfg->state.lockstep_flags != 0u && (*recomp_memory(cfg->state.lockstep_flags, 1u) & 1u) != 0u
+        ? *recomp_memory_u32(cfg->state.lockstep_player0_side) & 1u
+        : *recomp_memory(cfg->state.session_player0_flags, 1u) >> 3 & 1u;
+    side[first] = at[0];
+    side[1u - first] = at[1];
+    return true;
+}
+
+bool recomp_game_live_fighters(uint32_t pair[2])
+{
+    uint32_t at[2];
+    if (!live_players(at)) return false;
     pair[0] = at[0] < at[1] ? at[0] : at[1];
     pair[1] = at[0] < at[1] ? at[1] : at[0];
     return true;
