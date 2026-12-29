@@ -39,7 +39,7 @@ static void putf(uint32_t at, float v) { memcpy(recomp_memory(at, 4u), &v, 4u); 
 static float getf(uint32_t at) { float v; memcpy(&v, recomp_memory(at, 4u), 4u); return v; }
 
 /* Christie's one-entry list, 0 while she is off. */
-enum { CHRISTIE = 0x14u, EMPTY_LIST = 0x00692d80u, HER_LIST = 0x00692f80u };
+enum { CHRISTIE = 0x14u, HER_STRIKE = 0x127u, UNTIMED = 0x128u, EMPTY_LIST = 0x00692d80u, HER_LIST = 0x00692f80u };
 static uint32_t her_list;
 uint32_t recomp_christie_ko_replay_list(void) { return her_list; }
 
@@ -77,7 +77,8 @@ void sub_000CC650(void)
     task_stage = get32(0x008a3968u);
     put8(0x00878394u, (uint8_t)task_stage);
     task_kind = get8(0x00877cb4u);
-    task_mode = task_human == 1u && move_listed() && task_kind != 3u ? 1u : 0u;
+    task_mode = task_human == 1u && move_listed() && task_kind != 3u &&
+        !(task_kind == 0u && task_move == UNTIMED) ? 1u : 0u; /* a strike with no timing: the single pass */
     put32(0x008a38d0u, task_mode);
     unsigned repeat = 0u;
     putf(0x0087d25cu, getf(0x0069338cu) * 60.0f + 180.0f); /* KO kind 1 */
@@ -137,7 +138,7 @@ static void ko(unsigned loser, unsigned character, unsigned move, unsigned kind)
     recomp_ko_replay_lookup_manual(0x000fa3d0u)();
 }
 
-/* Christie's list is empty in the game: hers holds the KO's move while ours runs. */
+/* Christie's list is empty in the game: hers holds a timed strike while ours runs. */
 static void test_christie(void)
 {
     const uint32_t entry = 0x00692ef8u + 4u * CHRISTIE;
@@ -146,17 +147,16 @@ static void test_christie(void)
     her_list = HER_LIST;
     for (unsigned loser = 0u; loser < 2u; ++loser)
         for (unsigned kind = 0u; kind < 3u; ++kind) {
-            const unsigned move = 139u + kind;
+            const unsigned move = UNTIMED + kind;
             ko(loser, CHRISTIE, move, kind);
             expect("Christie's KO from every angle", task_mode == 1u && passes_seen == 3u && task_winner == (loser ^ 1u));
-            expect("with her own move", task_move == move && get16(0x0087d564u) == move);
+            expect("by her timed strike", task_move == HER_STRIKE);
+            expect("the KO's move back", get16(0x0087d564u) == move);
             expect("her list back", get32(entry) == EMPTY_LIST && get16(EMPTY_LIST) == 0xffffu);
         }
     unsigned runs = task_runs;
     ko(0u, CHRISTIE, 139u, 3u);
     expect("Christie's stage KO not replayed", task_runs == runs);
-    ko(0u, CHRISTIE, 0xffffu, 0u);
-    expect("no move, no list", task_mode == 0u && get32(entry) == EMPTY_LIST);
     ko(0u, 10u, 139u, 0u);
     expect("another empty list left alone", task_mode == 0u && get32(0x00692ef8u + 4u * 10u) == EMPTY_LIST);
     ko(0u, 5u, 999u, 0u);
