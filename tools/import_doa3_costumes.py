@@ -30,6 +30,7 @@ import sys
 import traceback
 
 from costume_doa3 import convert_doa3_pair
+from costume_doa3_physics import add_land_gravity
 from costume_doa4_rig import load_stock_host_data
 from disc_source import resolve_disc_file
 from costume_format import (
@@ -59,7 +60,7 @@ BOOSTER_PATTERN = re.compile(r"^[a-z]{3}a[012]$")
 # Prefixed with "._" so mod_loader.c skips it (never hashed into online digests).
 MANIFEST_REL = Path("costumes", "._doa3_manifest.json")
 DOA3_DISC_RECEIPT = ".doa3-costumes.json"
-DOA3_DISC_LAYOUT = 6
+DOA3_DISC_LAYOUT = 7
 MAX_STOCK_EXTRAS = 8  # Matches extra_costumes.c's per-stock-group limit.
 
 # DOA3 Booster Pack costumes already present in stock DOA2U.
@@ -754,7 +755,7 @@ def _convert_worker(task):
             allow_big_xpr=allow_big_xpr,
             stock_offsets=stock_offsets,
         )
-        return label, out_xpr, out_cat, None
+        return label, out_xpr, add_land_gravity(out_cat, stock_cat), None
     except Exception:
         return label, None, None, traceback.format_exc()
 
