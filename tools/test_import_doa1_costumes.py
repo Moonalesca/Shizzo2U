@@ -176,10 +176,13 @@ class ImportTests(unittest.TestCase):
         add_pair(self.mods, "other", KASUMI, "00_1")
         self.run_import()
         self.assertEqual(self.files()["costumes/05/47.xpr"], before["costumes/05/00.xpr"])
-        # Or have taken every slot, its own too.
-        add_pair(self.mods, "other", KASUMI, "47")
-        self.run_import()
-        self.assertEqual(self.files()["costumes/05/47.xpr"], before["costumes/05/00.xpr"])
+        # Or have taken every slot, its own too, and it still counts as one of the 48.
+        (self.mods / "other/costumes/05/00_1.xpr").unlink()
+        (self.mods / "other/costumes/05/47.cat").write_bytes(b"cat")
+        self.run_import(include_duplicates=True)
+        after = self.files()
+        self.assertEqual(after["costumes/05/47.xpr"], before["costumes/05/00.xpr"])
+        self.assertFalse([name for name in after if name.startswith("costumes/05/s")])
 
     def test_setup_converts_older_imports_again(self):
         self.run_import(only=["kas06", "tin02"])
@@ -193,7 +196,7 @@ class ImportTests(unittest.TestCase):
             build_game.update_doa1u_costumes()
             run.assert_not_called()
             stems = json.loads(manifest.read_text())["stems"]
-            manifest.write_text(json.dumps({"stems": {**stems, "--out=elsewhere": stems["kas06"]}}))
+            manifest.write_text(json.dumps({"stems": {**stems, "--out=elsewhere": stems["kas06"], "kas99": stems["kas06"]}}))
             build_game.update_doa1u_costumes()
         self.assertEqual(run.call_args.args[2][-3:], ["--only", "kas06", "tin02"])
         # A partial import leaves the others as they were; a whole one brings all up to date.

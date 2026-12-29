@@ -86,6 +86,8 @@ STOCK_DUPLICATES = {
     "lei00": 7, "lei01": 5, "lei02": 3, "lei05": 12,
 }
 
+COSTUMES = {*STOCK_VARIANTS, *STOCK_DUPLICATES, *(stem for row in ROWS for stem in row)}
+
 
 def host_of(stem):
     return HOSTS.get(stem[:3], stem[:3])
@@ -108,7 +110,7 @@ def installed(mod_dir):
     try:
         stems = json.loads((Path(mod_dir) / MANIFEST_REL).read_text(encoding="utf-8"))["stems"]
         return {stem: rel for stem, rel in stems.items()
-                if re.fullmatch(r"[a-z]{3}\d\d", stem) and re.fullmatch(r"costumes/\d\d/s?\d\d(_\d)?", rel)}
+                if stem in COSTUMES and re.fullmatch(r"costumes/\d\d/s?\d\d(_\d)?", rel)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 
@@ -145,15 +147,14 @@ def plan_layout(rows, stock, mods_dir, previous):
 
     def place(stem, char_id, name):
         held[char_id] -= stem in previous
-        if name is None and stem in previous:  # other mods took its place and every other one
-            plan[stem] = previous[stem]
-            return
-        if name is None or full(stem, char_id):
+        # An installed costume stays where it is when other mods took every place.
+        rel = previous.get(stem) if name is None else f"costumes/{char_id:02d}/{name}"
+        if rel is None or full(stem, char_id):
             print(f"{stem}: skipped, fighter {char_id:02d} has no room for another extra costume")
             return
         counts[char_id] = counts.get(char_id, 0) + 1
-        taken.add((char_id, name))
-        plan[stem] = f"costumes/{char_id:02d}/{name}"
+        taken.add((char_id, rel.rpartition("/")[2]))
+        plan[stem] = rel
 
     def kept_name(stem, char_id, pattern):
         folder, _, name = previous.get(stem, "").rpartition("/")
