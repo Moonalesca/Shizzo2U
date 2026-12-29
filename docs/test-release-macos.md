@@ -55,7 +55,8 @@ it. Keep your disc accessible and connect to the internet for the first
 import. See private/import.log for Jukebox details.
 
 Play: ./launcher.sh opens a menu mirroring the Windows launcher:
-DOA2 Ultimate or DOA1 Ultimate under Title on GAME; resolution, display mode, VRR, aspect ratio, frame rate, MSAA, SMAA,
+DOA2 Ultimate or DOA1 Ultimate under Title on GAME; resolution, display
+mode, VRR, aspect ratio, frame rate, MSAA, SMAA,
 sharpening, ambient occlusion and lighting on VIDEO; stereo or 5.1, Hit
 Voices and Import DOA4 Voices on AUDIO; intro skip, unlocks, CPU costumes,
 dedication card, Stage Select layout, free camera, swimsuits, Import Costumes, texture dump,
