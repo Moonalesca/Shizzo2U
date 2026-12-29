@@ -1197,6 +1197,8 @@ def _sync_doa4(source_path, settings_before, *, refresh=False, ffmpeg_error=None
                              and not (christie_dir / "cos00.cat").is_file())
     if repair_christie_first:
         run_slopes()
+        costumes_needed = (optional_discs._doa4_costumes_available(root)
+                           and (refresh or not optional_discs._has_doa4_costumes(root)))
     if costumes_needed:
         print("Importing DOA4 costumes...", flush=True)
         try:
