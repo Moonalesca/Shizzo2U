@@ -27,7 +27,8 @@ enum class Filter : int {
     All = 0,
     Favorites,
     Doa2u,
-    Doa1u,
+    Doa1,
+    Doa2hc,
     Doa3,
     Doa4,
     Other,
@@ -91,7 +92,8 @@ const char *filterLabel(Filter f)
     switch (f) {
     case Filter::Favorites: return "Favorites";
     case Filter::Doa2u: return "DOA2U";
-    case Filter::Doa1u: return "DOA1U";
+    case Filter::Doa1: return "DOA1/DOA1U";
+    case Filter::Doa2hc: return "DOA2 Hardcore";
     case Filter::Doa3: return "DOA3";
     case Filter::Doa4: return "DOA4";
     case Filter::Other: return "Other";
@@ -120,7 +122,9 @@ Filter groupOf(const Item &item)
             ? static_cast<Filter>(static_cast<int>(Filter::DoaxbvKasumi) + item.origin) : Filter::Other;
     switch (item.source) {
     case OutfitSource::Doa2u: return Filter::Doa2u;
-    case OutfitSource::Doa1u: return Filter::Doa1u;
+    case OutfitSource::Doa1:
+    case OutfitSource::Doa1u: return Filter::Doa1;
+    case OutfitSource::Doa2hc: return Filter::Doa2hc;
     case OutfitSource::Doa3: return Filter::Doa3;
     case OutfitSource::Doa4: return Filter::Doa4;
     default: return Filter::Other;

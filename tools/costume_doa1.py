@@ -318,11 +318,25 @@ def _chest_set(meshes, chest, shapes, reference):
     return _shape_set(chest, index, out)
 
 
-def convert_doa1_costume(costume, src_xpr, stock_xpr, stock_cat, stock_offsets, host_cats):
+def _bridge_materials(bridges, meshes, chest):
+    """`bridges` of convert_doa1_costume with a material each, in the shape bend_joints takes."""
+    out = {}
+    for bone, parts in bridges.items():
+        for corners, uv, blended in parts:
+            record = bytearray(meshes[chest].strips[0][0])  # any lit material of the atlas
+            struct.pack_into("<I", record, 0, 0x80000000 | blended)
+            struct.pack_into("<I", record, 12, 0)  # draw both sides
+            struct.pack_into("<I", record, MAT_STAGES + STAGE_KIND, int(blended))
+            out.setdefault(bone, []).append((record, corners, uv))
+    return out
+
+
+def convert_doa1_costume(costume, src_xpr, stock_xpr, stock_cat, stock_offsets, host_cats, bridges=None):
     """Convert one costume from costume_doa1_exe.read_costumes into a DOA2U (xpr, cat) pair.
 
     `stock_xpr` and `stock_cat` are the host fighter's decrypted <host>00 costume, `stock_offsets`
-    its joint offsets, and `host_cats` all of its decrypted .cat files.
+    its joint offsets, and `host_cats` all of its decrypted .cat files. `bridges` lists the
+    triangles that span a joint as {bone: [([three (bone, vertex)], uv, blended)]}.
     """
     require_numpy()
     frames = _canonical_w()
@@ -359,7 +373,7 @@ def convert_doa1_costume(costume, src_xpr, stock_xpr, stock_cat, stock_offsets, 
         verts[:, :3], verts[:, 3:6] = _turned(verts[:, :3], turn) + shift, _turned(verts[:, 3:6], turn)
     if costume.chest is not None:
         meshes[chest].verts[costume.chest["index"], :3] = costume.chest["rest"]
-    _light(meshes, head)
+    _light(meshes, None if costume.fighter == "ps1" else head)
 
     offsets = {bone: costume.bones[bone].pos for bone in PARENT}
     section = _hold_head(meshes, {obj for bone, obj, _shift in draws if bone == HEAD}, section,
@@ -391,7 +405,8 @@ def convert_doa1_costume(costume, src_xpr, stock_xpr, stock_cat, stock_offsets, 
     cat = borrow_colliders(cat, host_cats, stock_offsets, legs)
     joints = []
     limbs = {bone: meshes[node.obj] for bone, node in enumerate(costume.bones)}
-    for bone, verts, strips, weights in bend_joints(limbs, stock_offsets):
+    for bone, verts, strips, weights in bend_joints(
+            limbs, stock_offsets, _bridge_materials(bridges or {}, meshes, chest)):
         joints.append((len(meshes), bone, stock_offsets[bone], verts, weights))
         meshes.append(_Mesh(verts, strips))
     if len(meshes) > SLOT_OBJECTS:

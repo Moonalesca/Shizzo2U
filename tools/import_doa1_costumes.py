@@ -103,10 +103,10 @@ def select(only=None, include_duplicates=False):
     return [row for row in ROWS if wanted & set(row)], {s: g for s, g in stock.items() if s in wanted}
 
 
-def installed(mod_dir):
+def installed(mod_dir, manifest=MANIFEST_REL):
     """Return {stem: "costumes/<fighter>/<name>"} of an earlier import."""
     try:
-        stems = json.loads((Path(mod_dir) / MANIFEST_REL).read_text(encoding="utf-8"))["stems"]
+        stems = json.loads((Path(mod_dir) / manifest).read_text(encoding="utf-8"))["stems"]
         return {stem: rel for stem, rel in stems.items() if re.fullmatch(r"costumes/\d\d/s?\d\d(_\d)?", rel)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
@@ -121,12 +121,12 @@ def installed_layout(mod_dir):
         return 0
 
 
-def plan_layout(rows, stock, mods_dir, previous):
+def plan_layout(rows, stock, mods_dir, previous, mod_name=MOD_NAME):
     """Return {stem: "costumes/<fighter>/<name>"}, leaving out what a full fighter has no room for.
 
     `previous` lists the files this import replaces; costumes keep that position while it is free.
     """
-    ours = {MOD_NAME: list(previous.values())}
+    ours = {mod_name: list(previous.values())}
     occupied = occupied_slots_in(mods_dir, ignore_rel_by_mod=ours)
     next_slots = next_slots_in(mods_dir, ignore_rel_by_mod=ours)
     counts = extra_pair_counts_in(mods_dir, ignore_rel_by_mod=ours)

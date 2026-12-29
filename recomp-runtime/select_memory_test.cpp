@@ -1367,8 +1367,8 @@ bool test_browser_filters()
         stubLastPreviewGroup == 2 && doa3.tiles[0].picture == recomp_costume_picture_costume_key(5u, 80u),
         "LT skips the empty DOA4 group and names the costume's game");
     auto doa1u = stepList(LT).suits[1];
-    check(shows(doa1u, "< DOA1U >", 2u, "COS. 5") && std::strcmp(doa1u.tiles[1].label, "COS. 5/2") == 0 &&
-        stubLastPreviewGroup == 4 && stubLastPreviewVariant == 0, "DOA1U group shows both colors of its row");
+    check(shows(doa1u, "< DOA1/DOA1U >", 2u, "COS. 5") && std::strcmp(doa1u.tiles[1].label, "COS. 5/2") == 0 &&
+        stubLastPreviewGroup == 4 && stubLastPreviewVariant == 0, "DOA1/DOA1U group shows both colors of its row");
     check(stepList(8).suits[1].highlight == 1u && stubLastPreviewVariant == 1, "Right wears the second color");
     check(shows(stepList(LT).suits[1], "< DOA2U >", 2u, "COS. 1") && stubLastPreviewGroup == 0 && chosen[1] == -1,
         "DOA2U group previews COS. 1 with the swimsuit cleared");
@@ -1411,7 +1411,7 @@ bool test_browser_filters()
     /* Back restores the suit, base group and scope, and stays open until it can. */
     stepList(0x400);
     stepList(RT); // DOA2U
-    stepList(RT); // DOA1U
+    stepList(RT); // DOA1/DOA1U
     check(shows(stepList(RT).suits[1], "< DOA3 >", 1u, "COS. 3") && record(0)[0] == 2u, "RT walks the games in order");
     stubFailRestore = true;
     auto restoreFailed = stepList(0x200).suits[1];
@@ -1632,7 +1632,7 @@ bool test_browser_filters()
     stubOutfitEntryCount = 4u;
     stubOutfitEntries[0] = {0u, 0u, 0u, costume_select::OutfitSource::Doa2u, "COS. 1"};
     stubOutfitEntries[1] = {1u, 0u, 1u, costume_select::OutfitSource::Doa2u, "COS. 2"};
-    stubOutfitEntries[2] = {2u, 0u, 80u, costume_select::OutfitSource::Doa1u, "COS. 3"};
+    stubOutfitEntries[2] = {2u, 0u, 80u, costume_select::OutfitSource::Doa1, "COS. 3"};
     stubOutfitEntries[3] = {3u, 0u, 81u, costume_select::OutfitSource::Doa1u, "COS. 4"};
     for (const bool disc : {false, true}) {
         hasDisc = disc;
@@ -1649,7 +1649,7 @@ bool test_browser_filters()
         const auto unchanged = stepList(0x400).suits[1];
         check(unchanged.browsing && shows(unchanged, "< DOA2U >", 2u, "COS. 1") && stepList(0x800).suits[1].browsing,
             "X and Y have no favorites to show");
-        check(shows(stepList(RT).suits[1], "< DOA1U >", 2u, "COS. 3"), "RT changes game");
+        check(shows(stepList(RT).suits[1], "< DOA1/DOA1U >", 2u, "COS. 3"), "RT changes game; DOA1 and DOA1U share a group");
         const auto closed = stepList(0x200).suits[1];
         check(closed.visible && !closed.active && !closed.browsing && record(0)[0] == 0u &&
             std::strstr(closed.title, "All costumes") != nullptr, "Back returns to the costume worn before");
@@ -1659,7 +1659,7 @@ bool test_browser_filters()
         check(!picked.active && !picked.browsing && record(0)[0] == 2u && chosen[1] == -1, "A wears the costume");
         record(0)[0] = 3u;
         const auto last = stepList(2).suits[1];
-        check(shows(last, "< DOA1U >", 2u, "COS. 3") && last.highlight == 1u, "Down from the last costume opens on it");
+        check(shows(last, "< DOA1/DOA1U >", 2u, "COS. 3") && last.highlight == 1u, "Down from the last costume opens on it");
         check(!stepList(0x200).suits[1].browsing && record(0)[0] == 3u, "and Back returns to it");
     }
 

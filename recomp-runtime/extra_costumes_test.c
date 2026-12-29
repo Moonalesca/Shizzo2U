@@ -1122,18 +1122,27 @@ int main(void)
         /* Restore the same-mod pair before the remaining checks, and claim the
            "kas06" folder's costume for the DOA1U importer. */
         manifest_paths[3] = doa4_cat;
-        {
-            FILE *mf = fopen("ec_src_test/kas06/costumes/._doa1_manifest.json", "wb");
+        /* Whichever slot it has, an older game's costume is listed before DOA3's and DOA4's. */
+        static const struct { const char *manifest; RecompCostumeSource source; } older[] = {
+            { "ec_src_test/kas06/costumes/._doa1ps1_manifest.json", RECOMP_COSTUME_SOURCE_DOA1 },
+            { "ec_src_test/kas06/costumes/._doa2hc_manifest.json", RECOMP_COSTUME_SOURCE_DOA2HC },
+            { "ec_src_test/kas06/costumes/._doa1_manifest.json", RECOMP_COSTUME_SOURCE_DOA1U },
+        };
+        for (unsigned k = 0u; k < 3u; ++k) {
+            if (k != 0u) remove(older[k - 1u].manifest);
+            FILE *mf = fopen(older[k].manifest, "wb");
             CHECK(mf != NULL);
             if (mf) { fputs("{\"stems\": {\"tra00\": \"costumes/05/02\"}}\n", mf); fclose(mf); }
+            WORD(IDS_AT) = IDS; WORD(WIDTHS_AT) = WIDTHS; WORD(PAIRS_AT) = PAIRS; WORD(VALUES_AT) = VALUES;
+            ram[COUNT_AT] = 21u; ram[GROUPS_AT] = 20u;
+            recomp_extra_costumes_install();
+            recomp_extra_costumes_set_online(false);
+            CHECK(recomp_extra_costumes_list_entries(5u, 0u, list, 32u) == 6u);
+            CHECK(list[2].source == older[k].source && strstr(list[2].label, "tra00") != NULL);
+            CHECK(list[3].source == RECOMP_COSTUME_SOURCE_DOA3 && strstr(list[3].label, "kasa2") != NULL);
+            CHECK(list[4].source == RECOMP_COSTUME_SOURCE_DOA4 && strstr(list[4].label, "kas06") != NULL);
+            CHECK(list[5].source == RECOMP_COSTUME_SOURCE_UNKNOWN);
         }
-        WORD(IDS_AT) = IDS; WORD(WIDTHS_AT) = WIDTHS; WORD(PAIRS_AT) = PAIRS; WORD(VALUES_AT) = VALUES;
-        ram[COUNT_AT] = 21u; ram[GROUPS_AT] = 20u;
-        recomp_extra_costumes_install();
-        recomp_extra_costumes_set_online(false);
-        CHECK(recomp_extra_costumes_list_entries(5u, 0u, list, 32u) == 6u);
-        CHECK(list[3].source == RECOMP_COSTUME_SOURCE_DOA4 && strstr(list[3].label, "kas06") != NULL);
-        CHECK(list[4].source == RECOMP_COSTUME_SOURCE_DOA1U && strstr(list[4].label, "tra00") != NULL);
         {
             /* Online, the same files are one outfit, whichever importer or mod each player has them from. */
             const RecompCostumeUnit *units, *doa1u = NULL;
@@ -1216,7 +1225,7 @@ int main(void)
             recomp_extra_costumes_install();
             recomp_extra_costumes_set_online(false);
             CHECK(recomp_extra_costumes_list_entries(5u, 0u, list, 32u) == 6u);
-            CHECK(list[3].source == RECOMP_COSTUME_SOURCE_UNKNOWN && strstr(list[3].label, "kas06") == NULL);
+            CHECK(list[4].source == RECOMP_COSTUME_SOURCE_UNKNOWN && strstr(list[4].label, "kas06") == NULL);
         }
 
         /* Stock-only preview must reset selected_var[side] after a nonzero modded variant on the same side. */

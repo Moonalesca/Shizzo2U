@@ -692,8 +692,8 @@ class LauncherForm : Form
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
         return !string.IsNullOrWhiteSpace(path)
-            ? "Choose a DOA3, DOA4, or DOAXBV disc (DOAXBV: " + Path.GetFileName(path.Trim().TrimEnd('\\', '/')) + ")"
-            : "Choose a DOA3, DOA4, or DOAXBV disc for costumes or swimsuits";
+            ? "Choose a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, or DOAXBV disc (DOAXBV: " + Path.GetFileName(path.Trim().TrimEnd('\\', '/')) + ")"
+            : "Choose a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, or DOAXBV disc for costumes or swimsuits";
     }
     static Row Choice(string label, string info, string[] names, bool second, int fallback, bool isToggle = false, string section = null, bool advanced = false)
     {
@@ -1902,7 +1902,7 @@ class LauncherForm : Form
     // Imports a disc as a build runs: kind "import" puts a DOA3, DOAXBV, DOA4 or Dimensions disc's
     // music and extras (DOA3/DOA4 costumes, DOA4 hit voices and slope throws, DOAXBV swimsuits) into
     // place, "voices" a DOA4 disc's hit voices, "christie" a DOA3 disc's Christie, and "costumes"
-    // DOA3/DOA4 costumes or a DOAXBV swimsuit disc.
+    // another disc's costumes or a DOAXBV swimsuit disc.
     void StartImport(string iso, string kind = "import", string extraArgs = null)
     {
         if (build != null) { notice = "Wait for the " + (task != "build" ? "import" : "build") + " to finish"; return; }
@@ -2292,7 +2292,7 @@ class LauncherForm : Form
         else if (r.Action == "costumes")
         {
             if (build != null || installing || detecting) { notice = "Wait for the current task to finish"; return; }
-            using (var dialog = new OpenFileDialog { Title = "DOA3, DOA4, or DOAXBV disc (.iso), or datahdd.afs in an extracted DOAXBV folder", Filter = "DOA3 / DOA4 / DOAXBV disc|*.iso;*.xiso;datahdd.afs|All files|*.*" })
+            using (var dialog = new OpenFileDialog { Title = "DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, or DOAXBV disc (.iso or .cue), or datahdd.afs in an extracted DOAXBV folder", Filter = "Dead or Alive disc|*.iso;*.xiso;*.cue;datahdd.afs|All files|*.*" })
                 if (dialog.ShowDialog(this) == DialogResult.OK) StartImport(dialog.FileName, "costumes");
         }
         else if (r.Action == "import")

@@ -292,7 +292,7 @@ show.
 
 - **Offline Character Select.** Press **Down** from the last costume or
   **Up** from the first to open the costume browser. It shows small pictures
-  of every costume, one group at a time: **LT / RT** changes group, a held
+  of every costume, one group per game: **LT / RT** changes group, a held
   direction scrolls and **A** picks. It works for every fighter, with or
   without the DOAXBV suits. On the **DOAXBV** row, press **A** again to
   confirm, **X** to reopen the list, **Y** for a random suit or **LT / RT**
@@ -309,7 +309,7 @@ show.
   Camera, **D-Pad Left** selects the next fighter and **LB + D-Pad Left/Right**
   browses that selected fighter's suit.
 - **Setup.** **Gameplay > Import Costumes** in the Windows, macOS, and Linux
-  launchers (also imports DOA3 and DOA4 costumes); or put a DOAXBV ISO in
+  launchers (also imports the costumes below); or put a DOAXBV ISO in
   `private/` or its path in `private/doaxbv-path.txt`. `--swimsuits` /
   `--no-swimsuits` on `tools/run_game.py`; `swimsuits` and
   `swimsuit_start_favorite` in `private/launcher.json`.
@@ -635,6 +635,8 @@ also need `Pillow>=11.2.1`):
 python tools/import_doa1_costumes.py
 python tools/import_doa3_costumes.py --doa3 <DOA3 ISO or folder>
 python tools/import_doa4_costumes.py <DOA4 ISO or folder>
+python tools/import_doa2_costumes.py <DOA2: Hardcore ISO>
+python tools/import_doa1ps1_costumes.py <PlayStation Dead or Alive .cue>
 ```
 
 Run any of these with `--help` for more options. If you have an older flat
@@ -654,6 +656,22 @@ Hands and faces switch between DOA1U's few poses. Add `--include-duplicates`
 for the DOA1U versions of the 18 outfits DOA2U already has, or
 `--only kas06 rai00` for single costumes with their colours. Costumes a
 fighter has no room for are skipped.
+
+Two more discs hold costumes DOA2U lacks. Choose one under
+**Gameplay > Import Costumes**, or use the commands above:
+
+- ***Dead or Alive 2: Hardcore*** (PlayStation 2, USA, SLUS-20071): nine
+  costumes for Kasumi, Ayane, Tina and Lei Fang in `mods/doa2hc-costumes`,
+  with their own hair and cloth movement and moving faces and hands.
+- ***Dead or Alive*** (PlayStation, USA, SLUS-00606; the `.cue`, with its
+  `.bin` files beside it): 40 costumes DOA1U lacks, for Ayane, Tina, Lei
+  Fang, Kasumi, Bass and Raidou (on Hayabusa), in `mods/doa1ps1-costumes`.
+  Hands and faces switch between the original game's few poses.
+
+Character Select lists added costumes by game, oldest first (DOA1 and DOA1U
+together, DOA2: Hardcore, DOA3, DOA4), then the costumes of other mods.
+
+Other versions of these two discs are refused. Both importers take `--only`.
 
 ### Custom textures
 

@@ -1112,10 +1112,10 @@ struct Launcher {
             while (!line.empty() && (line.back() == '/' || line.back() == '\\')) line.pop_back();
             if (!line.empty()) {
                 const std::string name = baseName(line);
-                return "DOA3, DOA4, or DOAXBV disc (DOAXBV: " + name + ")";
+                return "DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, or DOAXBV disc (DOAXBV: " + name + ")";
             }
         }
-        return "Choose a DOA3, DOA4, or DOAXBV disc for costumes or swimsuits";
+        return "Choose a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, or DOAXBV disc for costumes or swimsuits";
     }
 
     // The albums tools/import_soundtrack.py has put in jukebox/ for the game's Jukebox.
@@ -1770,7 +1770,7 @@ struct Launcher {
         if (picking != Disc::None) return;
         if (hasTask() || installing) { notice = "Wait for the current task to finish"; return; }
         static SDL_DialogFileFilter iso[] = {{"Xbox disc image", "iso;xiso"}, {"All files", "*"}};
-        static SDL_DialogFileFilter costume_disc[] = {{"DOA3 / DOA4 / DOAXBV disc", "iso;xiso;afs"}, {"All files", "*"}};
+        static SDL_DialogFileFilter costume_disc[] = {{"Dead or Alive disc", "iso;xiso;cue;afs"}, {"All files", "*"}};
         static SDL_DialogFileFilter import_disc[] = {{"Dead or Alive disc image", "iso;xiso;cci;3ds"}, {"All files", "*"}};
         static SDL_DialogFileFilter voice_disc[] = {{"Xbox 360 disc image", "iso;xiso"}, {"All files", "*"}};
         picking = disc;
@@ -1786,7 +1786,7 @@ struct Launcher {
             SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, "Dead or Alive Ultimate Disc 2 ISO");
         else if (disc == Disc::Costumes)
             SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING,
-                "Choose a DOA3, DOA4, or DOAXBV disc (.iso, or datahdd.afs in an extracted DOAXBV folder)");
+                "Choose a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, or DOAXBV disc (.iso or .cue, or datahdd.afs in an extracted DOAXBV folder)");
         else if (disc == Disc::Doa3)
             SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING,
                 "Import Christie from your Dead or Alive 3 ISO (Japan or Europe)");

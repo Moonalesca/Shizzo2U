@@ -76,6 +76,9 @@ typedef enum RecompCostumeSource {
     RECOMP_COSTUME_SOURCE_DOA3 = 2,
     RECOMP_COSTUME_SOURCE_DOA4 = 3,
     RECOMP_COSTUME_SOURCE_DOA1U = 4,
+    /* Players send these numbers to each other; 5 is kept for DOA5. */
+    RECOMP_COSTUME_SOURCE_DOA1 = 6,   /* PlayStation */
+    RECOMP_COSTUME_SOURCE_DOA2HC = 7, /* Hardcore, PlayStation 2 */
 } RecompCostumeSource;
 
 typedef struct RecompCostumeEntry {

@@ -364,13 +364,16 @@ static void follow_fighters(void)
 
 /* "DOA4 costumes and Christie": what the other player has and this one lacks.
    on_disc: some of it comes from a disc PC Settings imports (setup itself reads
-   DOA1U's from the DOA2U disc). differ: instead, the discs' costumes this player
-   has as many of, so theirs were converted differently. */
+   DOA1U's from the DOA2U disc, and the launcher imports DOA1's and Hardcore's).
+   differ: instead, the discs' costumes this player has as many of, so theirs were
+   converted differently. */
 static bool list_missing(const Peer *peer, bool differ, char *out, size_t size, bool *on_disc)
 {
-    static const char *const NAMES[] = {"custom costumes", "DOA1U costumes", "DOA3 costumes", "DOA4 costumes", "Christie"};
-    enum { CUSTOM, DOA1U, DOA3, DOA4, HER, KINDS };
-    static const uint8_t KIND_OF[] = {[RECOMP_COSTUME_SOURCE_DOA1U] = DOA1U, [RECOMP_COSTUME_SOURCE_DOA3] = DOA3,
+    static const char *const NAMES[] = {"custom costumes", "DOA1 costumes", "DOA1U costumes", "Hardcore costumes",
+        "DOA3 costumes", "DOA4 costumes", "Christie"};
+    enum { CUSTOM, DOA1, DOA1U, HARDCORE, DOA3, DOA4, HER, KINDS };
+    static const uint8_t KIND_OF[] = {[RECOMP_COSTUME_SOURCE_DOA1] = DOA1, [RECOMP_COSTUME_SOURCE_DOA1U] = DOA1U,
+        [RECOMP_COSTUME_SOURCE_DOA2HC] = HARDCORE, [RECOMP_COSTUME_SOURCE_DOA3] = DOA3,
         [RECOMP_COSTUME_SOURCE_DOA4] = DOA4};
     bool lacks[KINDS] = {false};
     int more[KINDS] = {0}; /* of a kind, theirs less this player's */
@@ -404,7 +407,7 @@ static bool tell(const Peer *peer)
 {
     const uint64_t now = recomp_host_monotonic_ms_u64(); /* the chat's clock */
     bool on_disc;
-    char missing[80], text[RECOMP_LIVE_CHAT_TEXT_MAX + 1];
+    char missing[112], text[RECOMP_LIVE_CHAT_TEXT_MAX + 1];
     if (my_christie != 0u && peer->christie != my_christie &&
         !recomp_live_chat_notice(peer->christie == 0u
             ? "Another player doesn't have Christie, so nobody can pick her in a match with them."
@@ -418,7 +421,7 @@ static bool tell(const Peer *peer)
     }
     if (!list_missing(peer, false, missing, sizeof missing, &on_disc)) return true;
     snprintf(text, sizeof text, "Another player has %s you don't.%s", missing, on_disc
-        ? " Add yours from your disc: PC Settings, Gameplay, Costumes & Christie." : " You see stock outfits instead.");
+        ? " Add yours from PC Settings, Gameplay." : " You see stock outfits instead.");
     return recomp_live_chat_notice(text, now);
 }
 

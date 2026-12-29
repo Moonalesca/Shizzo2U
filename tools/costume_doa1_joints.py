@@ -168,16 +168,29 @@ def _take_hem(waist, hip, bend):
                  lambda points: min(depth(points).min(), outward(points).min()) >= -1e-6, weigh)
 
 
-def bend_joints(limbs, offsets):
+def bend_joints(limbs, offsets, bridges):
     """Move the ends of rigid limbs into joint meshes.
 
-    `limbs` is {bone: mesh}, and `offsets` {bone: joint offset from the parent}. Returns
+    `limbs` is {bone: mesh}, `offsets` {bone: joint offset from the parent} and `bridges` {bone:
+    [(material, [three (bone, vertex)], uv)]} the triangles that already span a joint. Returns
     [(bone, vertices in the bone's space, strips, weights)].
     """
     out = []
     for bone in sorted(PARENT):
         offset, bend = np.asarray(offsets[bone], float), _Bend(bone, offsets)
         pieces = []  # (material, corner vertices, weights)
+        # `limbs` keep their vertex numbers when an end is cut off.
+        for record, corners, uv in bridges.get(bone, ()):
+            verts, heights = [], []
+            for (owner, vertex), at in zip(corners, uv):
+                point = np.array([limbs[owner].verts[vertex]], float)
+                if owner != bone:
+                    point[:, :3] -= offset
+                heights += list(bend.heights(point, owner != bone))
+                verts.append(np.array([*point[0, :6], *at]))
+            # Cut like the limbs, or gaps open along the shared edges.
+            used = [v for corner in bend.cut(verts, [(0, 1, 2)], heights) for v in corner]
+            pieces.append((record, np.array([verts[v] for v in used]), bend.weights([heights[v] for v in used])))
         if bend.child_bends:
             pieces += _take_end(limbs[bone], 0.0, bend, False)
         if bend.parent_bends:

@@ -14,6 +14,8 @@ enum class OutfitSource : uint8_t {
     Doa3 = 2,
     Doa4 = 3,
     Doa1u = 4,
+    Doa1 = 6,
+    Doa2hc = 7,
 };
 
 struct OutfitEntry {
@@ -24,7 +26,7 @@ struct OutfitEntry {
     char label[32] = {};
 };
 
-/* Optional provider supplying verified DOA2U/DOA1U/DOA3/DOA4/mod outfits and live
+/* Optional provider supplying verified DOA2U/DOA1/DOA1U/DOA2HC/DOA3/DOA4/mod outfits and live
    offline preview switching (wired to extra_costumes when that stack is
    present). Without a provider their groups stay hidden, while the DOAXBV
    groups work in full. */

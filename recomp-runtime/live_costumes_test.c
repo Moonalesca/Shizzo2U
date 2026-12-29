@@ -545,6 +545,17 @@ int main(void)
     recomp_live_costumes_tick(now);
     CHECK(strstr(notice, "has DOA1U costumes you don't") != NULL && strstr(notice, "PC Settings") == NULL);
 
+    /* Nor does PC Settings import the PlayStation games. */
+    fill(theirs, UNITS, 1000u, RECOMP_COSTUME_SOURCE_DOA1);
+    theirs[0].source = RECOMP_COSTUME_SOURCE_DOA2HC;
+    notice[0] = '\0';
+    start();
+    recomp_live_costumes_tick(now);
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    CHECK(strstr(notice, "has DOA1 costumes and Hardcore costumes you don't") != NULL &&
+        strstr(notice, "PC Settings") == NULL);
+
     /* As many DOA4 outfits here, one from another conversion: not missing, but different. */
     fill(theirs, 2u, 100u, RECOMP_COSTUME_SOURCE_DOA4);
     fill(mine, 2u, 100u, RECOMP_COSTUME_SOURCE_DOA4);

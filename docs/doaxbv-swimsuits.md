@@ -65,8 +65,8 @@ The launcher saves two choices in `private/launcher.json`:
 
 Press **Down** from the last unlocked costume or **Up** from the first
 to open the costume browser: pages of 12 small pictures, one group at a time.
-The groups are **Favorites**, **DOA2U**, **DOA1U**, **DOA3**, **DOA4**,
-**Other**, then the swimsuits by the DOAXBV character who owns them
+The groups are **Favorites**, **DOA2U**, **DOA1/DOA1U**, **DOA2 Hardcore**,
+**DOA3**, **DOA4**, **Other**, then the swimsuits by the DOAXBV character who owns them
 (**Kasumi's suits** and so on). Groups with nothing in them are skipped. The
 first visit starts on the fighter's first favorite, or the first suit if there
 are no favorites. Later visits start on the last suit confirmed for that
@@ -92,10 +92,10 @@ until a picture is ready.
 
 Picking a swimsuit closes the list and leaves the **DOAXBV** row highlighted.
 Confirm again to lock in your choice, or press **Up** or **Down** on that
-row to return to the regular costumes. Picking a **DOA2U**, **DOA3** or
-**DOA4** outfit in the browser jumps straight to that `COS.` row with
+row to return to the regular costumes. Picking any other outfit
+in the browser jumps straight to that `COS.` row with
 swimsuits cleared so you can confirm it normally. Modded outfits only appear
-under **DOA1U**, **DOA3** or **DOA4** when their importer manifest identifies
+under their game when their importer manifest identifies
 them; unlabelled mods are under **Other**. While you hold a direction the
 fighter keeps her costume, and changes into the one you stop on. If you see **Check DOAXBV disc**,
 check the disc path in the launcher and restart the game.

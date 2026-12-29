@@ -352,7 +352,7 @@ class JointTests(unittest.TestCase):
         corners = [t for k in range(6) for t in ((k, (k + 1) % 6, k + 6), ((k + 1) % 6, (k + 1) % 6 + 6, k + 6))]
         return costume_doa1._Mesh(verts, [(bytearray(b"skin"), costume_doa1_joints.strip_of(corners))])
 
-    def bend(self, waist_bottom=-0.05):
+    def bend(self, bridges=None, waist_bottom=-0.05):
         self.offsets = {bone: np.zeros(3) for bone in costume_doa1_physics.PARENT}
         for bone, side in ((6, 1), (12, -1)):
             self.offsets[bone] = np.array([side * 0.08, 0.0, 0.0])
@@ -364,7 +364,7 @@ class JointTests(unittest.TestCase):
         limbs[2] = self.tube(0.1, waist_bottom, 0.16)
         limbs[self.HIP], limbs[self.KNEE] = self.tube(0.02, -0.42), self.tube(0.02, -0.38)
         self.before = {bone: mesh.verts.copy() for bone, mesh in limbs.items()}
-        joints = costume_doa1_joints.bend_joints(limbs, self.offsets)
+        joints = costume_doa1_joints.bend_joints(limbs, self.offsets, bridges or {})
         return limbs, {bone: rest for bone, *rest in joints}
 
     def test_triangles_and_strips_keep_the_winding(self):
@@ -388,6 +388,23 @@ class JointTests(unittest.TestCase):
         kept = limbs[self.KNEE].verts[limbs[self.KNEE].strips[0][1], 1]
         self.assertAlmostEqual(float(kept.max()), -reach, places=6)
         self.assertAlmostEqual(float(verts[:, 1].min()), -reach, places=6)
+
+    def test_a_bridge_is_cut_where_its_limb_is(self):
+        # An edge of the thigh's lower ring to the shin's upper one, sharing both with the limbs.
+        corners = [(self.HIP, 6), (self.HIP, 7), (self.KNEE, 0)]
+        _limbs, joints = self.bend({self.KNEE: [(bytearray(b"seam"), corners, np.zeros((3, 2)))]})
+        verts, strips, weights = joints[self.KNEE]
+        points = {}
+        for record, strip in strips:
+            points.setdefault(bytes(record), set()).update(
+                (*np.round(verts[v, :3], 5).tolist(), int(weights[v])) for v in strip)
+        a, b, c = self.before[self.HIP][6, :3], self.before[self.HIP][7, :3], self.before[self.KNEE][0, :3]
+        for point in (a + (0, 0.4, 0), b + (0, 0.4, 0), c):
+            self.assertTrue(any(np.allclose(point, seam[:3], atol=1e-5) for seam in points[b"seam"]))
+        self.assertGreater(len(points[b"seam"]), 3)
+        shared = {p[:3]: p[3] for p in points[b"skin"]}
+        for *at, weight in points[b"seam"]:
+            self.assertEqual(shared.get(tuple(at), weight), weight)
 
     def test_only_a_long_shirt_follows_the_thighs(self):
         _limbs, short = self.bend()
