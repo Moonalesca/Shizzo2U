@@ -329,8 +329,48 @@ int main(void)
         CHECK(recomp_suit_pack_recipe(pack, 0, &got, &n) && n == r.n && memcmp(got, r.p, n) == 0);
         free(got);
         CHECK(!recomp_suit_pack_recipe(pack, 1, &got, &n));
+        CHECK(!recomp_suit_pack_refit_sources(pack, 0, NULL, NULL));
         recomp_suit_pack_close(pack);
     }
+
+    /* Multi-girl pack expands girl-exclusive suits across every other girl in suit-ID order. */
+    Buf pk2 = {0};
+    put(&pk2, "DXP1", 4); u32(&pk2, 1); u32(&pk2, 2); u32(&pk2, 4); u32(&pk2, 1); u32(&pk2, 4);
+    char g0[16] = "kasumi", g1[16] = "christie";
+    put(&pk2, g0, 16); f32(&pk2, 6.75f); f32(&pk2, 1.75f);
+    put(&pk2, g1, 16); f32(&pk2, 7.0f);  f32(&pk2, 2.0f);
+    char s40[48] = "Tulip", s47[48] = "Gentian", s299[48] = "Diamond";
+    u32(&pk2, 0); u32(&pk2, 40);  put(&pk2, s40, 48);  u32(&pk2, 0); u32(&pk2, 1);
+    u32(&pk2, 0); u32(&pk2, 47);  put(&pk2, s47, 48);  u32(&pk2, 1); u32(&pk2, 1);
+    u32(&pk2, 1); u32(&pk2, 40);  put(&pk2, s40, 48);  u32(&pk2, 2); u32(&pk2, 1);
+    u32(&pk2, 1); u32(&pk2, 299); put(&pk2, s299, 48); u32(&pk2, 3); u32(&pk2, 1);
+    u32(&pk2, 0); u32(&pk2, 0); u32(&pk2, 0); u32(&pk2, 0);
+    u32(&pk2, 0); u32(&pk2, (unsigned)r.n);
+    put(&pk2, r.p, r.n);
+    write_file("suit_recipe_test_excl.pack", &pk2);
+    RecompSuitPack *pack2 = recomp_suit_pack_open("suit_recipe_test_excl.pack");
+    CHECK(pack2 && recomp_suit_pack_suit_count(pack2) == 6u);
+    if (pack2 && recomp_suit_pack_suit_count(pack2) == 6u) {
+        /* Kasumi: 40 (native), 47 (native), 299 (refit from Christie);
+           Christie: 40 (native), 47 (refit from Kasumi), 299 (native). */
+        CHECK(recomp_suit_pack_suit(pack2, 0)->girl == 0u && recomp_suit_pack_suit(pack2, 0)->suit == 40u);
+        CHECK(recomp_suit_pack_suit(pack2, 1)->girl == 0u && recomp_suit_pack_suit(pack2, 1)->suit == 47u);
+        CHECK(recomp_suit_pack_suit(pack2, 2)->girl == 0u && recomp_suit_pack_suit(pack2, 2)->suit == 299u);
+        CHECK(recomp_suit_pack_suit(pack2, 3)->girl == 1u && recomp_suit_pack_suit(pack2, 3)->suit == 40u);
+        CHECK(recomp_suit_pack_suit(pack2, 4)->girl == 1u && recomp_suit_pack_suit(pack2, 4)->suit == 47u);
+        CHECK(recomp_suit_pack_suit(pack2, 5)->girl == 1u && recomp_suit_pack_suit(pack2, 5)->suit == 299u);
+        uint32_t bsrc = 99u, ssrc = 99u;
+        CHECK(!recomp_suit_pack_refit_sources(pack2, 0u, &bsrc, &ssrc));
+        CHECK(!recomp_suit_pack_refit_sources(pack2, 1u, &bsrc, &ssrc));
+        CHECK(recomp_suit_pack_refit_sources(pack2, 2u, &bsrc, &ssrc) && bsrc == 0u && ssrc == 5u);
+        CHECK(recomp_suit_pack_refit_sources(pack2, 4u, &bsrc, &ssrc) && bsrc == 3u && ssrc == 1u);
+        unsigned char *got = NULL; size_t n = 0;
+        CHECK(!recomp_suit_pack_recipe(pack2, 2u, &got, &n));
+        CHECK(recomp_suit_pack_recipe(pack2, 5u, &got, &n) && n == r.n);
+        free(got);
+        recomp_suit_pack_close(pack2);
+    }
+    free(pk2.p);
 
     /* DOAXBV suit ID -> original character boundaries (never guessed outside 1..328). */
     CHECK(recomp_suit_origin(0u) == -1 && recomp_suit_origin(329u) == -1);
