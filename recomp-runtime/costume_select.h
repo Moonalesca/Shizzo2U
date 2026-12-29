@@ -28,11 +28,15 @@ struct OutfitEntry {
    offline preview switching (wired to extra_costumes when that stack is
    present). Without a provider their groups stay hidden, while the DOAXBV
    groups work in full. */
+constexpr int kNativeHair = -1;
+
 struct OutfitProvider {
     unsigned (*list)(unsigned character, unsigned side, OutfitEntry *out, unsigned cap) = nullptr;
     uint8_t (*selectedVariant)(unsigned side) = nullptr;
-    bool (*preview)(uint32_t menu, uint32_t state, unsigned group, unsigned variant,
+    bool (*preview)(uint32_t menu, uint32_t state, unsigned group, unsigned variant, int hair,
         bool checkTaken, bool playSfx) = nullptr;
+    unsigned (*hairs)(unsigned character, unsigned side, unsigned group, unsigned variant) = nullptr;
+    void (*setHairOverride)(unsigned side, int hair) = nullptr;
 };
 
 /* One frame of the game's pad record. A held direction appears in repeated

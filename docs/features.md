@@ -293,7 +293,8 @@ show.
   **Up** from the first to open the costume browser. It shows small pictures
   of every costume, one group at a time: **LT / RT** changes group, a held
   direction scrolls and **A** picks. On the **DOAXBV** row, press **A** again to
-  confirm, **X** to reopen the list or **Y** for a random suit.
+  confirm, **X** to reopen the list, **Y** for a random suit or **LT / RT**
+  for another of Kasumi's or Lei Fang's hairstyles.
 - **Online.** **L3** on Character Select or in the fight dresses your own
   fighter. Everyone in the room with a DOAXBV disc sees it.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
@@ -411,8 +412,9 @@ in-game music.
   - `python tools/import_soundtrack.py <image or extracted folder>`.
   Importing a DOA4 disc also imports its hit voices, DOA4 costumes and
   Christie's slope throws when available; importing a DOAXBV disc sets it up
-  for swimsuits. If the DOA4 costumes or slope throws fail to import, later
-  starts skip them until you choose the disc again.
+  for swimsuits. After an import from the in-game Jukebox, restart the game to
+  use its costumes, slope throws or swimsuits. If the DOA4 costumes or slope
+  throws fail to import, later starts skip them until you choose the disc again.
   Build the game first so the importer can use `recomp_adx_encode` for
   Dimensions and match each album's volume to DOA2U. Windows fetches ffmpeg
   automatically when decoding DOA4.
