@@ -60,6 +60,8 @@ static void test_presence(void)
     *recomp_memory(0x0087ae31u, 1u) = 5u;
     *recomp_memory(0x0087aec5u, 1u) = 13u;
     expect_presence("Versus", "Kasumi vs Ayane");
+    *recomp_memory(0x008783a8u, 1u) = 3u; /* seen as an offline Story fight ends */
+    expect_presence("Versus", "Kasumi vs Ayane");
     /* The only human on side 1 is named first. */
     *recomp_memory(0x0087ae30u, 1u) = 0u;
     *recomp_memory(0x0087aec4u, 1u) = 1u;

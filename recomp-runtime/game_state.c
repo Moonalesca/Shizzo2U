@@ -442,7 +442,6 @@ enum {
     SIDE_HUMAN = 0x0087ae30u,       /* u8; the character follows */
     SIDE_STRIDE = 0x94u,
     GAME_MODE_LIVE_MENUS = 21u,
-    BATTLE_PLAYERS_SPECTATOR = 3u,
     BATTLE_PLAYERS_DEMO = 4u,
 };
 
@@ -505,7 +504,7 @@ void recomp_game_presence(char *details, size_t details_size, char *state, size_
     const bool tag = *recomp_memory(TAG_MATCH, 1u) != 0u;
     const bool named_tag = mode == 7u || mode == 10u || mode == 12u;
     const int online_side = session != 0u ? online_local_side() : 0;
-    const bool watching = players == BATTLE_PLAYERS_SPECTATOR || online_side < 0;
+    const bool watching = online_side < 0; /* the player flag's 3 also follows an offline fight */
     snprintf(details, details_size, "%s%s%s%s", watching ? "Spectating " : "", session != 0u ? "Online " : "",
         modes[mode], tag && !named_tag ? " Tag" : "");
 
