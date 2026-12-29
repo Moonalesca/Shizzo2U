@@ -24,6 +24,7 @@ from costume_format import (
     apv_sets,
     check_physics_limits,
     f32s,
+    matmul,
     pack_apv_section,
     parse_xpr,
     pose_tables,
@@ -143,9 +144,7 @@ def _placements(bones):
 
 
 def _turned(points, turn):
-    """`points @ turn.T` without the matrix library, whose last bit depends on the CPU."""
-    x, y, z = points.astype(float).T[:, :, None]
-    return x * turn[:, 0] + y * turn[:, 1] + z * turn[:, 2]
+    return matmul(points.astype(float), turn.T)
 
 
 def _light(meshes, head):

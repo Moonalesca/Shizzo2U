@@ -608,6 +608,7 @@ game's 2 MiB costume slot.
 
 Online, two players need not have the same added costumes: one the other player
 lacks shows to them as a stock costume, and a message says what you are missing
+or which imported costumes differ from yours
 ([matchmaking](matchmaking.md)). An added costume whose bone lengths differ from
 that stock costume's can be picked only when both players have the same files
 (and that match can be watched only with them too), and a complete `r<id>` replacement with its own bone lengths, or another joint

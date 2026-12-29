@@ -347,23 +347,29 @@ static void follow_fighters(void)
 
 /* "DOA4 costumes and Christie": what the other player has and this one lacks.
    on_disc: some of it comes from a disc PC Settings imports (setup itself reads
-   DOA1U's from the DOA2U disc). */
-static bool list_missing(const Peer *peer, char *out, size_t size, bool *on_disc)
+   DOA1U's from the DOA2U disc). differ: instead, the discs' costumes this player
+   has as many of, so theirs were converted differently. */
+static bool list_missing(const Peer *peer, bool differ, char *out, size_t size, bool *on_disc)
 {
     static const char *const NAMES[] = {"custom costumes", "DOA1U costumes", "DOA3 costumes", "DOA4 costumes", "Christie"};
     enum { CUSTOM, DOA1U, DOA3, DOA4, HER, KINDS };
+    static const uint8_t KIND_OF[] = {[RECOMP_COSTUME_SOURCE_DOA1U] = DOA1U, [RECOMP_COSTUME_SOURCE_DOA3] = DOA3,
+        [RECOMP_COSTUME_SOURCE_DOA4] = DOA4};
     bool lacks[KINDS] = {false};
+    int more[KINDS] = {0}; /* of a kind, theirs less this player's */
     const RecompCostumeUnit *mine;
     const unsigned count = recomp_extra_costumes_units(&mine);
     for (unsigned i = 0u; i < peer->count; ++i) {
         const RecompCostumeUnit *unit = &peer->units[i];
+        const unsigned kind = unit->source < sizeof KIND_OF ? KIND_OF[unit->source] : CUSTOM;
+        ++more[kind];
         unsigned at = 0u;
         while (at < count && (mine[at].hash != unit->hash || mine[at].character != unit->character)) ++at;
-        if (at == count)
-            lacks[unit->source == RECOMP_COSTUME_SOURCE_DOA1U ? DOA1U : unit->source == RECOMP_COSTUME_SOURCE_DOA3 ? DOA3 :
-                unit->source == RECOMP_COSTUME_SOURCE_DOA4 ? DOA4 : CUSTOM] = true;
+        if (at == count) lacks[kind] = true;
     }
+    for (unsigned i = 0u; i < count; ++i) --more[mine[i].source < sizeof KIND_OF ? KIND_OF[mine[i].source] : CUSTOM];
     lacks[HER] = peer->christie != 0u && my_christie == 0u;
+    for (unsigned k = 0u; k < KINDS; ++k) lacks[k] &= ((k == DOA3 || k == DOA4) && more[k] <= 0) == differ;
     unsigned left = 0u, said = 0u;
     for (unsigned k = 0u; k < KINDS; ++k) left += lacks[k];
     *on_disc = lacks[DOA3] || lacks[DOA4] || lacks[HER];
@@ -388,7 +394,12 @@ static bool tell(const Peer *peer)
             : "Another player's Christie differs from yours, so nobody can pick her in your matches. Import her again on both PCs.",
             now))
         return false;
-    if (!list_missing(peer, missing, sizeof missing, &on_disc)) return true;
+    if (list_missing(peer, true, missing, sizeof missing, &on_disc)) {
+        snprintf(text, sizeof text, "Another player's %s differ from yours, so some show as stock outfits or can't be picked. "
+            "Update the game and import the disc again on both PCs.", missing);
+        if (!recomp_live_chat_notice(text, now)) return false;
+    }
+    if (!list_missing(peer, false, missing, sizeof missing, &on_disc)) return true;
     snprintf(text, sizeof text, "Another player has %s you don't.%s", missing, on_disc
         ? " Add yours from your disc: PC Settings, Gameplay, Costumes & Christie." : " You see stock outfits instead.");
     return recomp_live_chat_notice(text, now);

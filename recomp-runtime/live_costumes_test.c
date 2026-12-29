@@ -442,6 +442,24 @@ int main(void)
     recomp_live_costumes_tick(now);
     CHECK(strstr(notice, "has DOA1U costumes you don't") != NULL && strstr(notice, "PC Settings") == NULL);
 
+    /* As many DOA4 outfits here, one from another conversion: not missing, but different. */
+    fill(theirs, 2u, 100u, RECOMP_COSTUME_SOURCE_DOA4);
+    fill(mine, 2u, 100u, RECOMP_COSTUME_SOURCE_DOA4);
+    ++theirs[1].hash;
+    theirs_count = 2u;
+    start();
+    recomp_live_costumes_tick(now);
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    CHECK(strstr(notice, "DOA4 costumes differ from yours") != NULL && strstr(notice, "you don't") == NULL);
+    fill(mine, 2u, 100u, RECOMP_COSTUME_SOURCE_DOA3);
+    fill(theirs, UNITS, 1000u, RECOMP_COSTUME_SOURCE_DOA1U);
+    theirs_count = UNITS;
+    start();
+    recomp_live_costumes_tick(now);
+    now += 300u;
+    recomp_live_costumes_tick(now);
+
     /* Character Select: the lower address's list first, on both machines. */
     grid_hook(0u);
     CHECK(shared.units[0] == NULL); /* not an online select */
