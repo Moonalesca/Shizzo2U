@@ -293,8 +293,8 @@ show.
 
 - **Offline Character Select.** Press **Down** from the last costume or
   **Up** from the first to open the costume browser. It shows small pictures
-  of every costume, one group per game: **LT / RT** changes group, a held
-  direction scrolls and **A** picks. It works for every fighter, with or
+  of every costume, grouped by game, and swimsuits by the character who owns
+  them: **LT / RT** changes group, a held direction scrolls and **A** picks. It works for every fighter, with or
   without the DOAXBV suits. On the **DOAXBV** row, press **A** again to
   confirm, **X** to reopen the list, **Y** for a random suit or **LT / RT**
   for another of Kasumi's or Lei Fang's hairstyles.
