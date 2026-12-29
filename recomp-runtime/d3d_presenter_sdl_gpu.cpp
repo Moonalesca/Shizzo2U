@@ -2434,7 +2434,7 @@ void saveScreenshot(RecompD3dPresenter *presenter, SDL_GPUTexture *frame)
         }
         SDL_ReleaseGPUTransferBuffer(presenter->device, download);
     }
-    if (!saved) std::fprintf(stderr, "recomp screenshot: %s\n", SDL_GetError());
+    if (!saved) recomp_screenshot_failed(SDL_GetError());
 }
 
 const char *frameDumpPath(RecompD3dPresenter *presenter, uint32_t present_count, char (&burst)[1024])

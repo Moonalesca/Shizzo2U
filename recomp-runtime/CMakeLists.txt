@@ -1185,7 +1185,7 @@ if(WIN32)
     set_tests_properties(recomp-runtime-d3d-presenter PROPERTIES RESOURCE_LOCK gpu)
     add_executable(recomp_d3d_presenter_queue_test d3d_presenter_queue_test.cpp
         d3d_presenter_thread.cpp d3d_presenter_capture.cpp d3d_draw_model.c d3d_interp.cpp d3d_interp_math.cpp
-        d3d_interp_pacing.cpp d3d_interp_runner.cpp d3d_vblank.cpp xapi_clock.cpp screenshot.c)
+        d3d_interp_pacing.cpp d3d_interp_runner.cpp d3d_vblank.cpp xapi_clock.cpp screenshot.c overlay_hud.c)
     target_include_directories(recomp_d3d_presenter_queue_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(recomp_d3d_presenter_queue_test PRIVATE user32 shell32 ole32 uuid)
     add_test(NAME recomp-runtime-d3d-presenter-queue COMMAND recomp_d3d_presenter_queue_test)
@@ -1223,7 +1223,7 @@ if(TARGET recomp_imgui)
 endif()
 add_executable(recomp_scene_freeze_test scene_freeze.c scene_freeze_test.c)
 add_test(NAME recomp-runtime-scene-freeze COMMAND recomp_scene_freeze_test)
-add_executable(recomp_screenshot_test screenshot.c screenshot_test.c)
+add_executable(recomp_screenshot_test screenshot.c overlay_hud.c screenshot_test.c)
 add_test(NAME recomp-runtime-screenshot COMMAND recomp_screenshot_test)
 if(WIN32)
     # screenshot.c asks the shell for the Pictures folder.

@@ -4672,44 +4672,7 @@ void recordFrameStatistics(RecompD3dPresenter *presenter,
     presenter->last_stat_refresh = stats.PresentRefreshCount;
 }
 
-// Saves the game's frame before the overlay (source, or the window's back
-// buffer), through a CPU-readable copy. Only a requested screenshot pays for the wait.
-void saveScreenshot(RecompD3dPresenter *presenter, ID3D11Texture2D *source)
-{
-    ID3D11Texture2D *back_buffer = nullptr;
-    if (source != nullptr) {
-        back_buffer = source;
-        back_buffer->AddRef();
-    } else {
-        presenter->swap_chain->GetBuffer(0u, IID_PPV_ARGS(&back_buffer));
-    }
-    bool saved = false;
-    if (back_buffer == nullptr) {
-        std::fprintf(stderr, "recomp screenshot: could not read the back buffer\n");
-        return;
-    }
-    D3D11_TEXTURE2D_DESC desc{};
-    back_buffer->GetDesc(&desc);
-    desc.Usage = D3D11_USAGE_STAGING;
-    desc.BindFlags = 0u;
-    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    desc.MiscFlags = 0u;
-    ID3D11Texture2D *staging = nullptr;
-    if (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM && desc.SampleDesc.Count == 1u &&
-        SUCCEEDED(presenter->device->CreateTexture2D(&desc, nullptr, &staging))) {
-        presenter->context->CopyResource(staging, back_buffer);
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        if (SUCCEEDED(presenter->context->Map(staging, 0u, D3D11_MAP_READ, 0u, &mapped))) {
-            recomp_screenshot_save(static_cast<const uint8_t *>(mapped.pData),
-                desc.Width, desc.Height, mapped.RowPitch);
-            saved = true;
-            presenter->context->Unmap(staging, 0u);
-        }
-    }
-    if (!saved) std::fprintf(stderr, "recomp screenshot: could not read the back buffer\n");
-    releaseCom(staging);
-    releaseCom(back_buffer);
-}
+#include "d3d_screenshot_d3d11.h"
 
 /* Applies PC Settings' quality between frames, as the Vulkan renderer does.
    SMAA only switches its pass. A new scale or MSAA rebuilds the main target,
