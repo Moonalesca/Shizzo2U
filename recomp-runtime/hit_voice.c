@@ -283,14 +283,16 @@ static const double PEAK_CEILING = 29204.0;     /* -1 dBFS */
 static const double TARGET_RMS = 0.251188643150958; /* -12 dBFS */
 static const double MOST_GAIN = 4.0;            /* 12 dB */
 
-/* Active RMS of the n samples of x, each times its level[], as full scale 1. */
+/* Active RMS of x's pre-gain active samples, each times its level[], as full
+   scale 1. Gating on x[i] matches step 2 so rising gain never pulls quiet
+   tails into the active set. */
 static double active_rms(const double *x, const double *level, uint32_t n)
 {
     double sum_sq = 0.0;
     uint32_t active = 0u;
     for (uint32_t i = 0u; i < n; ++i) {
+        if (fabs(x[i]) < (double)SILENCE_THRESHOLD) continue;
         const double y = x[i] * level[i];
-        if (fabs(y) < (double)SILENCE_THRESHOLD) continue;
         sum_sq += y * y;
         ++active;
     }
@@ -309,6 +311,7 @@ static void limit_peaks(const double *x, double *level, uint32_t n, double gain)
         dip = fmin(dip + step, a > PEAK_CEILING ? PEAK_CEILING / a : 1.0);
         level[i] = dip;
     }
+    dip = 1.0;
     for (uint32_t i = n; i-- > 0u;) {
         dip = fmin(dip + step, level[i]);
         level[i] = dip * gain;
@@ -316,15 +319,13 @@ static void limit_peaks(const double *x, double *level, uint32_t n, double gain)
 }
 
 /* For a clip whose peak allows less than `gain`: limits its peaks instead of
-   scaling all of it down to `held`. Limiting takes some loudness off, so the
-   gain is re-aimed, by up to 6 dB. Leaves x levelled and true, or untouched
-   and false if that would be no louder than `held`. */
-static bool level_around_peaks(double *x, uint32_t n, double gain, double held)
+   scaling all of it down to the ceiling. Limiting takes some loudness off, so
+   the gain is re-aimed, by up to 6 dB. Leaves x levelled and returns true, or
+   untouched and false on allocation failure. */
+static bool level_around_peaks(double *x, uint32_t n, double gain)
 {
     double *level = malloc((size_t)n * sizeof *level);
     if (level == NULL) return false;
-    for (uint32_t i = 0u; i < n; ++i) level[i] = held;
-    const double held_rms = active_rms(x, level, n);
     const double most = fmin(gain * 2.0, MOST_GAIN);
     limit_peaks(x, level, n, gain);
     double rms = active_rms(x, level, n);
@@ -333,10 +334,9 @@ static bool level_around_peaks(double *x, uint32_t n, double gain, double held)
         limit_peaks(x, level, n, gain);
         rms = active_rms(x, level, n);
     }
-    const bool louder = rms > held_rms;
-    for (uint32_t i = 0u; louder && i < n; ++i) x[i] *= level[i];
+    for (uint32_t i = 0u; i < n; ++i) x[i] *= level[i];
     free(level);
-    return louder;
+    return true;
 }
 
 void recomp_hit_voice_process_clip(int16_t *pcm, uint32_t *frames)
@@ -405,8 +405,7 @@ void recomp_hit_voice_process_clip(int16_t *pcm, uint32_t *frames)
             if (gain > MOST_GAIN) gain = MOST_GAIN;
         }
         if (max_abs * gain > PEAK_CEILING) {
-            const double held = PEAK_CEILING / max_abs;
-            gain = level_around_peaks(filtered, n, gain, held) ? 1.0 : held;
+            gain = level_around_peaks(filtered, n, gain) ? 1.0 : PEAK_CEILING / max_abs;
         }
     }
     for (uint32_t i = 0u; i < n; ++i) {

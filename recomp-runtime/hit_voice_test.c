@@ -729,6 +729,24 @@ int main(void)
         const double s_rms = sqrt(s_sq / 3360.0) / 32768.0;
         expect("spike does not hold the rest of the clip down", s_rms > 0.20 && s_rms < 0.30);
         expect("spike stays under the ceiling", s_peak <= 29205);
+
+        /* A quiet tail below the silence threshold must not skew the re-aim
+           loop into overshooting when gain lifts it past 256. */
+        int16_t tailed[19200];
+        for (uint32_t i = 0u; i < 19200u; ++i) {
+            const double amp = i >= 4800u && i < 4896u ? 20000.0 : i < 9600u ? 5600.0 : 180.0;
+            tailed[i] = (int16_t)(amp * sin(2.0 * 3.14159265358979323846 * 500.0 * (double)i / 48000.0));
+        }
+        uint32_t n_t = 19200u;
+        recomp_hit_voice_process_clip(tailed, &n_t);
+        double t_sq = 0.0;
+        int t_peak = 0;
+        for (uint32_t i = 0u; i < n_t; ++i) {
+            if (i >= 480u && i < 3840u) t_sq += (double)tailed[i] * (double)tailed[i];
+            if (abs(tailed[i]) > t_peak) t_peak = abs(tailed[i]);
+        }
+        const double t_rms = sqrt(t_sq / 3360.0) / 32768.0;
+        expect("quiet tail does not skew spiky clip loudness", t_rms > 0.22 && t_rms < 0.29 && t_peak <= 29205);
     }
 
     if (failures == 0) puts("hit voice tests passed");
