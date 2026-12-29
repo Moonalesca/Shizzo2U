@@ -870,23 +870,34 @@ class ImporterTests(unittest.TestCase):
                     self.assertIn("changed while", output.getvalue())
 
     def test_a_refresh_without_the_doa4_disc_keeps_only_current_slope_throws(self):
+        import game_process
         import optional_discs
 
+        lock = game_process.christie_install_lock
         throws = {"christie.bin": b"throws", "christie.mot": b"throws", "edges.bin": b"throws"}
         base = {"christie.bin": b"base", "christie.mot": b"base", "command_list.bin": b"new"}
         current = {name: hashlib.sha256(data).hexdigest() for name, data in throws.items()}
-        for case, results, expected in (
-                ("current", current, {**throws, "command_list.bin": b"new"}),
-                ("outdated", {**current, "christie.mot": "0" * 64}, base)):
+        for case, results, half_done, expected in (
+                ("current", current, {}, {**throws, "command_list.bin": b"new"}),
+                ("outdated", {**current, "christie.mot": "0" * 64}, {}, base),
+                ("broken by another import first", current, {"christie.mot": b"half"}, base)):
             with self.subTest(case), tempfile.TemporaryDirectory() as root, mock.patch.object(importer, "ROOT", root):
                 out = os.path.join(root, "private", "christie")
                 os.makedirs(os.path.join(root, "tools"))
                 for name in (os.path.join("tools", "import_christie.py"), "DOA2.xbe"):
                     open(os.path.join(root, name), "wb").close()
                 importer.write_outputs(out, {**throws, "command_list.bin": b"old"})
+
+                @contextlib.contextmanager
+                def lock_after_another_import(folder):
+                    with lock(folder):
+                        importer.write_outputs(out, half_done)
+                        yield
+
                 with mock.patch.object(importer, "convert", return_value=(base, {})), \
                         mock.patch.object(importer, "RESULTS_DOA4", results), \
                         mock.patch.object(optional_discs, "_christie_disc_dir", return_value=root), \
+                        mock.patch.object(game_process, "christie_install_lock", lock_after_another_import), \
                         contextlib.redirect_stdout(io.StringIO()):
                     code = optional_discs._import_christie(root, root, lambda command: importer.main(command[2:]))
                 self.assertEqual(code, 0)

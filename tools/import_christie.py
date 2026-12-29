@@ -628,9 +628,6 @@ def main(argv=None):
         if doa4 is not None:
             doa4.close()
     stale = ("continue.bin", "edges.bin") if doa4 is None else ("continue.bin",)
-    if args.keep_slope_throws and doa4 is None and has_current_slope_throws(args.out):
-        files = {name: data for name, data in files.items() if name not in RESULTS_DOA4}
-        stale = ("continue.bin",)
     try:
         if _is_install_christie_out(args.out):
             from game_process import RUNNING_EXIT, christie_install_lock, refuse_if_running
@@ -640,6 +637,9 @@ def main(argv=None):
                     return 0
                 if refuse_if_running(ROOT):
                     return RUNNING_EXIT
+                if args.keep_slope_throws and doa4 is None and has_current_slope_throws(args.out):
+                    files = {name: data for name, data in files.items() if name not in RESULTS_DOA4}
+                    stale = ("continue.bin",)
                 write_outputs(args.out, files, remove_stale=stale)
         else:
             write_outputs(args.out, files, remove_stale=stale)
