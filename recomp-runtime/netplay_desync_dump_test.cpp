@@ -127,6 +127,23 @@ int main()
     ram[0x0087ae02u] = 0xa5u; // g_pause_menu_open (in own[])
     ram[0x00863a8cu] = 0x42u; // kept byte
 
+    // More spans than a packet holds: a change in any one still shows in exactly one hash.
+    RecompRamRange many[RECOMP_NETPLAY_SPANS * 5u + 2u];
+    const std::size_t manyCount = sizeof many / sizeof *many;
+    for (std::size_t i = 0u; i < manyCount; ++i)
+        many[i] = {static_cast<std::uint32_t>(0x1000u + 0x20u * i), static_cast<std::uint32_t>(0x1010u + 0x20u * i)};
+    std::uint64_t before[RECOMP_NETPLAY_SPANS]{}, after[RECOMP_NETPLAY_SPANS]{};
+    CHECK(RecompDesyncLog::hashSpans(ram.data(), ram.size(), many, manyCount, nullptr, 0u, before) ==
+        RECOMP_NETPLAY_SPANS);
+    for (const RecompRamRange &span : many) {
+        ram[span.start] = 1u;
+        RecompDesyncLog::hashSpans(ram.data(), ram.size(), many, manyCount, nullptr, 0u, after);
+        ram[span.start] = 0u;
+        std::size_t changed = 0u;
+        for (std::size_t i = 0u; i < RECOMP_NETPLAY_SPANS; ++i) changed += before[i] != after[i];
+        CHECK(changed == 1u);
+    }
+
     RecompDesyncLog log;
     std::uint32_t confirmedFrame = 0u;
     std::uint64_t confirmedHash = 0u;
