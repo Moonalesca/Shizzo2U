@@ -37,9 +37,12 @@ enum {
     ADDR_BONE_MATRICES = 0x00875c20u,
     ADDR_BATTLE_GAME_MODE = 0x0087cfa0u,
     ADDR_BATTLE_DEMO_SCENE = 0x0087d5a8u,
+    ADDR_STORY_KEPT_SIDE = 0x008a3828u,
     ADDR_STORY_PLAYER_CHAR = 0x008a3829u,
     ADDR_STORY_PLAYER_COS = 0x008a382au,
     ADDR_MATCH_SIDE_HUMAN = 0x0087ae30u,
+    ADDR_MATCH_SIDE_VISIBLE = 0x0087ae50u,
+    ADDR_MATCH_SIDE_BANK = 0x0087ae51u,
     MATCH_SIDE_STRIDE = 0x94u,
     SLOT0_XPR_ADDR = 0x00400000u,
     SLOT_XPR_SPACING = 0x00200000u,
@@ -838,6 +841,108 @@ static int test_story_cutscene_slot_mapping(void)
     return 0;
 }
 
+static int test_story_cutscene_double_buffered_stale_slots(void)
+{
+    set_env_var("RECOMP_COSTUME_NATIVE_HANDS", "");
+    recomp_costume_inject_install();
+
+    RecompCostumePart parts[2];
+    float dummy_fist[9] = {0};
+    float dummy_skinned[24] = {0};
+    uint16_t dummy_idx[3] = {0, 1, 2};
+    RecompCostumeAsset suit = make_suit_asset(parts, dummy_fist, dummy_skinned, dummy_idx);
+    const float verts[9] = {0};
+    const RecompD3dPresenterDrawCommand body_draw = make_draw(verts, 3u, dummy_idx, 3u);
+
+    /* Real DOA2U Story cutscene double-buffering (e.g. Tina B1 sc 0x53:
+       s0=Leifang, s1=Tina): previous fight left player Tina in inactive
+       slot 0 with non-zero XPR base and stale bone_ptr; side 0 switched to
+       slot 2 for opponent Leifang and side 1 loaded player Tina in slot 3. */
+    memset(guest_ram, 0, TEST_RAM_SIZE);
+    setup_slot(0u, 0u, 0x01u, 0u, 1u, 2u, 8u, 9u); /* stale inactive slot 0: Tina */
+    setup_slot(1u, 1u, 0x00u, 0u, 1u, 2u, 8u, 9u); /* stale inactive slot 1: prev opp */
+    setup_slot(2u, 0u, 0x0cu, 4u, 1u, 2u, 8u, 9u); /* active side 0: Leifang (opp) */
+    setup_slot(3u, 1u, 0x01u, 0u, 1u, 2u, 8u, 9u); /* active side 1: Tina (player) */
+    *recomp_memory(ADDR_BATTLE_GAME_MODE, 1u) = 3u;
+    *recomp_memory(ADDR_BATTLE_DEMO_SCENE, 1u) = 1u;
+    *recomp_memory(ADDR_STORY_PLAYER_CHAR, 1u) = 0x01u;
+    *recomp_memory(ADDR_STORY_PLAYER_COS, 1u) = 0u;
+    *recomp_memory(ADDR_MATCH_SIDE_HUMAN, 1u) = 1u;
+    *recomp_memory(ADDR_MATCH_SIDE_VISIBLE, 1u) = 1u;
+    *recomp_memory(ADDR_MATCH_SIDE_BANK, 1u) = 2u;
+    *recomp_memory(ADDR_MATCH_SIDE_VISIBLE + MATCH_SIDE_STRIDE, 1u) = 1u;
+    *recomp_memory(ADDR_MATCH_SIDE_BANK + MATCH_SIDE_STRIDE, 1u) = 3u;
+
+    /* Free Camera lookup by physical fighter must read active banks (2 and 3),
+       ignoring stale slot 0's leftover bone_ptr=bank 0. */
+    CHECK(recomp_costume_inject_menu_bank(0u) == 1u); /* Leifang (opp) -> CPU team 1 */
+    CHECK(recomp_costume_inject_menu_bank(1u) == 0u); /* Tina (player) -> P1 team 0 */
+
+    use_team_assets = true;
+    stub_team_assets[0] = &suit;
+    stub_team_assets[1] = NULL;
+    stub_swap_counter = 60u;
+    submitted.count = 0u;
+
+    /* Opponent Leifang in active slot 2 stays stock on CPU team 1. */
+    *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = slot_obj_addr(2u, 2u);
+    CHECK(!recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(last_menu_bank == 1u);
+    CHECK(submitted.count == 0u);
+
+    /* Player Tina in active slot 3 must not be shadowed by stale slot 0. */
+    *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = slot_obj_addr(3u, 2u);
+    CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(last_menu_bank == 0u);
+    CHECK(last_opacity_team == 0u);
+    CHECK(submitted.count == 1u);
+
+    /* Player on active side 0 slot 2 while stale slot 1 holds the player from
+       an earlier s1 cutscene (e.g. Kasumi B5 sc 0x4b after B4 sc 0x17). */
+    memset(guest_ram, 0, TEST_RAM_SIZE);
+    setup_slot(0u, 0u, 0x05u, 0u, 1u, 2u, 8u, 9u); /* stale slot 0: Kasumi */
+    setup_slot(1u, 1u, 0x05u, 0u, 1u, 2u, 8u, 9u); /* stale slot 1: Kasumi */
+    setup_slot(2u, 0u, 0x05u, 0u, 1u, 2u, 8u, 9u); /* active side 0: Kasumi */
+    setup_slot(3u, 1u, 0x03u, 0u, 1u, 2u, 8u, 9u); /* active side 1: Ein */
+    *recomp_memory(ADDR_BATTLE_GAME_MODE, 1u) = 3u;
+    *recomp_memory(ADDR_BATTLE_DEMO_SCENE, 1u) = 1u;
+    *recomp_memory(ADDR_STORY_PLAYER_CHAR, 1u) = 0x05u;
+    *recomp_memory(ADDR_STORY_PLAYER_COS, 1u) = 0u;
+    *recomp_memory(ADDR_MATCH_SIDE_HUMAN, 1u) = 1u;
+    *recomp_memory(ADDR_MATCH_SIDE_VISIBLE, 1u) = 1u;
+    *recomp_memory(ADDR_MATCH_SIDE_BANK, 1u) = 2u;
+    *recomp_memory(ADDR_MATCH_SIDE_VISIBLE + MATCH_SIDE_STRIDE, 1u) = 1u;
+    *recomp_memory(ADDR_MATCH_SIDE_BANK + MATCH_SIDE_STRIDE, 1u) = 3u;
+    CHECK(recomp_costume_inject_menu_bank(0u) == 0u);
+    stub_swap_counter = 61u;
+    submitted.count = 0u;
+    *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = slot_obj_addr(2u, 2u);
+    CHECK(recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(last_menu_bank == 0u);
+
+    /* Active mirror cutscene (Kasumi vs Kasumi Alpha in slots 2/3, same cos)
+       still routes active side 0 to player team and active side 1 to CPU team. */
+    setup_slot(3u, 1u, 0x05u, 0u, 1u, 2u, 8u, 9u);
+    CHECK(recomp_costume_inject_menu_bank(0u) == 0u);
+    CHECK(recomp_costume_inject_menu_bank(1u) == 1u);
+    stub_swap_counter = 62u;
+    submitted.count = 0u;
+    *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = slot_obj_addr(3u, 2u);
+    CHECK(!recomp_costume_inject_draw(0u, kIdentity, kIdentity, kIdentity, &body_draw, NULL, NULL));
+    CHECK(last_menu_bank == 1u);
+
+    /* Cleared ADDR_MATCH_SIDE_HUMAN falls back to g_match_kept_side (0x8a3828). */
+    *recomp_memory(ADDR_MATCH_SIDE_HUMAN, 1u) = 0u;
+    *recomp_memory(ADDR_MATCH_SIDE_HUMAN + MATCH_SIDE_STRIDE, 1u) = 0u;
+    *recomp_memory(ADDR_STORY_KEPT_SIDE, 1u) = 1u;
+    CHECK(recomp_costume_inject_menu_bank(0u) == 1u);
+    CHECK(recomp_costume_inject_menu_bank(1u) == 0u);
+
+    use_team_assets = false;
+    stub_team_assets[0] = stub_team_assets[1] = NULL;
+    return 0;
+}
+
 static int test_story_menu_bank_lookup_by_bone_bank(void)
 {
     recomp_costume_inject_install();
@@ -856,6 +961,19 @@ static int test_story_menu_bank_lookup_by_bone_bank(void)
     CHECK(recomp_costume_inject_menu_bank(1u) == 0u);
     CHECK(recomp_costume_inject_menu_bank(0u) == 1u);
     CHECK(recomp_costume_inject_menu_bank(2u) == 2u);
+
+    /* The same with both sides drawn: side 1's slot 1 does not draw bank 1. */
+    *recomp_memory(ADDR_MATCH_SIDE_VISIBLE, 1u) = 1u;
+    *recomp_memory(ADDR_MATCH_SIDE_BANK, 1u) = 0u;
+    *recomp_memory(ADDR_MATCH_SIDE_VISIBLE + MATCH_SIDE_STRIDE, 1u) = 1u;
+    *recomp_memory(ADDR_MATCH_SIDE_BANK + MATCH_SIDE_STRIDE, 1u) = 1u;
+    CHECK(recomp_costume_inject_menu_bank(1u) == 0u);
+    CHECK(recomp_costume_inject_menu_bank(0u) == 1u);
+
+    /* A mirror scene: side 0 stays the player and the copy on bank 0 the CPU. */
+    setup_slot(1u, 0u, 0x0cu, 20u, 1u, 2u, 8u, 9u);
+    CHECK(recomp_costume_inject_menu_bank(1u) == 0u);
+    CHECK(recomp_costume_inject_menu_bank(0u) == 1u);
 
     *recomp_memory(ADDR_BATTLE_DEMO_SCENE, 1u) = 0u;
     CHECK(recomp_costume_inject_menu_bank(1u) == 1u);
@@ -1076,6 +1194,7 @@ int main(void)
     if (test_hidden_head_piece_keeps_bow_hides_collar() != 0) { free(guest_ram); return 1; }
     if (test_tag_partner_actor_side_mapping() != 0) { free(guest_ram); return 1; }
     if (test_story_cutscene_slot_mapping() != 0) { free(guest_ram); return 1; }
+    if (test_story_cutscene_double_buffered_stale_slots() != 0) { free(guest_ram); return 1; }
     if (test_story_menu_bank_lookup_by_bone_bank() != 0) { free(guest_ram); return 1; }
     if (test_relight_consistent_across_trigger_materials() != 0) { free(guest_ram); return 1; }
     if (test_synctest_replay_redraws_same_present() != 0) { free(guest_ram); return 1; }
