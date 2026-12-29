@@ -38,6 +38,15 @@ void recomp_costume_menu_reset_selection(void);
 bool recomp_costume_menu_keep_head(void);
 int recomp_costume_menu_opacity(unsigned team);
 
+/* Online each player dresses only their own fighter: the one team the menu's
+   keys edit, RECOMP_COSTUME_TEAMS for neither (a spectator), or -1 for both. */
+void recomp_costume_menu_set_editable(int team);
+/* What each girl on a team wears, by DOAXBV's own suit number, which both
+   players' packs share: -1 stock, RECOMP_COSTUME_UNSET the startup policy. A
+   suit this player's pack lacks is worn as stock. Neither loads a suit. */
+void recomp_costume_menu_get_suits(unsigned team, int16_t suits[RECOMP_COSTUME_GIRLS]);
+void recomp_costume_menu_wear_suits(unsigned team, const int16_t suits[RECOMP_COSTUME_GIRLS]);
+
 /* Polls keyboard/gamepad suit controls, test hooks, and the overlay panel once
    per present. */
 void recomp_costume_menu_poll(uint32_t present);

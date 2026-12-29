@@ -82,6 +82,17 @@ def require_numpy():
     return np
 
 
+def matmul(a, b):
+    """`a @ b` without the matrix library, whose last bit depends on the CPU.
+
+    Netplay takes costumes for the same only when their files are identical.
+    """
+    out = a[:, 0, None] * b[0]
+    for k in range(1, len(b)):
+        out = out + a[:, k, None] * b[k]
+    return out
+
+
 def remap_model_object(model, obj):
     """Map an original combined DOA4 object index to the pruned output index."""
     mapping = getattr(model, "obj_map", None)

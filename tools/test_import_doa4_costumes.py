@@ -20,6 +20,15 @@ import import_doa4_costumes
 
 
 class Doa4ReaderTests(unittest.TestCase):
+    @unittest.skipIf(costume_format.np is None, "numpy not installed")
+    def test_matmul_rounds_every_step(self):
+        # A fused multiply-add, as some CPUs' matrix kernels use, would keep the 2**-60.
+        np = costume_format.np
+        near = 1 + 2.0**-30
+        self.assertEqual(costume_format.matmul(np.array([[near, -1.0]]), np.array([[near], [1 + 2.0**-29]]))[0, 0], 0)
+        a, b = np.arange(12.0).reshape(3, 4), np.arange(8.0).reshape(4, 2)
+        np.testing.assert_array_equal(costume_format.matmul(a, b), a @ b)
+
     def test_xpr2_from_bytes_parses_header_and_resources(self):
         # Minimal big-endian XPR2 header with 2 resources (TX2D + USER).
         hsize = 16 + 16 * 2 - 12
