@@ -628,16 +628,20 @@ uint8_t extraSelectedVariant(unsigned side)
     return recomp_extra_costumes_selected_variant(side);
 }
 
-bool extraPreviewOutfit(uint32_t menu, uint32_t state, unsigned group, unsigned variant,
+static_assert(costume_select::kNativeHair == RECOMP_EXTRA_COSTUME_HAIR_NATIVE);
+
+bool extraPreviewOutfit(uint32_t menu, uint32_t state, unsigned group, unsigned variant, int hair,
     bool checkTaken, bool playSfx)
 {
-    return recomp_extra_costumes_preview_entry(menu, state, group, variant, checkTaken, playSfx);
+    return recomp_extra_costumes_preview_entry(menu, state, group, variant, hair, checkTaken, playSfx);
 }
 
 const costume_select::OutfitProvider kExtraOutfitProvider = {
     extraListOutfits,
     extraSelectedVariant,
     extraPreviewOutfit,
+    recomp_extra_costumes_hairs,
+    recomp_extra_costumes_set_hair_override,
 };
 #endif
 
