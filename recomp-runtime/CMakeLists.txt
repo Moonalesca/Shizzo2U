@@ -958,6 +958,10 @@ add_test(NAME recomp-runtime-netplay-session COMMAND recomp_netplay_session_test
 add_executable(recomp_game_state_test game_state.c game_rollback_config.c game_state_test.c)
 add_test(NAME recomp-runtime-game-state COMMAND recomp_game_state_test)
 
+# Discord's IPC frames against a synthetic client on a private pipe.
+add_executable(recomp_discord_presence_test discord_presence_test.cpp)
+add_test(NAME recomp-runtime-discord-presence COMMAND recomp_discord_presence_test)
+
 # One x87 transcendental implementation for every host (portable_math.h).
 add_library(recomp_portable_math STATIC
     musl_math/sin.c musl_math/cos.c musl_math/tan.c musl_math/__sin.c musl_math/__cos.c musl_math/__tan.c

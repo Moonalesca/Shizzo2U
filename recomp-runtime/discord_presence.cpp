@@ -16,6 +16,8 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <cerrno>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -26,6 +28,9 @@ namespace {
 /* The application's ID at discord.com/developers; its name is what Discord
    shows as being played. Public, not a secret. Empty turns presence off. */
 constexpr char APPLICATION_ID[] = "1586235415872934037";
+
+using Clock = std::chrono::steady_clock;
+constexpr std::chrono::seconds REPLY_TIMEOUT(2);
 
 #ifdef _WIN32
 using Pipe = HANDLE;
@@ -45,9 +50,21 @@ Pipe openPipe()
 void closePipe(Pipe pipe) { CloseHandle(pipe); }
 unsigned long processId() { return GetCurrentProcessId(); }
 
-bool transfer(Pipe pipe, char *data, std::size_t size, bool write)
+/* True once a read will not block: data is waiting, or the pipe has closed. */
+bool readable(Pipe pipe, Clock::time_point deadline)
+{
+    for (;;) {
+        DWORD waiting = 0;
+        if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &waiting, nullptr) || waiting != 0u) return true;
+        if (Clock::now() >= deadline) return false;
+        Sleep(10);
+    }
+}
+
+bool transfer(Pipe pipe, char *data, std::size_t size, bool write, Clock::time_point deadline)
 {
     while (size != 0u) {
+        if (!write && !readable(pipe, deadline)) return false;
         DWORD done = 0;
         const BOOL ok = write ? WriteFile(pipe, data, (DWORD)size, &done, nullptr)
                               : ReadFile(pipe, data, (DWORD)size, &done, nullptr);
@@ -63,8 +80,9 @@ const Pipe NO_PIPE = -1;
 
 Pipe openPipe()
 {
-    const char *base = std::getenv("XDG_RUNTIME_DIR");
-    if (base == nullptr) base = std::getenv("TMPDIR");
+    const char *base = nullptr;
+    for (const char *name : {"XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"})
+        if (base == nullptr) base = std::getenv(name);
     if (base == nullptr) base = "/tmp";
     /* The Flatpak client keeps its socket a level down. */
     for (const char *sub : {"", "/app/com.discordapp.Discord"}) {
@@ -90,7 +108,18 @@ Pipe openPipe()
 void closePipe(Pipe pipe) { close(pipe); }
 unsigned long processId() { return (unsigned long)getpid(); }
 
-bool transfer(Pipe pipe, char *data, std::size_t size, bool write)
+/* True once a read will not block: data is waiting, or the socket has closed. */
+bool readable(Pipe pipe, Clock::time_point deadline)
+{
+    for (;;) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        pollfd entry{pipe, POLLIN, 0};
+        const int ready = poll(&entry, 1, left > 0 ? (int)left : 0);
+        if (ready >= 0 || errno != EINTR) return ready != 0;
+    }
+}
+
+bool transfer(Pipe pipe, char *data, std::size_t size, bool write, Clock::time_point deadline)
 {
 #ifdef MSG_NOSIGNAL
     constexpr int flags = MSG_NOSIGNAL; /* a closed client must not SIGPIPE the game */
@@ -98,6 +127,7 @@ bool transfer(Pipe pipe, char *data, std::size_t size, bool write)
     constexpr int flags = 0;
 #endif
     while (size != 0u) {
+        if (!write && !readable(pipe, deadline)) return false;
         const ssize_t done = write ? send(pipe, data, size, flags) : recv(pipe, data, size, 0);
         if (done <= 0) return false;
         data += done;
@@ -107,18 +137,40 @@ bool transfer(Pipe pipe, char *data, std::size_t size, bool write)
 }
 #endif
 
-/* Sends one frame and reads the reply; false when the client is gone or
-   refuses (opcode 2 closes, as for an unknown application). */
-bool exchange(Pipe pipe, std::uint32_t opcode, std::string json)
+enum : std::uint32_t { OP_HANDSHAKE = 0u, OP_FRAME = 1u, OP_PING = 3u, OP_PONG = 4u };
+
+bool sendFrame(Pipe pipe, std::uint32_t opcode, const std::string &body)
 {
-    std::uint32_t header[2] = {opcode, (std::uint32_t)json.size()};
+    const std::uint32_t header[2] = {opcode, (std::uint32_t)body.size()};
     std::string frame(reinterpret_cast<const char *>(header), sizeof header);
-    frame += json;
-    if (!transfer(pipe, &frame[0], frame.size(), true)) return false;
-    if (!transfer(pipe, reinterpret_cast<char *>(header), sizeof header, false)) return false;
-    if (header[0] != 1u || header[1] > 65536u) return false;
-    std::string reply(header[1], '\0');
-    return transfer(pipe, &reply[0], reply.size(), false);
+    frame += body;
+    return transfer(pipe, &frame[0], frame.size(), true, {});
+}
+
+/* Answers pings until the reply arrives or, with none expected, until no frame
+   is waiting. False when the client is gone, silent past the deadline or
+   refuses (opcode 2 closes, as for an unknown application). */
+bool readFrames(Pipe pipe, bool expectReply)
+{
+    const Clock::time_point deadline = Clock::now() + REPLY_TIMEOUT;
+    while (expectReply || readable(pipe, Clock::now())) {
+        std::uint32_t header[2];
+        if (!transfer(pipe, reinterpret_cast<char *>(header), sizeof header, false, deadline)) return false;
+        if ((header[0] != OP_FRAME && header[0] != OP_PING) || header[1] > 65536u) return false;
+        std::string body(header[1], '\0');
+        if (!transfer(pipe, &body[0], body.size(), false, deadline)) return false;
+        if (header[0] == OP_PING) {
+            if (!sendFrame(pipe, OP_PONG, body)) return false;
+        } else if (expectReply) {
+            return true;
+        }
+    }
+    return true;
+}
+
+bool exchange(Pipe pipe, std::uint32_t opcode, const std::string &json)
+{
+    return sendFrame(pipe, opcode, json) && readFrames(pipe, true);
 }
 
 struct Latest {
@@ -138,11 +190,16 @@ void run(Latest *latest)
             details = latest->details;
             state = latest->state;
         }
+        /* A restarted client needs the activity again, even an unchanged one. */
+        if (pipe != NO_PIPE && !readFrames(pipe, false)) {
+            closePipe(pipe);
+            pipe = NO_PIPE;
+        }
         if (pipe == NO_PIPE) {
             pipe = openPipe();
             sent.clear();
             if (pipe != NO_PIPE &&
-                !exchange(pipe, 0u, std::string("{\"v\":1,\"client_id\":\"") + APPLICATION_ID + "\"}")) {
+                !exchange(pipe, OP_HANDSHAKE, std::string("{\"v\":1,\"client_id\":\"") + APPLICATION_ID + "\"}")) {
                 closePipe(pipe);
                 pipe = NO_PIPE;
             }
@@ -151,7 +208,7 @@ void run(Latest *latest)
         if (!state.empty()) activity += ",\"state\":\"" + state + "\"";
         activity += ",\"timestamps\":{\"start\":" + std::to_string(started) + "}}";
         if (pipe != NO_PIPE && activity != sent) {
-            if (exchange(pipe, 1u, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"1\",\"args\":{\"pid\":" +
+            if (exchange(pipe, OP_FRAME, "{\"cmd\":\"SET_ACTIVITY\",\"nonce\":\"1\",\"args\":{\"pid\":" +
                     std::to_string(processId()) + ",\"activity\":" + activity + "}}")) {
                 sent = activity;
             } else {
