@@ -48,6 +48,21 @@ or a synctest (`RECOMP_SYNCTEST`) keeps Live off.
   request. A logon sends the player's IP address and port, XUID, build
   digest and profile name (the gamertag). Any player who joins a host, or
   CONNECTs to it, gets the host's IP address and port, as on the Xbox.
+- **Names.** A player has two. The game sends the profile's nickname, symbols
+  and all, straight to the players in a lobby, which shows it there and in
+  fights. The gamertag is the server's name for the account, in ASCII: the
+  nickname with each letter that looks like a Latin one replaced by it
+  (`recomp_netplay_plain_name`) and other characters dropped, or `PLAYER` when
+  nothing is left. It is read again at each logon, so a rename needs no
+  restart, but the server only replaces a gamertag it made from `PLAYER`.
+- **Name check.** The game asks `XOnlineStringVerify` about the nickname and
+  the profile's comment at logon, and about a nickname or session name typed
+  online. The service's word list is gone, so `netplay_names.c` answers. A
+  refused nickname fails the logon, or goes back to the name entry, with the
+  game's own error; a refused comment is left out.
+  `recvfrom` checks the names other players send too
+  (`recomp_live_game_datagram_clean_names`), shows the gamertag in place of a
+  nickname that fails and clears a comment that does. Look-alike letters count as the ones they look like.
 - **Voice chat.** PC SETTINGS' **Voice Chat** row (Audio) picks **Muted**
   (the default), **On** or **Off**, and `voiceChat` in `launcher.json` keeps
   it. Muted turns native Xbox Live voice chat on with the microphone muted:
@@ -173,6 +188,30 @@ replaces them at the API boundary, like the D3D8 and DirectSound adapters:
   `--relay-only` was forced, upgrading seamlessly to direct P2P once a checked
   punch answer arrives). One-way punch requests neither move a player off
   the relay nor extend the 500 ms grace period before accepting relay fallback.
+  While relayed, a valid token-checked punch request arriving from a different
+  non-zero port on a matchmaker-introduced IP (a symmetric NAT such as mobile
+  carrier CGNAT) learns that alternate port (rate-limited and expiring after
+  30 s without renewal), preserves it across identical `LPEER` refreshes,
+  answers and probes back on it, and upgrades to direct P2P once the peer
+  answers that recent probe (while unsolicited answers from unprobed or stale
+  ports and punches from a different IP stay rejected, with a one-time
+  privacy-safe diagnostic log for multi-IP CGNAT). When the Live socket opens
+  against a non-loopback IPv4 matchmaker, `recomp-runtime/live_portmap.c`
+  asynchronously requests an automatic UDP port mapping on the local router
+  (PCP, then NAT-PMP, then UPnP IGD, preserving any pre-existing UPnP rule
+  for this host and port, renewing finite leases we created, falling back to a
+  lease-0
+  mapping on IGD:1 routers that return SOAP 725, and sending a best-effort
+  removal on exit; mapping runs once per Live socket open and can be disabled
+  with `RECOMP_LIVE_UPNP=0`) so Port-Restricted Cone
+  home routers accept direct punches from symmetric-NAT peers when the router
+  preserves the port observed by the matchmaker. Peers cannot use any other
+  external port, so a PCP or NAT-PMP mapping on a different one is logged,
+  removed and skipped in favor of the next protocol; if a renewal moves the
+  port, the mapping is removed and given up. Players whose router refuses
+  automatic mapping can set `RECOMP_LIVE_PORT=<port>` to bind a fixed UDP port
+  for manual port forwarding (falling back to an ephemeral port if it cannot be
+  bound).
   The relay carries the largest rollback packet (1,185 bytes). A larger game
   datagram on the relay fails with `WSAEMSGSIZE`. When the game or a bound
   rollback session has sent to a player and heard nothing checked back for
@@ -229,6 +268,12 @@ replaces them at the API boundary, like the D3D8 and DirectSound adapters:
   random loss with each batch sent once, and 0.6% sent twice. Loss in bursts
   takes both copies when a burst lasts a frame: 1% lost in 10 ms bursts
   stalls 5%, and in 40 ms bursts 14%. Two runners have not played it yet.
+- The side that reaches a round's rollback session first still answers the
+  other side's requests for lockstep batches (`peer_answer_batch`), because
+  its game no longer runs the lockstep. That includes the host's first batch,
+  which the game sends only when asked. Without these answers a DOA1U match
+  could stop at the round start when a packet was lost, or with none lost at a
+  190 ms round trip, where the lockstep delay is 7 batches.
 
 ## Fights
 
@@ -286,13 +331,55 @@ save the game writes mid-fight still waits for the other player's input; if
 that input proves a frame before the save mispredicted, the write is refused,
 the session ends as `rollback:save-mispredicted` and, like a failed rewind, hands the fight back
 to the game's own Live code without stopping the runner (the other player gets
-a non-leaving session-ended notice, whose 5th byte names the end so its log
+a non-leaving session-ended notice, whose last byte names the end so its log
 shows why, e.g. `rollback:unrestorable`). Only a Loopback test run stops the
-runner on it. See [rollback netcode](rollback-netcode.md) for how the
-game's own lockstep works.
+runner on it. If the other player's session ends first, the save goes ahead
+unless input that already arrived proves the frame wrong. See
+[rollback netcode](rollback-netcode.md) for how the game's own lockstep works.
+
+## Dead or Alive 1 Ultimate
+
+DOA1U's own Live pages run on the same adapter, matchmaker and accounts. Its
+entry points are in `doa1u_sdk_config.c` (`.live`, `.xvoice`, `.voice`),
+`doa1u_rollback_config.c` holds its fight-state and snapshot layout, and
+`live_game_datagram.c` holds its packet rules, which differ from DOA2U's in
+message types 8, 15, 16 (subtype 4) and 21. Two scripted runners on one machine
+have logged on, met through Quick Match, chatted, and played a match and a
+rematch with added latency.
+
+- Online fights run on the same rollback session (`netplay_session.cpp`,
+  `doa1u_live_fight.c`) after the game's first-round lockstep handshake in
+  `0x00032d20`, handing back to the game's Live code at match end or on a
+  timeout. A desync is reported and the match goes on with rollback, as in
+  DOA2U. Start opens the game's online pause menu; the rollback window closes to
+  lockstep while that overlay is open so quit/save actions stay confirmed.
+- Voice chat uses the same native XVoice adapter and 48 kHz Opus voice path as
+  DOA2U (`xvoice_adapter.c`, `live_voice.c`), with **F7** to mute and unmute and
+  the same `RECOMP_VOICE*` variables. Voice Chat, Text Chat, Input Delay and
+  Netplay Stats come from the shared `private/launcher.json`; DOA2U's PC SETTINGS
+  page is the place to change them. Live two-machine microphone audio has not
+  been tested yet.
+- **VOICE OUTPUT** is saved in the shared profile, so the OFF that DOA2U adds
+  also silences DOA1U. DOA1U's own row cannot choose OFF, and shows the wrong
+  label (ONLINE) while it is saved. Its lobby icon does not show a muted
+  microphone.
+- DOA TV remains DOA2U only.
+- Both games have title ID `54430006`. Their builds differ, and the matchmaker
+  keeps players on different builds out of each other's searches, sessions,
+  invites, chat and DOA TV; a friend in the other game shows as online only.
+- Both games open and save the same profile (`ups.dat`), encrypted under the
+  account's MAC. With `RECOMP_LIVE=0` there is no such MAC, so either game calls a
+  profile made with Live on damaged and offers to delete it. Answer No.
+- When Live is on but cannot start (a damaged `live-identity.bin`, or a
+  malformed `RECOMP_LIVE_SERVER`), DOA1U stops with a message instead of
+  offering to delete that profile. Having no network is not such a failure.
 
 ## Limits
 
+- A lost packet can end a DOA1U online session between two matches. The game
+  sends some of its own type-8 replies once and then ignores the repeated
+  question, so both sides wait until the game drops one of them. This happened
+  twice in about 50 matches at 5-12% packet loss.
 - Voice chat has only run in unit tests so far; live two-machine audio and
   voice-mask sessions have not been tested yet, for the game's XHV voice and
   for Opus voice. The host Voice Mask is a semantic replacement for the XHV
@@ -381,7 +468,7 @@ connection errors may include the configured matchmaker hostname or IP address.
 ## Testing
 
 The Live unit tests are the ctest entries `recomp-runtime-live-xapi`,
-`-live-transport`, `-live-identity`, `-live-client`, `-live-fight`, `-live-tv`,
+`-live-transport`, `-live-portmap`, `-live-identity`, `-live-client`, `-live-fight`, `-live-tv`,
 `-netplay-session` and `-game-state`, and
 `tools/test_matchmaker.py`. The client test and the
 Python test share the byte transcript in `tools/live_vectors.json`.

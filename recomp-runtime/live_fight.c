@@ -46,13 +46,17 @@
      0x878310, 0x87a948, 0x87ad80, 0x87af5c, 0x87d108, 0x87d320, 0x87d408,
      0x87d4e0), whose unused slots keep earlier fights' values; the move
      startup window (0x87d238) and g_match_winner_side (0x87d23a, reset to 2);
-     fighters 2 and 3's bone banks, which a Tag match leaves and a Single
-     match never rewrites; g_side_has_two_human_pads (0x878398, 2 bytes),
-     which offline 4P Tag sets and Live never clears; g_team_battle_rosters
-     (0x87ad3c, 44 bytes) outside Team Battle (or its unused places 1..6 plus
-     the companion team lists in 1v1 Team Battle); and g_round_end_banner_id
-     (0x87d492), which starts at 0x00 on a fresh boot until battle_round_end
-     resets it to the 0xff no-banner sentinel.
+     all four fighters' bone position banks (0x8783f0, 0x8793f0), since
+     fighter_frame_update shifts pre-handshake cur -> prv on frame 0, plus
+     fighters 2 and 3's second bone bank; g_side_has_two_human_pads (0x878398,
+     2 bytes), which offline 4P Tag sets and Live never clears;
+     g_team_battle_rosters (0x87ad3c, 44 bytes) outside Team Battle (or its
+     unused places 1..6 plus the companion team lists in 1v1 Team Battle);
+     frontend_selection_copy_to_side_setup's scratch copy (0x87d3d0, 28 bytes);
+     the per-side fighter and pick-costume lists (0x87ae0c, 0x87d24c, 0x87d3b8)
+     in a Single match; and g_round_end_banner_id (0x87d492), which starts at
+     0x00 on a fresh boot until battle_round_end resets it to the 0xff
+     no-banner sentinel.
    - online_lockstep_request_stop 0x293980 (cdecl) asks the game's lockstep to
      stop at the match end. In a session the request rides this side's next
      session pad and both sides reset the lockstep on that frame, so the stop
@@ -114,6 +118,7 @@ enum {
     ONLINE_MATCH_SEQ = 0x00f19a57u, /* g_online_match_seq */
     LOCKSTEP_RESET = 0x002936a0u,   /* online_lockstep_reset */
     MATCH_SIDE_SETUP = 0x0087ae30u, /* g_match_side_setup: 1 while human-controlled */
+    MATCH_SIDE_FIGHTER = 0x0087ae31u, /* side 0/1 character, then costume */
     MATCH_SIDE_BANK_SLOT = 0x0087ae51u, /* side 0/1 active bank slot (+0x21 in fighter record) */
     FIGHTER_STRIDE = 0x94u,
     VIDEO_MODE_FLAGS = 0x00e65a98u, /* g_video_mode_flags (bit 0 = widescreen) */
@@ -148,8 +153,8 @@ static const struct { uint32_t address, bytes; } leftovers[] = {
     {0x00877f00u, 32u * 0x20u}, /* capsule hurtbox ends: 2 fighters, 16 slots */
     {0x00878310u, 32u * 4u},    /* sphere hurtbox radii */
     {0x00878398u, 2u},          /* g_side_has_two_human_pads: offline 4P Tag only */
-    {0x00878bf0u, 2u * 0x400u}, /* fighters 2 and 3's bone positions, this frame and last */
-    {0x008797f0u, 2u * 0x200u}, /* fighters 2 and 3's bone positions */
+    {0x008783f0u, 4u * 0x400u}, /* all 4 fighters' bone positions, this frame and last */
+    {0x008793f0u, 4u * 0x200u}, /* all 4 fighters' bone positions */
     {0x0087a948u, 32u * 0x10u}, /* sphere hurtbox centres */
     {0x0087ad80u, 32u * 4u},    /* capsule hurtbox radii */
     {0x0087ae2cu, 2u},          /* the KO replay's frame */
@@ -160,6 +165,7 @@ static const struct { uint32_t address, bytes; } leftovers[] = {
     {0x0087d238u, 4u},          /* startup window (0x87d238), g_match_winner_side (set to 2 below), pad */
     {0x0087d25cu, 4u},          /* the KO replay's position */
     {0x0087d320u, 30u * 2u},    /* g_fighter_attack_hitbox_slots: 2 fighters, 15 slots */
+    {TEAM_SELECT_COPY, TEAM_SELECT_COPY_BYTES}, /* frontend_selection_copy_to_side_setup scratch */
     {0x0087d408u, 30u * 4u},    /* attack hitbox radii: 2 fighters, 15 slots */
     {0x0087d4e0u, 8u * 0x10u},  /* body collision sphere centres: 2 fighters, 4 slots */
 };
@@ -384,14 +390,15 @@ RecompLiveSeedInputs recomp_live_seed_inputs(void)
     return in;
 }
 
-/* A plain fight uses fighter slots 0 and 1 alone; a two-player Team Battle
-   (1v1) uses each side's active bank slot (0x87ae51, 0x87aee5; either side or
-   side | 2) and leaves the side's other slot (active ^ 2) idle. A bank still
-   loaded in an idle slot (from spectating, an earlier Tag match, or an earlier
-   Team Battle side slot) is on that side only: the game unloads idle slots just
-   where it wants their memory (0xaadd0 in the lobby, 0xc5d40 for the stage).
-   The loaded flag (0x87ad74[4]) is fight state the desync check hashes, and
-   0xc5080 runs 0x5aeb0 on every flagged slot. Unload each idle flagged slot as
+/* A Single match and a two-player Team Battle (1v1) use each side's active bank
+   slot (0x87ae51, 0x87aee5) and leave the side's other slot (active ^ 2) idle.
+   The active slot is the side or side | 2: a Single match's load (0xcb3e0 ->
+   0xd4fe0) puts a fighter no slot holds yet in active ^ 2 and moves the side
+   there, so slots 2 and 3 are not idle by number. A bank still loaded in an
+   idle slot (from spectating, an earlier Tag match, or an earlier fighter) is
+   on that side only: the game unloads idle slots just where it wants their
+   memory (0xaadd0 in the lobby, 0xc5d40 for the stage), and 0xc5080 runs
+   0x5aeb0 on every flagged slot (0x87ad74[4]). Unload each idle flagged slot as
    0xc5d40 does, and not the slot's model (0xd3fa0), which this fight may use
    (live_fight_rules.c). A slot whose flag is clear may hold the stage, and is
    left alone. Only one side makes the call, so it leaves no trace: the fight
@@ -413,21 +420,17 @@ static void unload_idle_partner_banks(void)
 {
     const uint8_t mode = *recomp_memory(BATTLE_GAME_MODE, 1u);
     if (*recomp_memory(GAME_TAG_MATCH, 1u) != 0u || mode == BATTLE_MODE_6) return;
-    if (mode == BATTLE_MODE_TEAM) {
-        const uint32_t active0 = *recomp_memory(MATCH_SIDE_BANK_SLOT, 1u);
-        const uint32_t active1 = *recomp_memory(MATCH_SIDE_BANK_SLOT + FIGHTER_STRIDE, 1u);
-        if (active0 < 4u && (active0 ^ 2u) != active1) unload_fighter_bank_slot(active0 ^ 2u);
-        if (active1 < 4u && (active1 ^ 2u) != active0) unload_fighter_bank_slot(active1 ^ 2u);
-        return;
-    }
-    for (uint32_t slot = 2u; slot < 4u; ++slot) unload_fighter_bank_slot(slot);
+    const uint32_t active0 = *recomp_memory(MATCH_SIDE_BANK_SLOT, 1u);
+    const uint32_t active1 = *recomp_memory(MATCH_SIDE_BANK_SLOT + FIGHTER_STRIDE, 1u);
+    if (active0 < 4u && (active0 ^ 2u) != active1) unload_fighter_bank_slot(active0 ^ 2u);
+    if (active1 < 4u && (active1 ^ 2u) != active0) unload_fighter_bank_slot(active1 ^ 2u);
 }
 
 /* In a two-player Team Battle, select_setup_new_match_online copies each
    console's own initial pick into unused team places 1..6, and
    frontend_selection_copy_to_side_setup copies all 7 entries into the active
-   lists and 0x87d3d0-0x87d3eb. Zero every place past each team's count (and
-   the 0x87d3d0 scratch buffer, which nothing outside 0x136370 reads). */
+   lists. Zero every place past each team's count (0x87d3d0 is cleared in
+   leftovers[] for all rollback modes). */
 static void clear_unused_team_slots(void)
 {
     for (uint32_t team = 0u; team < 2u; ++team) {
@@ -443,7 +446,30 @@ static void clear_unused_team_slots(void)
         memset(recomp_memory(TEAM_ACTIVE_COSTUMES + team * TEAM_BATTLE_MAX_MEMBERS + count, unused), 0, unused);
         memset(recomp_memory(TEAM_PICK_COSTUMES + team * TEAM_BATTLE_MAX_MEMBERS + count, unused), 0, unused);
     }
-    memset(recomp_memory(TEAM_SELECT_COPY, TEAM_SELECT_COPY_BYTES), 0, TEAM_SELECT_COPY_BYTES);
+}
+
+/* battle_start_fight (0xce254) writes a side's fighter to place active >> 1 of
+   its lists, so in a Single match the written place follows each runner's bank
+   slot and the other keeps an old value. The fight can read either place: e.g.
+   0x10d850 checks the other place for character 4 during character 8's move
+   0x11b. Put the side's own fighter in both and clear the rest; also keep slot
+   0 of g_player_pick_costumes (0x87d3b8) synced to this side's costume and
+   clear unused places 1..6, which select_setup_previous_picks_online leaves
+   behind. A Tag match keeps its partners there. */
+static void normalize_single_fighter_lists(void)
+{
+    for (uint32_t side = 0u; side < 2u; ++side) {
+        const uint8_t *fighter = recomp_memory(MATCH_SIDE_FIGHTER + side * FIGHTER_STRIDE, 2u);
+        uint8_t *chars = recomp_memory(TEAM_ACTIVE_CHARS + side * TEAM_BATTLE_MAX_MEMBERS, TEAM_BATTLE_MAX_MEMBERS);
+        uint8_t *costumes = recomp_memory(TEAM_ACTIVE_COSTUMES + side * TEAM_BATTLE_MAX_MEMBERS, TEAM_BATTLE_MAX_MEMBERS);
+        uint8_t *picks = recomp_memory(TEAM_PICK_COSTUMES + side * TEAM_BATTLE_MAX_MEMBERS, TEAM_BATTLE_MAX_MEMBERS);
+        memset(chars, 0, TEAM_BATTLE_MAX_MEMBERS);
+        memset(costumes, 0, TEAM_BATTLE_MAX_MEMBERS);
+        memset(picks, 0, TEAM_BATTLE_MAX_MEMBERS);
+        chars[0] = chars[1] = fighter[0];
+        costumes[0] = costumes[1] = fighter[1];
+        picks[0] = fighter[1];
+    }
 }
 
 static void live_lockstep_frame(void)
@@ -504,10 +530,12 @@ static void live_round_start(void)
     for (size_t i = 0u; i < sizeof leftovers / sizeof *leftovers; ++i)
         memset(recomp_memory(leftovers[i].address, leftovers[i].bytes), 0, leftovers[i].bytes);
     *recomp_memory(MATCH_WINNER_SIDE, 1u) = 2u;
-    if (mode != BATTLE_MODE_TEAM)
+    if (mode != BATTLE_MODE_TEAM) {
         memset(recomp_memory(TEAM_BATTLE_ROSTERS, TEAM_BATTLE_ROSTERS_BYTES), 0, TEAM_BATTLE_ROSTERS_BYTES);
-    else
+        if (*recomp_memory(GAME_TAG_MATCH, 1u) == 0u) normalize_single_fighter_lists();
+    } else {
         clear_unused_team_slots();
+    }
     *recomp_memory(ROUND_END_BANNER, 1u) = 0xffu;
     unload_idle_partner_banks();
     if (recomp_game_live_fight_pair(&local, &opponent)) recomp_live_round_started(opponent);

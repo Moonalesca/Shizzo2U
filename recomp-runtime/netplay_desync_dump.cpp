@@ -60,8 +60,12 @@ std::size_t RecompDesyncLog::hashSpans(const std::uint8_t *guestRam, std::size_t
     const RecompRamRange *own, std::size_t ownCount, std::uint64_t out[maxSpans])
 {
     const std::size_t count = std::min(keptCount, maxSpans);
-    for (std::size_t i = 0u; i < count; ++i)
-        if (!recomp_snapshots_hash_ranges(guestRam, ramSize, &kept[i], 1u, own, ownCount, &out[i])) out[i] = 0u;
+    // A game with more spans than a packet holds shares each hash among neighbouring spans.
+    for (std::size_t i = 0u; i < count; ++i) {
+        const std::size_t first = i * keptCount / count, next = (i + 1u) * keptCount / count;
+        if (!recomp_snapshots_hash_ranges(guestRam, ramSize, kept + first, next - first, own, ownCount, &out[i]))
+            out[i] = 0u;
+    }
     return count;
 }
 
@@ -90,9 +94,9 @@ bool RecompDesyncLog::spanHashes(std::uint32_t frame, std::uint64_t out[maxSpans
     return false;
 }
 
-/* Format v1 (read by tools/desync_diff.py), native little-endian integers, no padding:
-     char magic[4] = "D2DS"; u32 version = 1, reason (RecompLiveEnd), player, current_frame,
-     compared_frame; u64 local_hash (this side's hash of peer_frame, 0 when not held);
+/* Format v2 (read by tools/desync_diff.py), native little-endian integers, no padding:
+     char magic[4] = "D2DS"; u32 version = 2, session_id, reason (RecompLiveEnd), player,
+     current_frame, compared_frame; u64 local_hash (this side's hash of peer_frame, 0 when not held);
      u32 peer_frame; u64 peer_hash; u32 rollbacks; char digest[64] (the build digest, zero padded);
      u32 kept_count, own_count, record_count; kept_count * {u32 start, stop};
      own_count * {u32 start, stop}; then record_count records, oldest first:
@@ -141,7 +145,7 @@ bool RecompDesyncLog::writeDump(const std::filesystem::path &logs, const RecompD
     char digest[64]{};
     std::memcpy(digest, meta.digest.data(), std::min(meta.digest.size(), sizeof digest));
     put("D2DS", 4u);
-    for (const std::uint32_t value : {1u, static_cast<std::uint32_t>(meta.reason), meta.player,
+    for (const std::uint32_t value : {2u, meta.sessionId, static_cast<std::uint32_t>(meta.reason), meta.player,
             meta.currentFrame, meta.comparedFrame}) {
         put32(value);
     }

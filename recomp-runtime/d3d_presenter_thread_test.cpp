@@ -112,69 +112,6 @@ static HWND presenterWindow()
     }
     return nullptr;
 }
-
-// F11 and Alt+Enter switch the window between a captioned window and a borderless one over its monitor.
-// A scaled presenter starts fullscreen and leaves it for a window centered in the monitor's work area.
-static bool testFullscreenKeys(bool start_fullscreen = false)
-{
-    struct ScaleEnv { // cleared on every return, so a failure here leaves later tests unscaled
-        explicit ScaleEnv(const char *value) { _putenv_s("RECOMP_D3D_SCALE", value); }
-        ~ScaleEnv() { _putenv_s("RECOMP_D3D_SCALE", ""); }
-    } scale_env(start_fullscreen ? "2" : "1");
-    RecompD3dPresenter *presenter = nullptr;
-    if (!expect("create fullscreen", recomp_d3d_presenter_create(&config, &presenter))) return false;
-    uint32_t swap = 1;
-    bool passed = expect("show window", tick(presenter, swap++));
-    const HWND window = presenterWindow();
-    if (window == nullptr) passed = false;
-    const auto fullscreen = [&] {
-        RECT rect{}, screen{};
-        GetWindowRect(window, &rect);
-        MONITORINFO monitor{sizeof monitor};
-        GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
-        screen = monitor.rcMonitor;
-        return (GetWindowLongW(window, GWL_STYLE) & WS_CAPTION) == 0 && EqualRect(&rect, &screen);
-    };
-    // The presenter thread dispatches posted keys between packets, so keep ticking until it has.
-    const auto press = [&](UINT message, WPARAM key, bool expected) {
-        PostMessageW(window, message, key, message == WM_SYSKEYDOWN ? (1 << 29) : 0);
-        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (fullscreen() != expected && std::chrono::steady_clock::now() < until)
-            passed &= expect("tick", tick(presenter, swap++));
-        if (fullscreen() != expected) std::fprintf(stderr, "FAIL fullscreen key %u\n", message);
-        passed &= fullscreen() == expected;
-    };
-    if (passed) {
-        passed &= fullscreen() == start_fullscreen;
-        press(WM_KEYDOWN, VK_F11, !start_fullscreen);
-        if (start_fullscreen) {
-            RECT rect{};
-            GetWindowRect(window, &rect);
-            MONITORINFO monitor{sizeof monitor};
-            GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor);
-            const auto centered = [&](const RECT &area) {
-                const LONG dx = (rect.left + rect.right) - (area.left + area.right);
-                const LONG dy = (rect.top + rect.bottom) - (area.top + area.bottom);
-                return std::abs(dx) <= 1 && std::abs(dy) <= 1;
-            };
-            // A CI desktop's taskbar can come back after the placement was computed, so the window
-            // may be centered on the whole monitor rather than on the work area it has now.
-            const bool ok = centered(monitor.rcWork) || centered(monitor.rcMonitor);
-            if (!ok) std::fprintf(stderr,
-                "FAIL not centered window=%ld,%ld,%ld,%ld work=%ld,%ld,%ld,%ld monitor=%ld,%ld,%ld,%ld\n",
-                rect.left, rect.top, rect.right, rect.bottom,
-                monitor.rcWork.left, monitor.rcWork.top, monitor.rcWork.right, monitor.rcWork.bottom,
-                monitor.rcMonitor.left, monitor.rcMonitor.top, monitor.rcMonitor.right, monitor.rcMonitor.bottom);
-            passed &= ok;
-        }
-        press(WM_SYSKEYDOWN, VK_RETURN, start_fullscreen);
-        press(WM_SYSKEYDOWN, VK_RETURN, !start_fullscreen);
-        press(WM_KEYDOWN, VK_F11, start_fullscreen);
-    }
-    passed &= destroy(presenter);
-    if (passed) std::puts(start_fullscreen ? "PASS F11 leaves fullscreen centered" : "PASS F11 and Alt+Enter toggle fullscreen");
-    return passed;
-}
 #endif
 
 #ifdef RECOMP_TEST_WORKER
@@ -1311,9 +1248,9 @@ static bool testReflectionStage2(bool alpha_kill = false, bool mesh_uv = false)
 // while the half-alpha environment keeps mesh UV, as the fight's chrome does.
 // uv_transform: no reflection; UV0 is (u, v, 1, 0) times TEXTURE0.
 // stage1_texgen: with texgen, stage 1 also generates through its own TEXTURE1 matrix.
-// color_only: stage 1 keeps CURRENT alpha, so quarter base alpha survives the opaque environment.
+// color_only: stage 1 keeps CURRENT alpha, so quarter base alpha survives the opaque environment; 2: half diffuse, squared.
 static bool testReflectionAddress(bool texgen, bool uv_transform = false, bool skip_diffuse = false,
-    bool stage1_texgen = false, float skin_weight = -1.0f, bool color_only = false)
+    bool stage1_texgen = false, float skin_weight = -1.0f, int color_only = 0)
 {
     char folder[MAX_PATH], path[MAX_PATH];
     if (!GetTempPathA(MAX_PATH, folder) || !GetTempFileNameA(folder, "env", 0, path)) return false;
@@ -1418,6 +1355,8 @@ static bool testReflectionAddress(bool texgen, bool uv_transform = false, bool s
         }
         if (color_only) {
             draw.reflection_color_only = true;
+            draw.reflection_diffuse_alpha = color_only == 2;
+            draw.reflection_diffuse[3] = 1.0f / color_only;
             draw.blend.blend_enable = true;
             draw.blend.src_factor = RECOMP_D3D_BLEND_SRC_ALPHA;
             draw.blend.dst_factor = RECOMP_D3D_BLEND_INV_SRC_ALPHA;
@@ -1582,6 +1521,11 @@ static bool testScreenSpaceOffsetAndScissor()
         draw.has_scissor = false;
         for (auto &vertex : vertices) vertex.x += 152;
         passed &= expect("scissor disabled draw", d3d_backend_submit(presenter, &clipped));
+        // RHW 0 keeps the guest's X and Y, as the season-change quad (0x1df650) needs.
+        const ScreenVertex zero_rhw[] = {{250, 20, 0, 0, 0xffffffffu}, {270, 20, 0, 0, 0xffffffffu},
+            {250, 40, 0, 0, 0xffffffffu}, {270, 40, 0, 0, 0xffffffffu}};
+        draw.vertex_bytes = zero_rhw;
+        passed &= expect("zero RHW draw", d3d_backend_submit(presenter, &clipped));
         RecompD3dPresenterCommand present{RECOMP_D3D_PRESENTER_COMMAND_PRESENT};
         present.data.present = {5, 1};
         passed &= expect("offset present", d3d_backend_submit(presenter, &present));
@@ -1591,7 +1535,8 @@ static bool testScreenSpaceOffsetAndScissor()
             const unsigned pixels[][3] = {{34, 32, 255}, {22, 22, 0}, {70, 12, 255}, {82, 22, 0},
                 {98, 106, 255}, {80, 120, 0}, {106, 106, 0}, {220, 154, 255}, {240, 140, 0},
                 {40, 192, 255}, {99, 215, 255}, {39, 200, 0}, {100, 200, 0}, {60, 191, 0}, {60, 216, 0},
-                {200, 200, 255}, {280, 224, 255}};
+                {200, 200, 255}, {280, 224, 255},
+                {260, 26, 255}, {276, 42, 255}, {282, 34, 0}};
             for (const auto &pixel : pixels) {
                 unsigned char bgr[3]{};
                 std::fseek(file, 54 + (239 - pixel[1]) * 960 + pixel[0] * 3, SEEK_SET);
@@ -3683,10 +3628,12 @@ static bool testSharpen(bool ramp, bool live)
         std::fseek(file, static_cast<long>(54u + row.size() * 120u), SEEK_SET);
         passed &= std::fread(row.data(), row.size(), 1, file) == 1;
         std::fclose(file);
-        dark = row[80u * 3u];
-        dark_rim = row[159u * 3u];
-        light_rim = row[160u * 3u];
-        light = row[240u * 3u];
+        if (passed) {
+            dark = row[80u * 3u];
+            dark_rim = row[159u * 3u];
+            light_rim = row[160u * 3u];
+            light = row[240u * 3u];
+        }
     } else passed = false;
     const auto within1 = [](unsigned value, unsigned want) { return value + 1u >= want && value <= want + 1u; };
     // An inverting ramp swaps which side is dark; the rims still overshoot outwards.
@@ -4856,6 +4803,9 @@ int main(int argc, char **argv)
     } shader_cache;
 
     recomp_d3d_presenter_set_immediate_present(false);
+#ifdef RECOMP_TEST_D3D11
+    d3d_backend_set_release_device(true);
+#endif
     struct TestCase {
         const char *name;
         bool (*fn)();
@@ -4912,7 +4862,8 @@ int main(int argc, char **argv)
         {"reflection_addr_texgen_uv", [] { return testReflectionAddress(true, true); }, false},
         {"reflection_addr_skip_diffuse", [] { return testReflectionAddress(false, false, true); }, false},
         {"reflection_addr_texgen_stage0", [] { return testReflectionAddress(true, false, false, true); }, false},
-        {"reflection_addr_clamp_neg", [] { return testReflectionAddress(false, false, false, false, -1.0f, true); }, false},
+        {"reflection_addr_clamp_neg", [] { return testReflectionAddress(false, false, false, false, -1.0f, 1) &&
+            testReflectionAddress(false, false, false, false, -1.0f, 2); }, false},
         {"reflection_addr_clamp_0", [] { return testReflectionAddress(false, false, false, false, 0.0f); }, false},
         {"reflection_addr_clamp_05", [] { return testReflectionAddress(false, false, false, false, 0.5f); }, false},
         {"reflection_addr_clamp_1", [] { return testReflectionAddress(false, false, false, false, 1.0f); }, false},
@@ -4954,7 +4905,6 @@ int main(int argc, char **argv)
         {"native_interpolation_replay_cache", [] { return testReplayCache(); }, false},
 #endif
 #ifdef RECOMP_TEST_D3D11
-        // Last: an extra test earlier in the run makes visibility flaky on main too.
         {"device_recovery", [] { return testDeviceRecovery(); }, false},
 #endif
     };
@@ -4972,6 +4922,7 @@ int main(int argc, char **argv)
             std::chrono::steady_clock::now() - started).count();
         const char *tag = !ok ? "FAIL" : (skipped_tests > skips_before ? "SKIP" : "PASS");
         std::fprintf(ok ? stdout : stderr, "[%s] %s (%.1f ms)\n", tag, test.name, elapsed_ms);
+        std::fflush(stdout); // A timeout kill would lose the buffered lines.
         if (!ok) failed.push_back(test.name);
     }
     if (ran == 0u) {

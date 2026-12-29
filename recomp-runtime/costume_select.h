@@ -13,6 +13,7 @@ enum class OutfitSource : uint8_t {
     Doa2u = 1,
     Doa3 = 2,
     Doa4 = 3,
+    Doa1u = 4,
 };
 
 struct OutfitEntry {
@@ -23,22 +24,32 @@ struct OutfitEntry {
     char label[32] = {};
 };
 
-/* Optional provider supplying verified DOA2U/DOA3/DOA4/mod outfits and live
+/* Optional provider supplying verified DOA2U/DOA1U/DOA3/DOA4/mod outfits and live
    offline preview switching (wired to extra_costumes when that stack is
-   present). Without a provider, DOA2U/DOA3/DOA4 stay empty instead of guessing
-   labels, while ALL, DOAXBV, and DOAXBV <Original Girl> work in full. */
+   present). Without a provider their groups stay hidden, while the DOAXBV
+   groups work in full. */
+constexpr int kNativeHair = -1;
+
 struct OutfitProvider {
     unsigned (*list)(unsigned character, unsigned side, OutfitEntry *out, unsigned cap) = nullptr;
     uint8_t (*selectedVariant)(unsigned side) = nullptr;
-    bool (*preview)(uint32_t menu, uint32_t state, unsigned group, unsigned variant,
+    bool (*preview)(uint32_t menu, uint32_t state, unsigned group, unsigned variant, int hair,
         bool checkTaken, bool playSfx) = nullptr;
+    unsigned (*hairs)(unsigned character, unsigned side, unsigned group, unsigned variant) = nullptr;
+    void (*setHairOverride)(unsigned side, int hair) = nullptr;
+};
+
+/* One frame of the game's pad record. A held direction appears in repeated
+   again and again after a short wait. */
+struct PadButtons {
+    uint32_t held, pressed, repeated;
 };
 
 void setOutfitProvider(const OutfitProvider *provider);
 uint8_t selectedVariant(unsigned side);
 void reset();
 bool available(uint8_t character);
-bool input(unsigned slot, uint8_t character, uint32_t pad, uint32_t pressed,
+bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &buttons,
     uint32_t menu, uint32_t record, uint8_t side);
 bool active(unsigned slot);
 bool enter(unsigned slot, uint32_t menu, uint32_t record, uint8_t side,

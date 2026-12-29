@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import threading
@@ -540,6 +541,58 @@ class PrecompileTests(unittest.TestCase):
                 build()
                 precompile.assert_called_once()
 
+    def test_a_doa1u_failure_leaves_doa2u_built(self):
+        for failing in (None, "folder", "lift", "compile", "doa2u compile"):
+            with self.subTest(failing), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                runners, xbes = {}, {}
+                for game, program in (("doa2u", "program"), ("doa1u", "program-doa1u")):
+                    (root / "private" / program / "generated").mkdir(parents=True)
+                    (root / "private" / program / "functions.json").write_text("[]")
+                    runners[game] = root / f"build/recomp-program/{game}"
+                    runners[game].parent.mkdir(parents=True, exist_ok=True)
+                    runners[game].write_bytes(b"runner")
+                    xbes[game] = root / f"private/{game}.xbe"
+                    xbes[game].write_bytes(game.encode())
+                if failing == "folder":
+                    shutil.rmtree(root / "private/program-doa1u")
+                    (root / "private/program-doa1u").write_bytes(b"a file where the folder goes")
+                compiled = []
+
+                def run_logged(args, log_path, cwd=None, on_line=None):
+                    args = [str(arg) for arg in args]
+                    if "--build" in args:
+                        compiled.append(args)
+                    if (failing == "lift" and str(xbes["doa1u"]) in args
+                            or failing == "compile" and "recomp_doa1u_runner" in args
+                            or failing == "doa2u compile" and "--build" in args):
+                        raise subprocess.CalledProcessError(1, args)
+
+                with patch("build_game.ROOT", root), patch("build_game.sys.platform", "darwin"), \
+                        patch("build_game.run_logged", side_effect=run_logged), \
+                        patch("build_game.selected_xbe", side_effect=lambda game="doa2u": xbes[game]), \
+                        patch("build_game.runner_path", side_effect=lambda game="doa2u", **_: runners[game]), \
+                        patch("build_game.lifter_revision", return_value="a" * 40), \
+                        patch("build_game.merge_functions"), \
+                        patch("build_game.program_manifest", return_value=("0" * 64, 0)), \
+                        patch.dict("sys.modules", {"capstone": types.SimpleNamespace(__version__="5.0.7")}), \
+                        patch("build_game.precompile_shaders"), \
+                        contextlib.redirect_stdout(io.StringIO()) as output:
+                    if failing == "doa2u compile":
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            build()
+                        continue
+                    self.assertEqual(build(), {"doa2u"} if failing else {"doa2u", "doa1u"})
+                    if failing is None:
+                        continue
+                self.assertIn("Warning: Dead or Alive 1 Ultimate failed", output.getvalue())
+                self.assertNotIn("recomp_doa1u_runner", compiled[-1])
+                receipt = json.loads((root / "private/program/receipt.json").read_text())
+                self.assertIn("runner_sha256", receipt)
+                doa1u_receipt = root / "private/program-doa1u/receipt.json"
+                if doa1u_receipt.is_file():
+                    self.assertNotIn("runner_sha256", json.loads(doa1u_receipt.read_text()))
+
 
 class SoundtrackTests(unittest.TestCase):
     """The optional Jukebox steps after a build; they read the play folder a build leaves."""
@@ -602,43 +655,132 @@ class SoundtrackTests(unittest.TestCase):
         (self.root / "tools" / "import_doa3_costumes.py").write_text("# stub\n")
         (self.root / "private/play-disc/DOA2/datadvd.afs").write_bytes(b"AFS\0")
 
-        call = Mock(return_value=0)
-        result, output = self.run_main([], call)
-        self.assertEqual(result, 0)
-        self.assertIn("Importing DOA3 Booster Pack costumes", output)
-        commands = [called.args[0][1:] for called in call.call_args_list]
-        self.assertIn([
-            str(self.root / "tools/import_doa3_costumes.py"),
-            "--disc", str(self.root / "private/play-disc"),
-            "--out", str(self.root / "mods"),
-        ], commands)
-
-        # Failure warns without aborting the build.
+        # Failure warns without aborting the build, notes matchmaking impact, and leaves no completion marker.
         fail_call = Mock(return_value=2)
         result, output = self.run_main([], fail_call)
         self.assertEqual(result, 0)
         self.assertIn("DOA3 Booster Pack costumes", output)
         self.assertIn("exited with 2", output)
+        self.assertIn("matchmaking", output)
+        self.assertFalse((self.root / "mods" / ".doa3-booster-costumes.json").exists())
 
-        # A DOA3 disc costume manifest (mods/doa3-disc) must NOT suppress the Booster Pack import.
+        # A DOA3 disc costume manifest (mods/doa3-disc) or partial Booster Pack manifest
+        # must NOT suppress the Booster Pack retry until the completion marker is written.
         disc_manifest = self.root / "mods/doa3-disc/costumes/._doa3_manifest.json"
         disc_manifest.parent.mkdir(parents=True)
         disc_manifest.write_text('{"stems": {}}\n')
-        disc_call = Mock(return_value=0)
-        result, output = self.run_main([], disc_call)
+        partial_manifest = self.root / "mods/doa3-ayaa0/costumes/._doa3_manifest.json"
+        partial_manifest.parent.mkdir(parents=True)
+        partial_manifest.write_text('{"stems": {"ayaa0": "costumes/13/s03_0"}}\n')
+        payload = [partial_manifest.parent / "13" / f"s03_0.{ext}" for ext in ("xpr", "cat")]
+        payload[0].parent.mkdir()
+        for file in payload:
+            file.write_bytes(b"X")
+        retry_call = Mock(return_value=0)
+        result, output = self.run_main([], retry_call)
         self.assertEqual(result, 0)
         self.assertIn("Importing DOA3 Booster Pack costumes", output)
+        commands = [called.args[0][1:] for called in retry_call.call_args_list]
+        self.assertIn([
+            str(self.root / "tools/import_doa3_costumes.py"),
+            "--disc", str(self.root / "private/play-disc"),
+            "--out", str(self.root / "mods"),
+        ], commands)
+        self.assertTrue((self.root / "mods" / ".doa3-booster-costumes.json").is_file())
 
-        # Once a Booster Pack manifest exists, rebuilds skip re-importing.
-        manifest = self.root / "mods/doa3-ayaa0/costumes/._doa3_manifest.json"
-        manifest.parent.mkdir(parents=True)
-        manifest.write_text('{"stems": {}}\n')
+        # Once the completion marker exists and its recorded manifests remain, rebuilds skip.
         skip_call = Mock(return_value=0)
         result, output = self.run_main([], skip_call)
         self.assertEqual(result, 0)
         self.assertNotIn("Booster Pack", output)
         self.assertEqual([c.args[0][1:] for c in skip_call.call_args_list],
                          [[str(self.root / "tools/import_soundtrack.py"), "--level"]])
+
+        # A missing costume file invalidates the receipt although its manifest remains.
+        payload[1].unlink()
+        result, output = self.run_main([], Mock(return_value=0))
+        self.assertEqual(result, 0)
+        self.assertIn("Importing DOA3 Booster Pack costumes", output)
+
+        # So does deleting the recorded costume altogether.
+        payload[0].unlink()
+        partial_manifest.unlink()
+        rerun_call = Mock(return_value=0)
+        result, output = self.run_main([], rerun_call)
+        self.assertEqual(result, 0)
+        self.assertIn("Importing DOA3 Booster Pack costumes", output)
+
+        # Costume files whose manifest vanished stop the retry instead of gaining a second copy.
+        partial_manifest.unlink(missing_ok=True)
+        orphan = self.root / "mods/doa3-ayaa0/costumes/13/s03_0.xpr"
+        orphan.parent.mkdir(parents=True, exist_ok=True)
+        orphan.write_bytes(b"X")
+        receipt = self.root / "mods" / ".doa3-booster-costumes.json"
+        receipt.write_text('{"complete": true, "manifests": ["doa3-ayaa0/costumes/._doa3_manifest.json"]}\n')
+        orphan_call = Mock(return_value=0)
+        result, output = self.run_main([], orphan_call)
+        self.assertEqual(result, 0)
+        self.assertIn("Skipped DOA3 Booster Pack costumes: doa3-ayaa0", output)
+        self.assertFalse(any("import_doa3_costumes.py" in str(c) for c in orphan_call.call_args_list))
+
+        # An unreadable manifest is as lost as a missing one, with or without a receipt.
+        receipt.unlink()
+        partial_manifest.write_text("{broken")
+        result, output = self.run_main([], orphan_call)
+        self.assertIn("Skipped DOA3 Booster Pack costumes: doa3-ayaa0", output)
+        self.assertFalse(receipt.exists())
+
+        # An import that installed nothing leaves no receipt, and an empty one does not count.
+        partial_manifest.unlink()
+        orphan.unlink()
+        for _ in range(2):
+            result, output = self.run_main([], Mock(return_value=0))
+            self.assertIn("Importing DOA3 Booster Pack costumes", output)
+            self.assertFalse(receipt.exists())
+        receipt.write_text('{"complete": true, "manifests": []}\n')
+        result, output = self.run_main([], Mock(return_value=0))
+        self.assertIn("Importing DOA3 Booster Pack costumes", output)
+
+        # Case-insensitive disc file resolution finds differently-cased DOA2/datadvd.afs.
+        from disc_source import resolve_disc_file
+        with tempfile.TemporaryDirectory() as case_dir:
+            root = Path(case_dir)
+            (root / "doa2").mkdir()
+            target = root / "doa2" / "DATADVD.AFS"
+            target.write_bytes(b"AFS\0")
+            found = resolve_disc_file(root, "DOA2/datadvd.afs")
+            self.assertIsNotNone(found)
+            self.assertTrue(found.is_file())
+            self.assertEqual(found.read_bytes(), b"AFS\0")
+            self.assertIsNone(resolve_disc_file(root, "DOA2/missing.afs"))
+
+    def test_doa1u_costumes_import_once_and_warn_on_failure(self):
+        (self.root / "tools").mkdir()
+        (self.root / "tools" / "import_doa1_costumes.py").write_text("# stub\n")
+        (self.root / "private/play-disc/Doa1.xbe").write_bytes(b"XBEH")
+
+        call = Mock(return_value=2)
+        result, output = self.run_main([], call)
+        self.assertEqual(result, 0)
+        self.assertIn("Importing DOA1U costumes", output)
+        self.assertIn("import_doa1_costumes.py exited with 2; the game still plays", output)
+        self.assertIn([
+            str(self.root / "tools/import_doa1_costumes.py"),
+            "--disc", str(self.root / "private/play-disc"),
+            "--out", str(self.root / "mods"),
+        ], [called.args[0][1:] for called in call.call_args_list])
+
+        # An active import that found no free slots is retried.
+        manifest = self.root / "mods/doa1u-costumes/costumes/._doa1_manifest.json"
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"stems": {}}\n')
+        _result, output = self.run_main([], Mock(return_value=0))
+        self.assertIn("Importing DOA1U costumes", output)
+
+        # A mod folder the player disabled is not imported again.
+        (self.root / "mods/doa1u-costumes").rename(self.root / "mods/_doa1u-costumes")
+        _result, output = self.run_main([], Mock(return_value=0))
+        self.assertNotIn("DOA1U costumes", output)
 
 
 class ParallelLiftTests(unittest.TestCase):
@@ -690,8 +832,8 @@ class OptionalDiscBuildTests(unittest.TestCase):
         result, _output = self.run_main(["--doa3", str(doa3), "--doa4", str(doa4)], call)
         self.assertEqual(result, 0)
         commands = [called.args[0][1:] for called in call.call_args_list]
-        self.assertIn([str(self.root / "tools/import_soundtrack.py"), str(doa3.resolve())], commands)
-        self.assertIn([str(self.root / "tools/import_soundtrack.py"), str(doa4.resolve())], commands)
+        self.assertIn([str(self.root / "tools/import_soundtrack.py"), "--soundtrack-only", str(doa3.resolve())], commands)
+        self.assertIn([str(self.root / "tools/import_soundtrack.py"), "--soundtrack-only", str(doa4.resolve())], commands)
         self.assertIn([str(self.root / "tools/import_doa4_voices.py"), str(doa4.resolve())], commands)
 
     def test_failed_build_does_not_remember_discovered_discs(self):
@@ -722,12 +864,16 @@ class OptionalDiscBuildTests(unittest.TestCase):
         self.assertEqual(result, 0)
         commands = [called.args[0][1:] for called in call.call_args_list]
         importer = str(self.root / "tools/import_soundtrack.py")
-        self.assertEqual(commands, [[importer, str(doax.resolve())], [importer, str(doad.resolve())],
+        self.assertEqual(commands, [[importer, "--soundtrack-only", str(doax.resolve())],
+                                    [importer, "--soundtrack-only", str(doad.resolve())],
                                     [importer, "--level"]])
 
     def test_no_optional_discs_flag_skips_auto_search(self):
         iso = self.root / "disc2.iso"
         iso.write_bytes(b"synthetic")
+        # Unmarked, a source saved by an earlier build would be imported at the next game start.
+        settings = self.root / "private/launcher.json"
+        settings.write_text(json.dumps({"height": 720, "doa3_source": "doa3.iso"}), encoding="utf-8")
         call = Mock(return_value=0)
         with patch("build_game.ROOT", self.root), patch("build_game.build"), \
                 patch("build_game.plan_optional_discs") as plan_fn, \
@@ -736,6 +882,45 @@ class OptionalDiscBuildTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(main(), 0)
         plan_fn.assert_not_called()
+        self.assertEqual(json.loads(settings.read_text(encoding="utf-8")),
+                         {"height": 720, "doa3_source": "doa3.iso",
+                          **{f"{disc_id}_skipped": True for disc_id in ("doa3", "doa4", "doaxbv", "doad")}})
+
+    def test_a_build_that_did_not_ask_marks_no_disc_skipped(self):
+        iso = self.root / "disc2.iso"
+        iso.write_bytes(b"synthetic")
+
+        class Terminal(io.StringIO):
+            def isatty(self):
+                return True
+
+        for flags in (["--no-optional-discs", "--discs-not-asked"], ["--build-only"], ["--update"]):
+            with self.subTest(flags=flags), patch("build_game.ROOT", self.root), patch("build_game.build"), \
+                    patch("build_game.sys.argv", ["build_game.py", str(iso), *flags]), \
+                    patch("build_game.subprocess.call", return_value=0), \
+                    patch("build_game.sys.stdin", Terminal()), contextlib.redirect_stdout(Terminal()), \
+                    patch("build_game.mark_skipped_discs") as mark:
+                self.assertEqual(main(), 0)
+                mark.assert_not_called()
+
+    def test_update_does_not_rediscover_a_skipped_partially_imported_disc(self):
+        from test_optional_discs import make_doa3_iso
+        make_doa3_iso(self.root / "doa3.iso")
+        for album in ("doa1u", "doa2u-movies", "doa3"):
+            (self.root / "jukebox" / album).mkdir(exist_ok=True)
+            (self.root / "jukebox" / album / "tracks.txt").write_text("#title\tsynthetic\n")
+        (self.root / "tools").mkdir(exist_ok=True)
+        (self.root / "tools" / "import_doa3_costumes.py").write_text("# stub\n")
+        (self.root / "private" / "play-disc" / "DOA2.xbe").write_bytes(b"XBEH")
+        settings = self.root / "private/launcher.json"
+        for skipped in (False, True):
+            settings.write_text(json.dumps({"game_source": str(self.root / "disc2.iso"), "doa3_skipped": skipped}),
+                                encoding="utf-8")
+            (self.root / "disc2.iso").write_bytes(b"synthetic")
+            call = Mock(return_value=0)
+            self.assertEqual(self.run_main(["--update"], call)[0], 0)
+            imported = any("import_doa3_costumes.py" in " ".join(map(str, c.args[0])) for c in call.call_args_list)
+            self.assertEqual(imported, not skipped)
 
     def test_update_imports_missing_doa3_costumes_from_remembered_or_partial_disc(self):
         from test_optional_discs import make_doa3_iso, make_doa4_iso
@@ -808,11 +993,12 @@ class OptionalDiscBuildTests(unittest.TestCase):
 
         call = Mock(return_value=0)
         with patch("build_game.discover_discs", side_effect=AssertionError("should not need auto-search")), \
-                patch("optional_discs.discover_discs", side_effect=AssertionError("should not need auto-search")):
+                patch("optional_discs.discover_discs", side_effect=AssertionError("should not need auto-search")), \
+                patch("optional_discs._christie_current", return_value=True):
             result, _output = self.run_main(["--update"], call)
         self.assertEqual(result, 0)
         commands = [c.args[0][1:] for c in call.call_args_list]
-        self.assertIn([str(self.root / "tools/import_soundtrack.py"), str(doa3.resolve())], commands)
+        self.assertIn([str(self.root / "tools/import_soundtrack.py"), "--soundtrack-only", str(doa3.resolve())], commands)
         self.assertIn([
             str(self.root / "tools/import_doa3_costumes.py"),
             "--doa3", str(doa3.resolve()),
@@ -854,6 +1040,73 @@ class OptionalDiscBuildTests(unittest.TestCase):
         self.assertIn([str(self.root / "tools/import_doa4_voices.py"), str(doa4.resolve())], commands2)
         settings2 = json.loads(settings_path.read_text(encoding="utf-8"))
         self.assertTrue(settings2["hitVoices"])
+
+    def test_update_skips_remembered_usa_doa3_when_only_christie_missing_and_allows_jp_later(self):
+        import optional_discs
+        from test_optional_discs import fake_doa3_costume_import, make_doa3_iso
+
+        doa3_usa = self.root / "doa3_usa.iso"
+        doa3_jp = self.root / "doa3_jp.iso"
+        make_doa3_iso(doa3_usa)
+        make_doa3_iso(doa3_jp)
+        for album in ("doa1u", "doa2u-movies", "doa3"):
+            (self.root / "jukebox" / album).mkdir(exist_ok=True)
+            (self.root / "jukebox" / album / "tracks.txt").write_text("#title\tsynthetic\n")
+        (self.root / "tools").mkdir(exist_ok=True)
+        (self.root / "tools" / "import_christie.py").write_text("# stub\n")
+        (self.root / "tools" / "import_doa3_costumes.py").write_text("# stub\n")
+        (self.root / "private" / "play-disc" / "DOA2.xbe").write_bytes(b"XBEH")
+        fake_doa3_costume_import(["--out", str(self.root / "mods")])
+        (self.root / "private" / "launcher.json").write_text(
+            json.dumps({"doa3_source": str(doa3_usa)}) + "\n", encoding="utf-8"
+        )
+
+        eligible = {doa3_jp.resolve()}
+        with patch.object(optional_discs, "_doa3_supports_christie", side_effect=lambda p: Path(p).resolve() in eligible):
+            # 1. With OST + costumes present and only Christie missing, --update skips remembered USA 3.0 without scanning.
+            call = Mock(return_value=0)
+            with patch("build_game.discover_discs", side_effect=AssertionError("should not scan for remembered USA disc")):
+                result, output = self.run_main(["--update"], call)
+            self.assertEqual(result, 0)
+            commands = [c.args[0][1:] for c in call.call_args_list]
+            self.assertFalse(any("import_christie.py" in " ".join(cmd) for cmd in commands))
+            self.assertNotIn("Skipping playable Christie", output)
+
+            # 2. If DOA3 costumes need an upgrade too, --update still uses remembered USA 3.0 for costumes and skips Christie cleanly.
+            receipt = self.root / "mods" / optional_discs.DOA3_COSTUMES_RECEIPT
+            receipt.write_text(json.dumps({"layout": 1}) + "\n", encoding="utf-8")
+            call2 = Mock(side_effect=lambda cmd: fake_doa3_costume_import(cmd) if cmd[1].endswith("import_doa3_costumes.py") else 0)
+            result2, output2 = self.run_main(["--update"], call2)
+            self.assertEqual(result2, 0)
+            commands2 = [c.args[0][1:] for c in call2.call_args_list]
+            self.assertFalse(any("import_christie.py" in " ".join(cmd) for cmd in commands2))
+            self.assertTrue(any("import_doa3_costumes.py" in " ".join(cmd) for cmd in commands2))
+            self.assertIn("Skipping playable Christie", output2)
+            self.assertIn("Japan (3.1) or Europe (3.2)", output2)
+
+            # 3. Supplying a Japan/Europe DOA3 disc later imports Christie and upgrades remembered doa3_source.
+            call3 = Mock(return_value=0)
+            result3, _output3 = self.run_main(["--update", "--doa3", str(doa3_jp)], call3)
+            self.assertEqual(result3, 0)
+            commands3 = [c.args[0][1:] for c in call3.call_args_list]
+            self.assertIn([
+                str(self.root / "tools/import_christie.py"),
+                str(doa3_jp.resolve()),
+                "--disc", str(self.root / "private/play-disc"),
+            ], commands3)
+            saved = json.loads((self.root / "private" / "launcher.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["doa3_source"], str(doa3_jp.resolve()))
+
+            # 4. Legacy partial DOA3 install without doa3_source only auto-selects Christie-capable DOA3 discs when only Christie is missing.
+            (self.root / "private" / "launcher.json").write_text("{}\n", encoding="utf-8")
+            call4 = Mock(return_value=0)
+            with patch("build_game.discover_discs", return_value={"doa3": doa3_usa.resolve()}) as disc_search:
+                result4, _output4 = self.run_main(["--update"], call4)
+            self.assertEqual(result4, 0)
+            disc_search.assert_called_once()
+            self.assertTrue(disc_search.call_args.kwargs.get("doa3_require_christie"))
+            commands4 = [c.args[0][1:] for c in call4.call_args_list]
+            self.assertFalse(any("import_christie.py" in " ".join(cmd) for cmd in commands4))
 
 
 class Doa1uBuildTests(unittest.TestCase):
@@ -909,7 +1162,7 @@ class Doa1uBuildTests(unittest.TestCase):
                     output = io.StringIO()
                     with patch("build_game.sys.argv", ["build_game.py", *argv]), contextlib.redirect_stdout(output):
                         self.assertEqual(main(), 0)
-                    # The launchers read this from the last line of the log.
+                    # The launchers look for this line in the log.
                     self.assertEqual(output.getvalue().endswith("Built without DOA1 Ultimate\n"), skipped)
                     self.assertEqual(run_build.call_args.kwargs["doa2u"], expected_doa2u)
                     self.assertEqual(run_build.call_args.kwargs["doa1u"], expected_doa1u)
@@ -932,121 +1185,6 @@ class Doa1uBuildTests(unittest.TestCase):
             target = json.loads((root / "private/target.json").read_text())
             self.assertNotIn("doa1u_xbe_path", target)
             self.assertNotIn("doa1u_xbe_sha256", target)
-
-    def test_update_build_reaches_doa1u_and_survives_its_failure(self):
-        import subprocess
-        for failure in (None, "folder", "lift", "compile"):
-            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as folder:
-                root = Path(folder)
-                disc = root / "private/play-disc"
-                disc.mkdir(parents=True)
-                (disc / "DOA2.xbe").write_bytes(b"doa2-game")
-                (disc / "Doa1.xbe").write_bytes(b"doa1-game")
-                doa2_hash = sha256(disc / "DOA2.xbe")
-                doa1_hash = sha256(disc / "Doa1.xbe")
-                # Simulate an existing DOA2U-only install before DOA1U existed.
-                (root / "private/target.json").write_text(json.dumps(dict(
-                    xbe_path="private/play-disc/DOA2.xbe",
-                    xbe_sha256=doa2_hash,
-                )), encoding="utf-8")
-                (root / "VERSION").write_text("0.9.0\n", encoding="utf-8")
-                (root / "private/program").mkdir(parents=True)
-                (root / "private/program/receipt.json").write_text(json.dumps(dict(version="0.8.0")), encoding="utf-8")
-                for sub in ("tools/doa2u/functions", "tools/doa1u/functions"):
-                    (root / sub).mkdir(parents=True)
-                    (root / sub / "00.json").write_text("[]", encoding="utf-8")
-
-                build_dir = root / "build/recomp-program"
-                build_dir.mkdir(parents=True)
-                for name in ("recomp_program_runner", "recomp_doa1u_runner"):
-                    (build_dir / name).write_bytes(name.encode())
-                doa1_receipt_path = root / "private/program-doa1u/receipt.json"
-                if failure == "folder":
-                    doa1_receipt_path.parent.write_bytes(b"a file where the folder goes")
-
-                cmake_calls = []
-
-                class FakeProgress:
-                    def __init__(self, plan):
-                        self.plan = plan
-                        self.finished = 0
-
-                    def run(self, args, log_path, cwd=None):
-                        if any("lift_parallel.py" in str(a) for a in args):
-                            xbe_arg = Path(args[3])
-                            if failure == "lift" and xbe_arg.name == "Doa1.xbe":
-                                raise subprocess.CalledProcessError(1, args)
-                            gen_dir = Path(args[args.index("--gen-dir") + 1])
-                            gen_dir.mkdir(parents=True, exist_ok=True)
-                            (gen_dir / "recomp_0000.c").write_text("void f(void) {}\n", encoding="utf-8")
-                            (gen_dir / "recomp_dispatch.c").write_text("/* d */\n", encoding="utf-8")
-                            (gen_dir / "recomp_funcs.h").write_text("void f(void);\n", encoding="utf-8")
-                        elif args and args[0] == "cmake":
-                            cmake_calls.append([str(a) for a in args])
-                            if failure == "compile" and "recomp_doa1u_runner" in args:
-                                raise subprocess.CalledProcessError(1, args)
-                        self.finished += 1
-
-                capstone = types.SimpleNamespace(__version__=CAPSTONE)
-                pil = types.SimpleNamespace()
-                with patch("build_game.ROOT", root), patch("build_game.sys.platform", "darwin"), \
-                        patch("build_game.runner_path",
-                              side_effect=lambda r=None, vulkan=False, game="doa2u": runner_path(root, vulkan=vulkan, game=game)), \
-                        patch("build_game.installed_version",
-                              side_effect=lambda r=None: root.joinpath("VERSION").read_text(encoding="utf-8").strip()), \
-                        patch("build_game.FUNCTIONS", root / "tools/doa2u/functions"), \
-                        patch("build_game.DOA1U_FUNCTIONS", root / "tools/doa1u/functions"), \
-                        patch("build_game.XBE_SHA256", doa2_hash), \
-                        patch("build_game.DOA1U_XBE_SHA256S", frozenset({doa1_hash})), \
-                        patch("build_game.shutil.which", return_value="/usr/bin/tool"), \
-                        patch("build_game.Progress", FakeProgress), \
-                        patch("build_game.lifter_revision", return_value="a" * 40), \
-                        patch("build_game.program_manifest", return_value=("0" * 64, 0)), \
-                        patch("build_game.PROGRAM_SHA256", "0" * 64), \
-                        patch("build_game.precompile_shaders"), \
-                        patch("build_game.prefetch_cmake_downloads"), \
-                        patch.dict("sys.modules", {"capstone": capstone, "PIL": pil}):
-                    output = io.StringIO()
-                    with contextlib.redirect_stdout(output):
-                        built = build(update=True)
-                    self.assertEqual(built, {"doa2u"} if failure else {"doa2u", "doa1u"})
-                    doa2_receipt = json.loads((root / "private/program/receipt.json").read_text(encoding="utf-8"))
-                    self.assertEqual(doa2_receipt["version"], "0.9.0")
-                    self.assertEqual(doa2_receipt["runner_sha256"], sha256(build_dir / "recomp_program_runner"))
-                    configure_cmd, doa2_build_cmd = cmake_calls[0], cmake_calls[1]
-                    self.assertIn("recomp_program_runner", doa2_build_cmd)
-                    self.assertNotIn("recomp_doa1u_runner", doa2_build_cmd)
-                    if failure is None:
-                        self.assertIn("recomp_doa1u_runner", cmake_calls[2])
-                        doa1_receipt = json.loads(doa1_receipt_path.read_text(encoding="utf-8"))
-                        self.assertEqual(doa1_receipt["version"], "0.9.0")
-                        # A damaged Doa1.xbe is given as the reason, not reported as a missing one.
-                        target = json.loads((root / "private/target.json").read_text(encoding="utf-8"))
-                        (root / "private/target.json").write_text(json.dumps(dict(
-                            target, doa1u_xbe_path="private/play-disc/Doa1.xbe", doa1u_xbe_sha256="stale")),
-                            encoding="utf-8")
-                        with contextlib.redirect_stdout(output):
-                            self.assertEqual(build(update=True), {"doa2u"})
-                        self.assertIn("skipped (Selected executable differs", output.getvalue())
-                        (root / "private/target.json").write_text(json.dumps(target), encoding="utf-8")
-                        # --build-only reports generated sources it rejects.
-                        doa1_receipt_path.write_text(json.dumps(dict(recipe={})), encoding="utf-8")
-                        with self.assertRaises(ValueError):
-                            build(build_only=True)
-                        continue
-                    self.assertIn("Warning: Dead or Alive 1 Ultimate", output.getvalue())
-                    if failure == "compile":
-                        self.assertNotIn("runner_sha256", doa1_receipt_path.read_text(encoding="utf-8"))
-                    else:
-                        self.assertIn("-URECOMP_DOA1U_*", configure_cmd)
-                        self.assertEqual(len(cmake_calls), 2)
-                        self.assertFalse(doa1_receipt_path.exists())
-                    # A run for DOA1U alone, or for one step, still reports the failure.
-                    with contextlib.redirect_stdout(io.StringIO()):
-                        with self.assertRaises((OSError, subprocess.CalledProcessError)):
-                            build(doa2u=False)
-                        with self.assertRaises((OSError, subprocess.CalledProcessError)):
-                            build(build_only=failure == "compile", lift_only=failure != "compile")
 
 
 if __name__ == "__main__":

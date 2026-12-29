@@ -8,9 +8,12 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #include <direct.h>
 #define make_dir(p) _mkdir(p)
 #else
+#include <pthread.h>
 #include <sys/stat.h>
 #define make_dir(p) mkdir(p, 0755)
 #endif
@@ -123,6 +126,37 @@ static void build_and_check(const char *disc_path, const Buf *r)
     recomp_suit_disc_close(disc);
 }
 
+/* The game and the costume pictures build suits at the same time, each with
+   its own disc handle. */
+static void build_often(const char *disc_path, const Buf *r)
+{
+    for (int i = 0; i < 300; ++i) build_and_check(disc_path, r);
+}
+
+static const Buf *side_recipe;
+#ifdef _WIN32
+static DWORD WINAPI build_beside(void *path) { build_often(path, side_recipe); return 0; }
+#else
+static void *build_beside(void *path) { build_often(path, side_recipe); return NULL; }
+#endif
+
+static void check_two_threads(const char *disc_path, const Buf *r)
+{
+    side_recipe = r;
+#ifdef _WIN32
+    HANDLE thread = CreateThread(NULL, 0, build_beside, (void *)disc_path, 0, NULL);
+    CHECK(thread != NULL);
+    build_often(disc_path, r);
+    if (thread) { WaitForSingleObject(thread, INFINITE); CloseHandle(thread); }
+#else
+    pthread_t thread;
+    const int started = pthread_create(&thread, NULL, build_beside, (void *)disc_path);
+    CHECK(started == 0);
+    build_often(disc_path, r);
+    if (started == 0) pthread_join(thread, NULL);
+#endif
+}
+
 /* One XYZ part of 2 vertices copied from hdd entry 0 with `stride`, under
    `mirrors` mirror steps. */
 static Buf one_part(unsigned stride, unsigned mirrors)
@@ -183,6 +217,56 @@ static void check_rejected(const char *disc_path)
     recomp_suit_disc_close(disc);
 }
 
+static void check_soft_capture_residual(const char *disc_path)
+{
+    RecompSuitDisc *disc = recomp_suit_disc_open(disc_path);
+    CHECK(disc != NULL);
+    if (!disc) return;
+    /* Three single-part recipes reading the same type-0 record (v1=(1,0,0)):
+       0: soft part with near-identity residual A -> A ignored, v1 stays (1,0,0).
+       1: soft part with large placement A (t=(0,0.07,0.12)) -> A applied.
+       2: rigid part with the same near-identity A -> A applied. */
+    const unsigned flags[3] = {0x16u, 0x16u, 0x12u};
+    const float mats[3][16] = {
+        {0.995f,0.006f,-0.01f,0, 0,0.995f,0.006f,0, 0,-0.01f,1.002f,0, 0,0,-0.0005f,1},
+        {1,0,0,0,                0,1,0,0,           0,0,1,0,           0,0.07f,0.12f,1},
+        {0.995f,0.006f,-0.01f,0, 0,0.995f,0.006f,0, 0,-0.01f,1.002f,0, 0,0,-0.0005f,1},
+    };
+    const float expect_x[3] = {1.0f, 1.0f, 0.995f};
+    const float expect_y[3] = {0.0f, 0.07f, 0.006f};
+    const float expect_z[3] = {0.0f, 0.12f, -0.0105f};
+    for (int k = 0; k < 3; ++k) {
+        Buf rec = {0};
+        put(&rec, "DXR1", 4); u32(&rec, 1); u32(&rec, 4); put(&rec, "HEAD", 4); u32(&rec, 0); u32(&rec, 1);
+        u32(&rec, 32); u32(&rec, 0x112); u32(&rec, 4); u32(&rec, 2); u32(&rec, (unsigned)-1); u32(&rec, flags[k]); u32(&rec, 1);
+        u32(&rec, 0); identity(&rec);
+        u32(&rec, 0); for (int i = 0; i < 17; ++i) f32(&rec, 0); u32(&rec, 0); u32(&rec, 0); u32(&rec, 0);
+        if (flags[k] & 4u) {
+            for (int i = 0; i < 16; ++i) f32(&rec, 0.0f);
+            for (int i = 0; i < 2; ++i) f32(&rec, 0.5f);
+        }
+        u32(&rec, 0);
+        loc(&rec, 1, 0, 96); u32(&rec, 6);
+        unsigned char k2[4] = {2}; put(&rec, k2, 4); loc(&rec, 1, 0, 0); u32(&rec, 0); u32(&rec, 3); u32(&rec, 1);
+        put(&rec, mats[k], sizeof mats[k]);
+        u32(&rec, 32); u32(&rec, 0x112); u32(&rec, 0);
+        u32(&rec, 2); u32(&rec, 0); u32(&rec, 1);
+        unsigned char *img = NULL; size_t n = 0;
+        CHECK(recomp_suit_recipe_build(rec.p, rec.n, disc, &img, &n));
+        if (img) {
+            const size_t soft_bytes = (flags[k] & 4u) ? (64u + 2u * 4u) : 0u;
+            const size_t at = 4 + 32 + 68 + 72 + 12 + soft_bytes + 32;
+            float v1[8]; memcpy(v1, img + at, sizeof v1);
+            CHECK(fabsf(v1[0] - expect_x[k]) < 1e-5f);
+            CHECK(fabsf(v1[1] - expect_y[k]) < 1e-5f);
+            CHECK(fabsf(v1[2] - expect_z[k]) < 1e-5f);
+            free(img);
+        }
+        free(rec.p);
+    }
+    recomp_suit_disc_close(disc);
+}
+
 int main(void)
 {
     const char *dir = "suit_recipe_test_disc";
@@ -192,6 +276,8 @@ int main(void)
     write_file("suit_recipe_test_disc/datadvd.afs", &dvd);
     build_and_check(dir, &r);
     check_rejected(dir);
+    check_two_threads(dir, &r);
+    check_soft_capture_residual(dir);
 
     /* The same archives in a minimal XDVDFS image: root directory at sector 33. */
     Buf iso = {0};
@@ -243,8 +329,48 @@ int main(void)
         CHECK(recomp_suit_pack_recipe(pack, 0, &got, &n) && n == r.n && memcmp(got, r.p, n) == 0);
         free(got);
         CHECK(!recomp_suit_pack_recipe(pack, 1, &got, &n));
+        CHECK(!recomp_suit_pack_refit_sources(pack, 0, NULL, NULL));
         recomp_suit_pack_close(pack);
     }
+
+    /* Multi-girl pack expands girl-exclusive suits across every other girl in suit-ID order. */
+    Buf pk2 = {0};
+    put(&pk2, "DXP1", 4); u32(&pk2, 1); u32(&pk2, 2); u32(&pk2, 4); u32(&pk2, 1); u32(&pk2, 4);
+    char g0[16] = "kasumi", g1[16] = "christie";
+    put(&pk2, g0, 16); f32(&pk2, 6.75f); f32(&pk2, 1.75f);
+    put(&pk2, g1, 16); f32(&pk2, 7.0f);  f32(&pk2, 2.0f);
+    char s40[48] = "Tulip", s47[48] = "Gentian", s299[48] = "Diamond";
+    u32(&pk2, 0); u32(&pk2, 40);  put(&pk2, s40, 48);  u32(&pk2, 0); u32(&pk2, 1);
+    u32(&pk2, 0); u32(&pk2, 47);  put(&pk2, s47, 48);  u32(&pk2, 1); u32(&pk2, 1);
+    u32(&pk2, 1); u32(&pk2, 40);  put(&pk2, s40, 48);  u32(&pk2, 2); u32(&pk2, 1);
+    u32(&pk2, 1); u32(&pk2, 299); put(&pk2, s299, 48); u32(&pk2, 3); u32(&pk2, 1);
+    u32(&pk2, 0); u32(&pk2, 0); u32(&pk2, 0); u32(&pk2, 0);
+    u32(&pk2, 0); u32(&pk2, (unsigned)r.n);
+    put(&pk2, r.p, r.n);
+    write_file("suit_recipe_test_excl.pack", &pk2);
+    RecompSuitPack *pack2 = recomp_suit_pack_open("suit_recipe_test_excl.pack");
+    CHECK(pack2 && recomp_suit_pack_suit_count(pack2) == 6u);
+    if (pack2 && recomp_suit_pack_suit_count(pack2) == 6u) {
+        /* Kasumi: 40 (native), 47 (native), 299 (refit from Christie);
+           Christie: 40 (native), 47 (refit from Kasumi), 299 (native). */
+        CHECK(recomp_suit_pack_suit(pack2, 0)->girl == 0u && recomp_suit_pack_suit(pack2, 0)->suit == 40u);
+        CHECK(recomp_suit_pack_suit(pack2, 1)->girl == 0u && recomp_suit_pack_suit(pack2, 1)->suit == 47u);
+        CHECK(recomp_suit_pack_suit(pack2, 2)->girl == 0u && recomp_suit_pack_suit(pack2, 2)->suit == 299u);
+        CHECK(recomp_suit_pack_suit(pack2, 3)->girl == 1u && recomp_suit_pack_suit(pack2, 3)->suit == 40u);
+        CHECK(recomp_suit_pack_suit(pack2, 4)->girl == 1u && recomp_suit_pack_suit(pack2, 4)->suit == 47u);
+        CHECK(recomp_suit_pack_suit(pack2, 5)->girl == 1u && recomp_suit_pack_suit(pack2, 5)->suit == 299u);
+        uint32_t bsrc = 99u, ssrc = 99u;
+        CHECK(!recomp_suit_pack_refit_sources(pack2, 0u, &bsrc, &ssrc));
+        CHECK(!recomp_suit_pack_refit_sources(pack2, 1u, &bsrc, &ssrc));
+        CHECK(recomp_suit_pack_refit_sources(pack2, 2u, &bsrc, &ssrc) && bsrc == 0u && ssrc == 5u);
+        CHECK(recomp_suit_pack_refit_sources(pack2, 4u, &bsrc, &ssrc) && bsrc == 3u && ssrc == 1u);
+        unsigned char *got = NULL; size_t n = 0;
+        CHECK(!recomp_suit_pack_recipe(pack2, 2u, &got, &n));
+        CHECK(recomp_suit_pack_recipe(pack2, 5u, &got, &n) && n == r.n);
+        free(got);
+        recomp_suit_pack_close(pack2);
+    }
+    free(pk2.p);
 
     /* DOAXBV suit ID -> original character boundaries (never guessed outside 1..328). */
     CHECK(recomp_suit_origin(0u) == -1 && recomp_suit_origin(329u) == -1);

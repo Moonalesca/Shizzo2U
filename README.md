@@ -38,7 +38,7 @@ at 60 fps, but at up to 4K, in widescreen, and with a few extras.
 - **Up to 4K and widescreen**, including 21:9 and 32:9 ultrawide, with
   anti-aliasing and sharpening.
 - **Online play** through the game's own Xbox Live menus, with rollback
-  netcode in **DOA2 Ultimate**. See [Xbox Live](docs/xbox-live.md).
+  netcode. See [Xbox Live](docs/xbox-live.md).
 - **Any controller**: Xbox, PlayStation and others, or the keyboard. Rebind
   buttons from the game's Options menu.
 - **Everything unlocked** from the start, or earn it yourself if you prefer.
@@ -51,7 +51,11 @@ at 60 fps, but at up to 4K, in widescreen, and with a few extras.
   [DOAXBV swimsuits](docs/doaxbv-swimsuits.md).
 - **Extras**: a dynamic KO replay, combo damage and stun readouts, life bar
   colours, a free camera for screenshots.
-- **Mods and texture packs**: drop files in a folder, no rebuild needed.
+- **Mods and texture packs**: drop files in a folder, no rebuild needed. See
+  [how to use mods](docs/features.md#mods-custom-textures-and-prompts).
+  Moveset mods work too: put the `.bin` and `.mot` files together in
+  `mods/<mod>/DOA2/datahdd.afs/`, under their original names. Files left loose
+  in `mods/<mod>/` are ignored.
 - **Steam Deck** support.
 
 The full list, with every option explained, is in
@@ -59,19 +63,25 @@ The full list, with every option explained, is in
 
 ## How to play
 
-You need **Windows 10/11 (64-bit)**, about **6 GB** free, an internet
-connection for the first setup, and your **Disc 2 ISO**. On macOS, Linux or
-Steam Deck, follow [building on macOS and Linux](docs/building.md) instead.
+You need **Windows 10/11 (64-bit)**, **macOS**, or **Linux / Steam Deck**, about
+**6 GB** free, an internet connection for the first setup, and your **Disc 2 ISO**.
 
-1. Download the ZIP from the
+1. Download your platform's ZIP (`DOA2U-<version>.zip`, `-macOS.zip`, or `-Linux.zip`) from the
    [latest release](https://github.com/NoRain211/Shizzo2U/releases/latest) and
    extract it to a short path, such as `C:\Shizzo2U`.
-2. Open `Launcher.exe` and drag your ISO onto it. Setup takes about 10
-   minutes, builds both **DOA2 Ultimate** and **DOA1 Ultimate** from the same
-   disc, and needs nothing else installed. If your disc has no **DOA1 Ultimate**
-   or it cannot be built, setup says so and still builds **DOA2 Ultimate**.
+2. On Windows, open `Launcher.exe` and drag your ISO onto it. Setup takes about 10
+   minutes, builds both **DOA2 Ultimate** and **DOA1 Ultimate** from the same disc, and
+   needs nothing else installed. If your disc has no **DOA1 Ultimate** or it cannot be
+   built, setup says so and still builds **DOA2 Ultimate**. On macOS, Linux, or Steam Deck, install
+   the prerequisites in [building on macOS and Linux](docs/building.md) (or the ZIP's
+   `README.txt`) and run `./launcher.sh` or `./build_game.sh`.
 3. Choose **DOA2 Ultimate** or **DOA1 Ultimate** in **Title** on the **GAME**
    page, pick your settings, and press **Start Game**.
+
+> [!NOTE]
+> For **online matchmaking across platforms**, download the release ZIP rather than
+> cloning `main`. Matchmaking only pairs players with the same build and mod set
+> (including the DOA3 Booster Pack costumes imported during setup).
 
 After that, `DOA2U.exe` starts the last chosen game straight away with your settings.
 Press **F11** for fullscreen. Offline, hold **Back** for two seconds to quit.

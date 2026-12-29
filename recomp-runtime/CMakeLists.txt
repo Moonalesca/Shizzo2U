@@ -490,7 +490,11 @@ add_test(NAME recomp-runtime-models COMMAND recomp_model_test)
 
 add_executable(recomp_manual_test program_manual.c program_manual_test.c)
 add_test(NAME recomp-runtime-unbound-lookups COMMAND recomp_manual_test)
-add_executable(recomp_doa1u_manual_test doa1u_manual.c doa1u_sdk_config.c xdk5849_config.c doa1u_manual_test.c)
+add_executable(recomp_doa1u_manual_test doa1u_manual.c doa1u_sdk_config.c xdk5849_config.c
+    live_xapi.c live_xapi_stats.c live_backend.c netplay_names.c doa1u_manual_test.c)
+if(WIN32)
+    target_link_libraries(recomp_doa1u_manual_test PRIVATE bcrypt)
+endif()
 add_test(NAME recomp-runtime-doa1u-manual COMMAND recomp_doa1u_manual_test)
 set(RECOMP_GAME_DECOMP_SOURCES
     game_decomp.c
@@ -532,7 +536,7 @@ add_test(NAME recomp-runtime-game-render-decomp COMMAND recomp_game_render_decom
 # WP1 Guest Xbox Live API: the guest's XOnline/XNet thunks over
 # RecompLiveBackend (live_backend.h), plus the in-memory backend for tests.
 add_executable(recomp_live_xapi_test live_xapi.c live_xapi_stats.c live_backend.c live_backend_local.c
-    live_xapi_test.c)
+    netplay_names.c xdk5849_config.c live_xapi_test.c)
 add_test(NAME recomp-runtime-live-xapi COMMAND recomp_live_xapi_test)
 if(WIN32)
     # XNetRandom asks BCryptGenRandom for OS entropy, as live_identity.c does.
@@ -542,13 +546,23 @@ endif()
 # program_manual.c binds the Live guest API first, so the unbound-lookup test
 # links the same sources; its stubs for the kernel host's pool allocator and the
 # transport, rollback and TV seams live in program_manual_test.c.
-target_sources(recomp_manual_test PRIVATE live_xapi.c live_xapi_stats.c live_backend.c)
+target_sources(recomp_manual_test PRIVATE live_xapi.c live_xapi_stats.c live_backend.c netplay_names.c xdk5849_config.c)
 
 add_executable(recomp_d3d8_adapter_test d3d8_adapter.c d3d8_adapter_test.c xapi_clock.cpp xdk5849_config.c
     d3d_device_model.c d3d_frame_model.c d3d_tile_model.c d3d_vertex_shader_model.c d3d_card_model.c)
 add_test(NAME recomp-runtime-d3d8-adapter COMMAND recomp_d3d8_adapter_test)
-add_executable(recomp_stage_select_test stage_select.c stage_select_test.c)
+add_executable(recomp_stage_select_test stage_select.c stage_select_voronoi.c overlay_stage_select.c stage_select_test.c)
+if(NOT MSVC)
+    target_link_libraries(recomp_stage_select_test PRIVATE m)
+endif()
 add_test(NAME recomp-runtime-stage-select COMMAND recomp_stage_select_test)
+add_executable(recomp_stage_select_voronoi_test stage_select_voronoi.c stage_select_voronoi_test.c)
+if(NOT MSVC)
+    target_link_libraries(recomp_stage_select_voronoi_test PRIVATE m)
+endif()
+add_test(NAME recomp-runtime-stage-select-voronoi COMMAND recomp_stage_select_voronoi_test)
+add_executable(recomp_stage_select_atlas_test stage_select_atlas.cpp stage_select_atlas_test.cpp)
+add_test(NAME recomp-runtime-stage-select-atlas COMMAND recomp_stage_select_atlas_test)
 add_executable(recomp_tag_stage_test tag_stage.c tag_stage_test.c)
 add_test(NAME recomp-runtime-tag-stage COMMAND recomp_tag_stage_test)
 add_executable(recomp_stage_variant_hud_test stage_variant_hud.c overlay_hud.c stage_variant_hud_test.c)
@@ -600,8 +614,15 @@ if(UNIX)
     target_link_libraries(recomp_multi_cloth_test PRIVATE m)
 endif()
 add_test(NAME recomp-runtime-multi-cloth COMMAND recomp_multi_cloth_test)
+add_executable(recomp_fighter_props_test fighter_props.c fighter_props_test.c)
+if(UNIX)
+    target_link_libraries(recomp_fighter_props_test PRIVATE m)
+endif()
+add_test(NAME recomp-runtime-fighter-props COMMAND recomp_fighter_props_test)
 add_executable(recomp_suit_recipe_test suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c suit_recipe_test.c)
 add_test(NAME recomp-runtime-suit-recipe COMMAND recomp_suit_recipe_test)
+add_executable(recomp_suit_refit_test suit_refit.c costume_asset.c costume_pose.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c d3d_draw_model.c suit_refit_test.c)
+add_test(NAME recomp-runtime-suit-refit COMMAND recomp_suit_refit_test)
 add_executable(recomp_suit_joints_test suit_joints.c body_joints.c suit_joints_test.c)
 add_test(NAME recomp-runtime-suit-joints COMMAND recomp_suit_joints_test)
 add_executable(recomp_suit_skirt_test suit_skirt.c suit_skirt_test.c)
@@ -615,7 +636,7 @@ add_test(NAME recomp-runtime-costume-pose COMMAND recomp_costume_pose_test)
 add_executable(recomp_costume_inject_test costume_inject.c d3d_draw_model.c costume_inject_test.c)
 add_test(NAME recomp-runtime-costume-inject COMMAND recomp_costume_inject_test)
 if(NOT MSVC)
-    foreach(_suit_test recomp_suit_recipe_test recomp_suit_joints_test recomp_suit_skirt_test recomp_suit_chain_test recomp_costume_pose_test recomp_costume_inject_test)
+    foreach(_suit_test recomp_suit_recipe_test recomp_suit_refit_test recomp_suit_joints_test recomp_suit_skirt_test recomp_suit_chain_test recomp_costume_pose_test recomp_costume_inject_test)
         target_link_libraries(${_suit_test} PRIVATE m)
     endforeach()
 endif()
@@ -747,14 +768,16 @@ add_executable(recomp_input_adapter_test input_adapter.c input_model.c input_ada
 add_test(NAME recomp-runtime-input-adapter COMMAND recomp_input_adapter_test)
 
 add_executable(recomp_voice_adapter_test input_adapter.c input_model.c xdk5849_config.c
-    xmo_queue.c xvoice_adapter.c dsound_stream_adapter.c voice_adapter_test.c)
+    doa1u_sdk_config.c xmo_queue.c xvoice_adapter.c xvoice_menu_doa2u.c dsound_stream_adapter.c
+    voice_adapter_test.c)
 add_test(NAME recomp-runtime-voice-adapter COMMAND recomp_voice_adapter_test)
 
 # The Voice Mask vocoder, and the Opus voice engine against a scripted guest,
 # transport and microphone. The second run is RECOMP_VOICE_CODEC=xhv.
 add_executable(recomp_voice_mask_test voice_mask_dsp.c voice_mask_test.c)
 add_test(NAME recomp-runtime-voice-mask COMMAND recomp_voice_mask_test)
-add_executable(recomp_live_voice_test live_voice.c voice_mask_dsp.c live_voice_test.c)
+add_executable(recomp_live_voice_test live_voice.c voice_mask_dsp.c xdk5849_config.c
+    doa1u_sdk_config.c live_voice_test.c)
 target_link_libraries(recomp_live_voice_test PRIVATE opus)
 add_test(NAME recomp-runtime-live-voice COMMAND recomp_live_voice_test)
 set_tests_properties(recomp-runtime-live-voice PROPERTIES ENVIRONMENT "RECOMP_VOICE_VOLUME=50")
@@ -856,7 +879,8 @@ add_executable(recomp_d3d_motion_test d3d_motion_test.cpp)
 add_test(NAME recomp-runtime-d3d-motion COMMAND recomp_d3d_motion_test)
 add_executable(recomp_xapi_clock_test xapi_clock.cpp xapi_clock_test.cpp)
 add_test(NAME recomp-runtime-xapi-clock COMMAND recomp_xapi_clock_test)
-add_executable(recomp_synctest_test synctest.c synctest_modules.c guest_snapshot.c synctest_test.c)
+add_executable(recomp_synctest_test synctest.c synctest_modules.c synctest_modules_doa2u.c
+    game_rollback_config.c guest_snapshot.c synctest_test.c)
 add_test(NAME recomp-runtime-synctest COMMAND recomp_synctest_test)
 add_executable(recomp_rollback_test rollback.c rollback_test.c)
 add_test(NAME recomp-runtime-rollback COMMAND recomp_rollback_test)
@@ -871,12 +895,20 @@ add_test(NAME recomp-runtime-netplay-profile COMMAND recomp_netplay_profile_test
 
 # Native Xbox Live's transport: the game's socket, the matchmaker and every
 # peer share one socket, and a bound rollback session rides the same route.
-add_executable(recomp_live_transport_test netplay.c rollback.c live_transport.c live_game_datagram.c
+add_executable(recomp_live_transport_test netplay.c netplay_names.c rollback.c live_transport.c live_portmap.c
+    live_portmap_net.c live_portmap_upnp.c live_game_datagram.c xdk5849_config.c doa1u_sdk_config.c
     live_transport_test.c)
 if(WIN32)
-    target_link_libraries(recomp_live_transport_test PRIVATE ws2_32 bcrypt)
+    target_link_libraries(recomp_live_transport_test PRIVATE ws2_32 bcrypt iphlpapi)
 endif()
 add_test(NAME recomp-runtime-live-transport COMMAND recomp_live_transport_test)
+
+# Automatic UDP port mapping (PCP -> NAT-PMP -> UPnP IGD) over loopback stubs.
+add_executable(recomp_live_portmap_test live_portmap.c live_portmap_net.c live_portmap_upnp.c live_portmap_test.c)
+if(WIN32)
+    target_link_libraries(recomp_live_portmap_test PRIVATE ws2_32 bcrypt iphlpapi)
+endif()
+add_test(NAME recomp-runtime-live-portmap COMMAND recomp_live_portmap_test)
 
 # Ed25519 and SHA-512 against RFC 8032's vectors, which the Live identity signs with.
 add_executable(recomp_ed25519_test ed25519.c ed25519_test.c)
@@ -907,31 +939,43 @@ add_test(NAME recomp-runtime-live-client COMMAND recomp_live_client_test
 # WP4, rollback for Live fights: the stop bit, the fight-only hash ranges, the
 # player index and the fight hooks, over fake guest pages. netplay_session.cpp
 # and the game's own bodies are stubbed inside the test.
-add_executable(recomp_live_fight_test live_fight_rules.c live_fight.c game_state.c guest_snapshot.c live_fight_test.c)
+add_executable(recomp_live_fight_test live_fight_rules.c live_fight.c game_state.c game_rollback_config.c guest_snapshot.c live_fight_test.c)
 add_test(NAME recomp-runtime-live-fight COMMAND recomp_live_fight_test)
 
+add_executable(recomp_doa1u_live_fight_test live_fight_rules.c doa1u_live_fight.c game_state.c
+    game_rollback_config.c doa1u_rollback_config.c guest_snapshot.c doa1u_live_fight_test.c)
+add_test(NAME recomp-runtime-doa1u-live-fight COMMAND recomp_doa1u_live_fight_test)
+
 add_executable(recomp_netplay_desync_dump_test netplay_desync_dump.cpp guest_snapshot.c live_fight_rules.c
-    netplay_desync_dump_test.cpp)
+    game_rollback_config.c netplay_desync_dump_test.cpp)
 add_test(NAME recomp-runtime-netplay-desync-dump COMMAND recomp_netplay_desync_dump_test)
+
+# Which costumes and which Christie two Live players share, over a faked other runner.
+add_executable(recomp_live_costumes_test live_costumes.c live_costumes_test.c)
+add_test(NAME recomp-runtime-live-costumes COMMAND recomp_live_costumes_test)
 
 # DOA TV: slotless public lobby spectating, shadow-host datagrams, waitlist and publisher gating.
 add_executable(recomp_live_tv_test live_tv.c live_tv_input.c live_tv_shadow.c live_game_datagram.c live_backend.c
-    game_state.c overlay_text.c live_tv_test.c)
+    netplay_names.c xdk5849_config.c game_state.c game_rollback_config.c overlay_text.c live_tv_test.c)
 add_test(NAME recomp-runtime-live-tv COMMAND recomp_live_tv_test)
 
 # WP4, rollback for Live fights: the session itself (netplay_session.cpp) over a
 # fake guest RAM, driven through the frame-boundary hook. The runner, presenter
 # and transport are stubbed; the rollback route is an in-memory queue.
 add_executable(recomp_netplay_session_test netplay_session.cpp netplay_desync_dump.cpp rollback.c netplay.c
-    live_fight_rules.c synctest.c guest_snapshot.c netplay_session_test.cpp)
+    live_fight_rules.c game_rollback_config.c synctest.c guest_snapshot.c netplay_session_test.cpp)
 if(WIN32)
     target_link_libraries(recomp_netplay_session_test PRIVATE ws2_32 bcrypt)
 endif()
 add_test(NAME recomp-runtime-netplay-session COMMAND recomp_netplay_session_test)
 
 # The Live log's screen read (game_state.c) over a synthetic guest RAM.
-add_executable(recomp_game_state_test game_state.c game_state_test.c)
+add_executable(recomp_game_state_test game_state.c game_rollback_config.c game_state_test.c)
 add_test(NAME recomp-runtime-game-state COMMAND recomp_game_state_test)
+
+# Discord's IPC frames against a synthetic client on a private pipe.
+add_executable(recomp_discord_presence_test discord_presence_test.cpp)
+add_test(NAME recomp-runtime-discord-presence COMMAND recomp_discord_presence_test)
 
 # One x87 transcendental implementation for every host (portable_math.h).
 add_library(recomp_portable_math STATIC
@@ -972,6 +1016,8 @@ target_link_libraries(recomp_live_chat_test PRIVATE recomp_live_chat)
 add_test(NAME recomp-runtime-live-chat COMMAND recomp_live_chat_test)
 set(RECOMP_PRESENTER_SHARED ${RECOMP_PRESENTER_SHARED} overlay_imgui_panel.cpp
     overlay_hud_draw.cpp overlay_hud_frame_data.cpp overlay_hud_netplay.cpp
+    overlay_stage_select.c overlay_stage_select_draw.cpp
+    stage_select_voronoi.c stage_select_atlas.cpp
     overlay_text.c overlay_hud.c screenshot.c)
 if(WIN32)
     # Compile the presenter files shared by Direct3D 11 and SDL_GPU once.
@@ -1053,6 +1099,12 @@ if(WIN32 OR SDL3_FOUND)
     target_link_libraries(recomp_playstation_buttons_test PRIVATE recomp_texture_pack)
     recomp_use_sdl3(recomp_playstation_buttons_test)
     add_test(NAME recomp-runtime-playstation-buttons COMMAND recomp_playstation_buttons_test)
+    add_executable(recomp_costume_picture_test costume_picture.cpp costume_asset.c suit_refit.c costume_pose.c suit_recipe.c
+        suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
+        d3d_draw_model.c d3d_texture_model.c costume_picture_test.cpp)
+    target_link_libraries(recomp_costume_picture_test PRIVATE recomp_texture_pack)
+    recomp_use_sdl3(recomp_costume_picture_test)
+    add_test(NAME recomp-runtime-costume-picture COMMAND recomp_costume_picture_test)
 endif()
 if(WIN32)
     target_link_libraries(${_sdl_gpu_presenter} PUBLIC SDL3::SDL3 user32)
@@ -1114,6 +1166,8 @@ add_test(NAME recomp-runtime-overlay-hud COMMAND recomp_overlay_hud_test)
 if(TARGET recomp_imgui)
     add_executable(recomp_overlay_imgui_panel_test overlay_imgui_panel.cpp
         overlay_hud_draw.cpp overlay_hud_frame_data.cpp overlay_hud_netplay.cpp
+        overlay_stage_select.c overlay_stage_select_draw.cpp
+        stage_select_voronoi.c stage_select_atlas.cpp
         overlay_text.c overlay_hud.c overlay_imgui_panel_test.cpp)
     target_include_directories(recomp_overlay_imgui_panel_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
@@ -1168,7 +1222,8 @@ endif()
         target_sources(recomp_kernel PRIVATE win32_compat.c ${RECOMP_FIBER_ASM})
         target_link_libraries(recomp_kernel PUBLIC m)
     endif()
-    add_executable(recomp_synctest_modules_test synctest.c synctest_modules.c synctest_modules_test.c)
+    add_executable(recomp_synctest_modules_test synctest.c synctest_modules.c synctest_modules_doa2u.c
+        game_rollback_config.c synctest_modules_test.c)
     target_link_libraries(recomp_synctest_modules_test PRIVATE recomp_kernel)
     add_test(NAME recomp-runtime-synctest-modules COMMAND recomp_synctest_modules_test)
     add_executable(recomp_kernel_test kernel_test.c kernel_device_test.c kernel_crypto_test.c
@@ -1400,9 +1455,18 @@ if(RECOMP_PROGRAM_DIR OR RECOMP_DOA1U_PROGRAM_DIR)
     recomp_patch_pl_mpeg("${CMAKE_CURRENT_BINARY_DIR}/pl_mpeg_upstream.h" "${CMAKE_CURRENT_BINARY_DIR}/pl_mpeg/pl_mpeg.h")
     set_source_files_properties(sfd_movie.c PROPERTIES INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/pl_mpeg")
 
+    # Netplay pairs runners whose runtime, executable reader and lifter trees match and that
+    # run one program, whatever the host; a runner's own bytes differ by platform and compiler.
+    # A release's NETPLAY holds those Git tree IDs (tools/package_test.py NETPLAY_TREES), so a
+    # hotfix to tools or launchers alone still pairs with the release before it.
+    # Computed at build time (netplay_build.cmake) so uncommitted and untracked edits under
+    # those folders change the digest without reconfiguring, while unchanged trees skip rebuilds.
+    set(RECOMP_NETPLAY_VERSION "" CACHE STRING "Tree IDs netplay pairs on; empty reads NETPLAY or Git")
+    include("${CMAKE_CURRENT_SOURCE_DIR}/netplay_build.cmake")
+
     set(_runner_libraries recomp_kernel recomp_xbe recomp_audio recomp_portable_math opus)
     if(WIN32)
-        list(APPEND _runner_libraries dbghelp user32 winmm ws2_32 ${RECOMP_MEDIA_FOUNDATION})
+        list(APPEND _runner_libraries dbghelp user32 winmm ws2_32 iphlpapi ${RECOMP_MEDIA_FOUNDATION})
     endif()
 
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
@@ -1427,32 +1491,25 @@ if(RECOMP_PROGRAM_DIR)
         d3d_frame_model.c d3d_tile_model.c d3d_vertex_shader_model.c perf_overlay.c netplay_stats.c
         dsound_api_adapter.c dsound_device_model.c dsound_buffer_adapter.c
         dsound_buffer_model.c dsound_effects_adapter.c dsound_effects_image.c dsound_mix_model.c
-        xmo_queue.c dsound_stream_adapter.c xvoice_adapter.c live_voice.c voice_mask_dsp.c
+        xmo_queue.c dsound_stream_adapter.c xvoice_adapter.c xvoice_menu_doa2u.c live_voice.c voice_mask_dsp.c
         xbox_adpcm.c mwply_adapter.c sfd_movie.c sfd_format.c movie_color_model.c stage_select.c stage_variant_hud.c tag_stage.c
         input_model.c input_adapter.c input_host_win32.c input_bindings.c input_pulse_source.c
-        synctest.c synctest_modules.c rollback.c netplay.c rebind.cpp cpu_costume.c big_xpr.c combo_hud.c frame_data.c frame_data_view.c
-        costume_inject.c costume_asset.c costume_menu.c costume_select.cpp costume_pose.c costume_teams.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
-        game_hud_text.c extra_costumes.c multi_cloth.c multi_cloth_load.c
+        synctest.c synctest_modules.c synctest_modules_doa2u.c rollback.c netplay.c rebind.cpp cpu_costume.c big_xpr.c combo_hud.c frame_data.c frame_data_view.c
+        costume_inject.c costume_asset.c suit_refit.c costume_picture.cpp costume_menu.c costume_select.cpp costume_pose.c costume_teams.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
+        game_hud_text.c extra_costumes.c fighter_props.c multi_cloth.c multi_cloth_load.c
         hit_voice.c ko_replay.c hold_feedback.c frame_meter.c spectator_stage.c
         unlock_profile.c pc_settings.c pc_settings_text.c button_config.c rebind_art.c controller_names.c select_memory.cpp
         pc_settings_store.cpp settings_file.cpp runner_assets.c menu_quit.c menu_categories.c quit_icon.c jukebox.c user_music.cpp jukebox_import.c jukebox_toast.c
         language_settings.cpp
         fight_menu.c
         story_roster.c vs_cpu.c sparring_dummy.c christie.c christie_cameras.c christie_ui.c christie_combat.c christie_records.c christie_online.c
-        netplay_profile.cpp netplay_session.cpp netplay_desync_dump.cpp game_state.c overlay.c
+        netplay_profile.cpp netplay_session.cpp netplay_desync_dump.cpp game_state.c game_rollback_config.c
+        discord_presence.cpp overlay.c
         live_client.c live_tv_wire.c live_identity.c ed25519.c live_bridge.cpp
         free_camera.c free_camera_adapter.c free_camera_input.c free_camera_object.c
         scene_freeze.c scene_freeze_adapter.c quit_prompt.c
         host_diagnostics.cpp live_fight.c live_fight_rules.c)
-    # Netplay pairs runners whose runtime, executable reader and lifter trees match and that
-    # run one program, whatever the host; a runner's own bytes differ by platform and compiler.
-    # A release's NETPLAY holds those Git tree IDs (tools/package_test.py NETPLAY_TREES), so a
-    # hotfix to tools or launchers alone still pairs with the release before it.
-    # Computed at build time (netplay_build.cmake) so uncommitted and untracked edits under
-    # those folders change the digest without reconfiguring, while unchanged trees skip rebuilds.
-    set(RECOMP_NETPLAY_VERSION "" CACHE STRING "Tree IDs netplay pairs on; empty reads NETPLAY or Git")
     set(_netplay_build_source "${CMAKE_CURRENT_BINARY_DIR}/recomp_netplay_build.c")
-    include("${CMAKE_CURRENT_SOURCE_DIR}/netplay_build.cmake")
     recomp_add_netplay_build(
         TARGET recomp_netplay_build_gen
         OUTPUT_FILE "${_netplay_build_source}"
@@ -1498,7 +1555,7 @@ if(RECOMP_PROGRAM_DIR)
     # Xbox Live: the guest XOnline/XNet API and the one socket it shares with
     # the matchmaker and every peer (live_transport.c).
     target_sources(recomp_runner_objects PRIVATE live_xapi.c live_xapi_stats.c live_backend.c
-        live_transport.c live_game_datagram.c live_tv.c live_tv_input.c live_tv_shadow.c live_tv_ui.c)
+        live_transport.c live_portmap.c live_portmap_net.c live_portmap_upnp.c live_game_datagram.c live_costumes.c live_tv.c live_tv_input.c live_tv_shadow.c live_tv_ui.c)
 endif()
 
 if(RECOMP_DOA1U_PROGRAM_DIR)
@@ -1508,17 +1565,35 @@ if(RECOMP_DOA1U_PROGRAM_DIR)
         recomp_doa1u_program_objects _doa1u_derived_dir _doa1u_manifest_sha256 _doa1u_xbe_sha256)
     add_library(recomp_doa1u_runner_objects OBJECT
         doa1u_runner.cpp program_adapters.c doa1u_manual.c doa1u_sdk_config.c
+        game_rollback_config.c doa1u_rollback_config.c doa1u_live_fight.c
+        game_state.c live_fight_rules.c synctest.c synctest_modules.c
         d3d8_adapter.c d3d8_state_adapter.c d3d8_resource_adapter.c d3d8_draw_adapter.c
         d3d_device_model.c d3d_light_model.c d3d_render_state_model.c d3d_card_model.c
-        d3d_frame_model.c d3d_tile_model.c d3d_vertex_shader_model.c perf_overlay.c overlay.c overlay_text.c
+        d3d_frame_model.c d3d_tile_model.c d3d_vertex_shader_model.c perf_overlay.c netplay_stats.c
+        overlay.c overlay_hud.c overlay_text.c
         dsound_api_adapter.c dsound_device_model.c dsound_buffer_adapter.c
         dsound_buffer_model.c dsound_effects_adapter.c dsound_effects_image.c dsound_mix_model.c
-        xmo_queue.c dsound_stream_adapter.c xbox_adpcm.c
+        xmo_queue.c dsound_stream_adapter.c xvoice_adapter.c live_voice.c voice_mask_dsp.c xbox_adpcm.c
         mwply_adapter.c sfd_movie.c sfd_format.c movie_color_model.c
         input_model.c input_adapter.c input_host_win32.c input_bindings.c input_pulse_source.c
-        rebind.cpp settings_file.cpp quit_prompt.c host_diagnostics.cpp)
+        rebind.cpp pc_settings_store.cpp settings_file.cpp quit_prompt.c host_diagnostics.cpp
+        live_xapi.c live_xapi_stats.c live_backend.c live_transport.c live_portmap.c
+        live_portmap_net.c live_portmap_upnp.c live_game_datagram.c
+        live_client.c live_tv_wire.c live_identity.c ed25519.c live_bridge.cpp
+        netplay_profile.cpp netplay_session.cpp netplay_desync_dump.cpp netplay.c rollback.c)
     target_compile_definitions(recomp_doa1u_runner_objects PRIVATE
         RECOMP_XBE_SHA256="${_doa1u_xbe_sha256}" RECOMP_PORTABLE_MATH)
+    set(_doa1u_netplay_build_source "${CMAKE_CURRENT_BINARY_DIR}/recomp_doa1u_netplay_build.c")
+    recomp_add_netplay_build(
+        TARGET recomp_doa1u_netplay_build_gen
+        OUTPUT_FILE "${_doa1u_netplay_build_source}"
+        REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.."
+        VERSION "${RECOMP_NETPLAY_VERSION}"
+        MANIFEST_SHA256 "${_doa1u_manifest_sha256}"
+        XBE_SHA256 "${_doa1u_xbe_sha256}"
+    )
+    target_sources(recomp_doa1u_runner_objects PRIVATE "${_doa1u_netplay_build_source}")
+    add_dependencies(recomp_doa1u_runner_objects recomp_doa1u_netplay_build_gen)
     if(MSVC)
         target_compile_options(recomp_doa1u_runner_objects PRIVATE /we4013 /MP)
     else()

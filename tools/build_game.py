@@ -19,17 +19,21 @@ import uuid
 
 from optional_discs import (
     OPTIONAL_DISCS,
+    _disc_can_import_any,
     disc_partially_imported,
     discover_discs,
     ensure_numpy,
     import_optional_assets,
+    mark_skipped_discs,
     plan_optional_discs,
     prompt_missing_discs,
     remember_discs,
     remembered_discs,
     run_costume_import,
     saved_game_source,
+    skipped_discs,
 )
+from disc_source import resolve_disc_file
 from extract_iso import extract, run_logged, sha256
 from build_prerequisites import ensure_linux_sdl3_cache, extract_xiso, ffmpeg, llvm_mingw, ninja, prefetch_cmake_downloads
 from game_process import refuse_if_running
@@ -46,7 +50,7 @@ CAPSTONE = "5.0.7"
 PILLOW = "12.2.0"  # minimum; run_game.py builds the optional dedication card with it
 # The generated program the runtime was validated against. Changing the lifter
 # pin or the function list in tools/doa2u/functions changes it; regenerate and update both.
-PROGRAM_SHA256 = "6d0ca72586b794644fbdf865b67f75ccef5801d2ebed6fbdc696a00bea6c3b27"
+PROGRAM_SHA256 = "0f58187ddf32c40ef54226a3a804929e35b4344b3a7c2e92a3eec95cab6e9b9e"
 PROGRAM_EBP = 0
 PROGRAM_SPLIT = 250
 # The disassembler's function list, minus call edges the lift does not need, so players skip disassembly.
@@ -540,7 +544,6 @@ def build_lock():
 
 def build(build_only=False, lift_only=False, iso=None, disassemble=False, extractor=None, update=False,
           doa2u=True, doa1u=True):
-    """Build the selected games and return the names of those built."""
     if not doa2u and not doa1u:
         raise ValueError("Select at least one game to build")
     # An ISO build and run_game.py's rebuild after an update pin Capstone and check the validated program.
@@ -653,10 +656,6 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
                     selected_games.append(("doa1u", doa1u_xbe, doa1u_work, DOA1U_FUNCTIONS,
                                            ROOT / "tools/doa1u/seed_functions.json", "Dead or Alive 1 Ultimate", False))
 
-        def stops_build(game_id):
-            # Only a full build of both games goes on without DOA1U; --build-only and --lift-only report its failure.
-            return game_id == "doa2u" or not doa2u or build_only or lift_only
-
         planned = []
         plan_steps = []
         for game_id, xbe, work, funcs_dir, seed_path, title, validate_pin in selected_games:
@@ -675,10 +674,9 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
                     recipe = make_recipe()
                     reuse = reusable_program(receipt_path, generated, recipe, validate_pin)
             except (OSError, ValueError, KeyError) as error:
-                if stops_build(game_id):
+                if game_id != "doa1u" or not doa2u or lift_only:
                     raise
-                print(f"Warning: {title} skipped ({error}); continuing with Dead or Alive 2 Ultimate.",
-                      flush=True)
+                print(f"Warning: {title} failed ({error}); continuing with Dead or Alive 2 Ultimate.", flush=True)
                 continue
             if reuse:
                 print(f"The generated {title} program already matches this executable and lifter; skipping the lift.",
@@ -686,14 +684,13 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
             lift = [] if build_only or reuse else ["xbe-parser", "disasm", "lift"] if disassemble else ["lift"]
             plan_steps.extend(lift)
             planned.append((game_id, xbe, work, funcs_dir, seed_path, title, validate_pin,
-                            generated, disasm, functions, receipt_path, make_recipe, reuse, recipe, len(lift)))
+                            generated, disasm, functions, receipt_path, make_recipe, reuse, recipe))
 
-        progress = Progress(plan_steps + ([] if lift_only else ["configure"] + ["build"] * len(planned)))
+        progress = Progress(plan_steps + ([] if lift_only else ["configure", "build"]))
         built = {}
         for (game_id, xbe, work, funcs_dir, seed_path, title, validate_pin,
-             generated, disasm, functions, receipt_path, make_recipe, reuse, recipe, lift_count) in planned:
+             generated, disasm, functions, receipt_path, make_recipe, reuse, recipe) in planned:
             log_suffix = "" if game_id == "doa2u" else f"-{game_id}"
-            steps_before = progress.finished
             try:
                 if disassemble:
                     analysis = work / "analysis.json"
@@ -725,15 +722,12 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
                         raise ValueError(f"Generated program {manifest} differs from the validated {PROGRAM_SHA256}")
                     receipt = dict(recipe=recipe, manifest_sha256=manifest, ebp_count=ebp)
                     write_receipt(receipt_path, receipt)
+                built[game_id] = (generated, receipt_path, recipe, receipt)
             except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
-                if stops_build(game_id):
+                if game_id != "doa1u" or "doa2u" not in built or lift_only:
                     raise
-                print(f"Warning: {title} lift failed ({error}); continuing with Dead or Alive 2 Ultimate.",
-                      flush=True)
-                progress.finished = steps_before + lift_count
-                progress.plan.remove("build")
-                continue
-            built[game_id] = (generated, receipt_path, recipe, receipt)
+                print(f"Warning: {title} failed ({error}); continuing with Dead or Alive 2 Ultimate.", flush=True)
+                progress.finished = progress.plan.index("configure")
         if lift_only:
             return
         cached_sdl3 = None
@@ -775,6 +769,9 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
                 f"-DRECOMP_PROGRAM_MANIFEST_SHA256={receipt['manifest_sha256']}",
                 f"-DRECOMP_PROGRAM_EBP_EXPECTED={receipt['ebp_count']}",
             ]
+            targets.append("recomp_program_runner")
+            if windows:
+                targets.append("recomp_program_runner_vulkan")
         else:  # an earlier configure's cached paths would fail authentication after a new lift
             cmake_defs.append("-URECOMP_PROGRAM_*")
         if "doa1u" in built:
@@ -785,6 +782,9 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
                 f"-DRECOMP_DOA1U_PROGRAM_MANIFEST_SHA256={receipt['manifest_sha256']}",
                 f"-DRECOMP_DOA1U_PROGRAM_EBP_EXPECTED={receipt['ebp_count']}",
             ]
+            targets.append("recomp_doa1u_runner")
+            if windows:
+                targets.append("recomp_doa1u_runner_vulkan")
         else:
             cmake_defs.append("-URECOMP_DOA1U_*")
         progress.run(["cmake", "-S", ROOT / "recomp-runtime", "-B", build_dir, *generator, *cmake_defs],
@@ -792,24 +792,24 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
         # Generated chunks are large; outside Windows, size the jobs to the free memory.
         jobs = (os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL")
                 or (str(os.cpu_count() or 4) if windows else str(build_jobs(clang, memory=available_memory()))))
+        compile_command = ["cmake", "--build", build_dir, "--parallel", jobs, "--target"]
+        try:
+            progress.run([*compile_command, *targets], logs / "build.log")
+        except subprocess.CalledProcessError:
+            if len(built) == 1:
+                raise
+            # Ninja keeps what it finished, so this only compiles what DOA2U still lacks.
+            print("Building Dead or Alive 2 Ultimate alone.", flush=True)
+            progress.run([*compile_command, *(target for target in targets if "doa1u" not in target)],
+                         logs / "build-doa2u.log")
+            del built["doa1u"]
+            print("Warning: Dead or Alive 1 Ultimate failed to compile;"
+                  " continuing with Dead or Alive 2 Ultimate.", flush=True)
         version = installed_version()
-        # One game at a time, DOA2U first, so it can be played even when DOA1U does not compile.
-        for game_id, (_, receipt_path, _, receipt) in list(built.items()):
-            runners = [runner_path(vulkan=vulkan, game=game_id) for vulkan in ((False, True) if windows else (False,))]
-            try:
-                progress.run(["cmake", "--build", build_dir, "--parallel", jobs,
-                              "--target", *targets, *(runner.stem for runner in runners)],
-                             logs / ("build.log" if game_id == "doa2u" else f"build-{game_id}.log"))
-            except subprocess.CalledProcessError as error:
-                if stops_build(game_id):
-                    raise
-                print("Warning: Dead or Alive 1 Ultimate did not compile"
-                      f" (exit code {error.returncode}); Dead or Alive 2 Ultimate is ready.", flush=True)
-                del built[game_id]
-                continue
-            receipt["runner_sha256"] = sha256(runners[0])
+        for game_id, (_, receipt_path, _, receipt) in built.items():
+            receipt["runner_sha256"] = sha256(runner_path(game=game_id))
             if windows:
-                receipt["vulkan_runner_sha256"] = sha256(runners[1])
+                receipt["vulkan_runner_sha256"] = sha256(runner_path(vulkan=True, game=game_id))
             # run_game.py builds again when an update changes the release ZIP's VERSION.
             receipt["version"] = version
             write_receipt(receipt_path, receipt)
@@ -843,24 +843,35 @@ def resolve_optional_discs(args):
                 selected[entry["id"]] = Path(entry["found"])
         needed = [disc_id for disc_id in missing_by_id if disc_id not in selected]
         if needed:
-            for disc_id, resolved in remembered_discs(ROOT, needed=needed).items():
-                selected[disc_id] = resolved
+            remembered = remembered_discs(ROOT, needed=needed)
+            for disc_id, resolved in remembered.items():
+                # Skip a remembered DOA3 USA (3.0) disc when only playable Christie is missing
+                # so future --update runs do not repeatedly retry a doomed Christie import.
+                if _disc_can_import_any(disc_id, resolved, missing_by_id[disc_id]):
+                    selected[disc_id] = resolved
             # For upgrades from older installs that already imported part of a disc
             # (e.g. DOA3 music or Christie before DOA3 disc costumes existed), locate
             # that disc non-interactively without auto-importing unrelated optional discs.
+            skipped = skipped_discs(ROOT)
             partial_needed = [
                 spec["id"] for spec in OPTIONAL_DISCS
                 if spec["id"] in missing_by_id
                 and spec["id"] not in selected
+                and spec["id"] not in remembered
+                and spec["id"] not in skipped
                 and disc_partially_imported(ROOT, spec["id"])
             ]
             if partial_needed:
                 ref_iso = saved_game_source(ROOT)
+                discover_kwargs = {}
+                if missing_by_id.get("doa3") == ["christie"]:
+                    discover_kwargs["doa3_require_christie"] = True
                 for disc_id, resolved in discover_discs(
-                    ROOT, reference_iso=ref_iso, needed=partial_needed
+                    ROOT, reference_iso=ref_iso, needed=partial_needed, **discover_kwargs
                 ).items():
-                    selected[disc_id] = resolved
-                    print(f"Found {disc_id.upper()} disc: {resolved}", flush=True)
+                    if _disc_can_import_any(disc_id, resolved, missing_by_id[disc_id]):
+                        selected[disc_id] = resolved
+                        print(f"Found {disc_id.upper()} disc: {resolved}", flush=True)
         return selected
     auto_search = (
         args.iso is not None
@@ -899,40 +910,129 @@ def update_soundtrack():
     disc = extracted_disc(ROOT / "private/imported-disc")
     doa1 = ROOT / "jukebox" / "doa1u" / "tracks.txt"
     movies = ROOT / "jukebox" / "doa2u-movies" / "tracks.txt"
-    if not (movies.is_file() and doa1.is_file()) and (disc / "DOA2" / "bgm.afs").is_file():
+    if not (movies.is_file() and doa1.is_file()) and resolve_disc_file(disc, "DOA2/bgm.afs") is not None:
         soundtrack([disc], "so the movies' music is missing; the game still plays.")
     # Imported albums play as loud as DOA2U's own music (once per album; needs recomp_adx_encode).
     if (ROOT / "jukebox").is_dir():
         soundtrack(["--level"], "so imported albums keep their own loudness.")
 
 
+_BOOSTER_RECEIPT = ".doa3-booster-costumes.json"
 _BOOSTER_MOD_RE = re.compile(r"^doa3-[a-z]{3}a[012]$")
+
+
+def _booster_manifests(mods):
+    if not mods.is_dir():
+        return []
+    return sorted(
+        p.relative_to(mods).as_posix()
+        for p in mods.glob("doa3-*/costumes/._doa3_manifest.json")
+        if _BOOSTER_MOD_RE.fullmatch(p.parent.parent.name.lower())
+    )
+
+
+def _booster_installed(mods, manifest):
+    """True when a recorded manifest is readable and every costume it owns is still whole."""
+    from import_doa3_costumes import _load_manifest, _pair_files
+
+    mod = (mods / manifest).parent.parent
+    owned = _load_manifest(mod)
+    return bool(owned) and all((mod / file).is_file() for stem in owned.values() for file in _pair_files(stem))
+
+
+def _unowned_booster_mods(mods):
+    """Booster Pack mod folders that hold costumes but no readable importer manifest."""
+    from import_doa3_costumes import _load_manifest
+
+    return sorted(
+        d.name for d in mods.glob("doa3-*")
+        if _BOOSTER_MOD_RE.fullmatch(d.name.lower())
+        and not _load_manifest(d)
+        and any(d.glob("costumes/*/*.*"))
+    )
 
 
 def update_booster_costumes():
     """Import the DOA3 Booster Pack costumes shipped on DOA2U's datadvd.afs into mods/.
 
-    Runs once per install (skipped once any Booster Pack doa3-<stem> manifest is present);
-    failures warn and never stop the game from playing.
+    Runs once per successful install (tracked by mods/.doa3-booster-costumes.json with
+    the installed manifest list); partial, failed, or deleted runs retry on the next build
+    without stopping the game from playing.
     """
     script = ROOT / "tools" / "import_doa3_costumes.py"
     if not script.is_file():
         return
     mods = ROOT / "mods"
-    if mods.is_dir() and any(
-        _BOOSTER_MOD_RE.fullmatch(p.parent.parent.name.lower())
-        for p in mods.glob("doa3-*/costumes/._doa3_manifest.json")
-    ):
-        return
+    receipt = mods / _BOOSTER_RECEIPT
+    if receipt.is_file():
+        try:
+            data = json.loads(receipt.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        if isinstance(data, dict) and data.get("complete") is True:
+            recorded = data.get("manifests")
+            if recorded and isinstance(recorded, list) and all(
+                isinstance(rel, str) and _booster_installed(mods, rel) for rel in recorded
+            ):
+                return
     disc = extracted_disc(ROOT / "private/imported-disc")
-    if not (disc / "DOA2" / "datadvd.afs").is_file():
+    if resolve_disc_file(disc, "DOA2/datadvd.afs") is None:
+        return
+    unowned = _unowned_booster_mods(mods)
+    if unowned:
+        # The importer protects unowned files, so a retry would install second copies beside them.
+        print(f"Skipped DOA3 Booster Pack costumes: {', '.join(unowned)} in mods/ lost the importer's record."
+              " Delete those folders and rebuild to import them again.")
         return
     print("Importing DOA3 Booster Pack costumes from DOA2U disc...", flush=True)
     result = run_costume_import(ROOT, subprocess.call, [
         str(script), "--disc", str(disc), "--out", str(mods),
     ])
+    if result == 0:
+        manifests = _booster_manifests(mods)
+        if manifests:  # an import that installed nothing must not block later ones
+            payload = {"complete": True, "manifests": manifests}
+            receipt.write_text(json.dumps(payload) + "\n", encoding="utf-8", newline="\n")
+        return
+    if sys.platform == "win32":
+        bundled = ROOT / "tools" / "python" / "python.exe"
+        retry = (r"tools\python\python.exe tools\build_game.py --update" if bundled.is_file()
+                 else r"python tools\build_game.py --update")
+    else:
+        retry = "./build_game.sh --update"
+    print(f"Could not finish DOA3 Booster Pack costumes: import_doa3_costumes.py exited with {result};"
+          " the game still plays, but online matchmaking will not see players who have them."
+          f" Run {retry} to retry.")
+
+
+def _doa1u_import_done(manifest):
+    """False only for an active mod whose import published no costumes (no free slots then)."""
+    if manifest.parents[1].name.startswith("_"):
+        return True
+    try:
+        return json.loads(manifest.read_text(encoding="utf-8"))["stems"] != {}
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+
+
+def update_doa1u_costumes():
+    """Import the DOA1U costumes on DOA2U's own disc into mods/, once per install.
+
+    A renamed or disabled (`_` prefix) mod folder counts as installed; an active one
+    with no costumes is imported again.
+    """
+    script = ROOT / "tools" / "import_doa1_costumes.py"
+    mods = ROOT / "mods"
+    disc = extracted_disc(ROOT / "private/imported-disc")
+    if (not script.is_file() or not (disc / "Doa1.xbe").is_file()
+            or any(map(_doa1u_import_done, mods.glob("*/costumes/._doa1_manifest.json")))):
+        return
+    print("Importing DOA1U costumes from DOA2U disc...", flush=True)
+    result = run_costume_import(ROOT, subprocess.call, [
+        str(script), "--disc", str(disc), "--out", str(mods),
+    ])
     if result:
-        print(f"Could not finish DOA3 Booster Pack costumes: import_doa3_costumes.py exited with {result};"
+        print(f"Could not finish DOA1U costumes: import_doa1_costumes.py exited with {result};"
               " the game still plays.")
 
 
@@ -957,6 +1057,8 @@ def main():
     parser.add_argument("--doad", type=Path, help="Optional Dimensions decrypted .cci/.3ds or extracted RomFS folder")
     parser.add_argument("--no-optional-discs", action="store_true",
                         help="Skip auto-searching and prompting for optional game images and folders")
+    # A launcher that could not list the discs: leaving them out was not the player's choice.
+    parser.add_argument("--discs-not-asked", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.lift_only and refuse_if_running(ROOT):
         return 1
@@ -970,6 +1072,12 @@ def main():
                           doa2u=not args.doa1u_only, doa1u=not args.doa2u_only)
             if optional_selected:
                 remember_discs(ROOT, optional_selected)
+            asked = not args.discs_not_asked and (args.no_optional_discs or (
+                not args.build_only and not args.update and sys.stdin.isatty() and sys.stdout.isatty()))
+            if (args.iso is not None and not args.lift_only and asked
+                    and not mark_skipped_discs(ROOT, optional_selected)):
+                print("Warning: could not save the discs you left out in private/launcher.json; "
+                      "a later start may import them.", flush=True)
     except (OSError, ValueError, KeyError, ImportError, subprocess.CalledProcessError) as error:
         print(f"Build failed: {error}", file=sys.stderr)
         return 1
@@ -984,10 +1092,11 @@ def main():
             )
         update_soundtrack()
         update_booster_costumes()
+        update_doa1u_costumes()
     if args.iso is not None:
         print("Build complete. " + ("Run DOA2U.exe to play." if sys.platform == "win32"
                                     else "Run ./launcher.sh to play."))
-    # The launchers read this last line, so DOA1U never goes missing silently.
+    # The launchers look for this line, so DOA1U never goes missing silently.
     if not args.lift_only and not args.doa2u_only and "doa1u" not in built:
         print("Built without DOA1 Ultimate", flush=True)
     return 0

@@ -21,6 +21,7 @@ enum {
     CHARACTER_ICON = 0x006e1fa8u,
     ICON_CHARACTER = 0x006e1f98u,
     TAG_MATCH = 0x0087d49du,
+    BATTLE_MODE = 0x0087cfa0u,
     PICKS = 0x00855bf4u,
     PLAYER_SIDE = 0x00879bf1u,
     RANKS = 0x008a5730u,
@@ -82,6 +83,9 @@ enum {
     CMD_LIST_PAGES = 0x00447950u,
     CMD_LIST_COUNTS = 0x0044798cu,
     CMD_LIST_TITLES = 0x004479c8u,
+    LOCALIZED_TEXT_TABLE = 0x00670bb8u,
+    CMD_LIST_CROUCH_TEXT_ID = 0x3d2u,
+    SPARRING_EXERCISE_SIDE = 0x00eb867eu,
     SHOUT_BREAK = 0x00697c38u,
     SHOUT_STAGE = 0x00697d88u,
     MATCH_WINNER = 0x0087d23au,
@@ -97,6 +101,7 @@ extern unsigned pick_slot, changes, disc_reads, awards, random_count;
 extern uint8_t shown_character, stats_index, preview_first, ai_index, bank_index;
 extern uint32_t seen_name, seen_partner, seen_launch, seen_combos, seen_action;
 extern unsigned shuffle_calls, turns, own_move_tests, timers_calls;
+extern uint16_t end_entry_move;
 extern unsigned ranked, captured, boards, dbcc0_calls, single_play_calls, match_play_calls;
 extern unsigned ta_calls, ta_tag_calls, tag_battle_calls, tag_plays;
 extern uint8_t patch_index;
@@ -118,11 +123,15 @@ extern int32_t pelvis_rot_arg, limb_rot_arg;
 extern uint32_t rot_seen_pose;
 extern unsigned cmd_list_calls;
 extern uint32_t cmd_list_seen[4];
+extern unsigned cmd_list_header_calls;
+extern uint32_t cmd_list_header_sit;
+extern uint32_t cmd_list_header_texts[6];
 
 uint8_t *b(uint32_t address);
 uint32_t *u(uint32_t address);
 uint32_t call(uint32_t address, unsigned count, uint32_t a, uint32_t c, uint32_t d);
 void expect(const char *name, bool ok);
+void write_command_list(const char *folder, uint8_t flags, bool bad_running_off);
 void write_edges(const char *folder);
 void write_subtitles(const char *folder, bool malformed);
 void write_win_cameras(const char *folder, bool malformed);

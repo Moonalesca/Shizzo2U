@@ -17,6 +17,9 @@ extern "C" {
 #endif
 
 bool recomp_costume_menu_enabled(void);
+/* Opens the player's suit pack and DOAXBV disc again, for a thread that needs
+   its own handles; false, with both NULL, when either is missing. */
+bool recomp_costume_menu_open_source(RecompSuitPack **pack, RecompSuitDisc **disc);
 int recomp_costume_menu_girl(uint8_t character);
 const char *recomp_costume_menu_item(unsigned index, int *girl, bool *favorite);
 /* Original DOAXBV owner character (recomp_suit_origin) for pack entry `index`,
@@ -34,6 +37,15 @@ void recomp_costume_menu_set_picker_active(unsigned team, bool active);
 void recomp_costume_menu_reset_selection(void);
 bool recomp_costume_menu_keep_head(void);
 int recomp_costume_menu_opacity(unsigned team);
+
+/* Online each player dresses only their own fighter: the one team the menu's
+   keys edit, RECOMP_COSTUME_TEAMS for neither (a spectator), or -1 for both. */
+void recomp_costume_menu_set_editable(int team);
+/* What each girl on a team wears, by DOAXBV's own suit number, which both
+   players' packs share: -1 stock, RECOMP_COSTUME_UNSET the startup policy. A
+   suit this player's pack lacks is worn as stock. Neither loads a suit. */
+void recomp_costume_menu_get_suits(unsigned team, int16_t suits[RECOMP_COSTUME_GIRLS]);
+void recomp_costume_menu_wear_suits(unsigned team, const int16_t suits[RECOMP_COSTUME_GIRLS]);
 
 /* Polls keyboard/gamepad suit controls, test hooks, and the overlay panel once
    per present. */

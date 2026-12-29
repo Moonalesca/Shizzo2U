@@ -247,6 +247,8 @@ def convert_physics(cat, W, *, no_physics=False):
             real = np.abs(nodes[:, 0]) < 900  # (999, 999, 999) sentinel rows stay untouched
             nodes[real, :3] = nodes[real, :3] @ W[physics[off]].T.astype(np.float32)
             physics[first:last] = nodes.tobytes()
+            if off + 0x2C <= len(physics):
+                _rotate_chain_rest(physics, u32(physics, off + 0x28), W[physics[off]], seen_buf)
 
     return physics
 
@@ -792,12 +794,15 @@ def _adapt_doa3_physics(out_cat, move_pt):
     out_cat[b_start:b_end] = phys
 
 
-def adapt_doa3_skeleton(xpr, cat, target_offsets):
-    """Stretch a converted DOA3 costume's limbs onto the host fighter's stock DOA2U joint offsets."""
+def adapt_doa3_skeleton(xpr, cat, target_offsets, source_offsets=None):
+    """Stretch a converted DOA3 costume's limbs onto the host fighter's stock DOA2U joint offsets.
+
+    `source_offsets` replaces the offsets measured from the costume's own joint meshes.
+    """
     require_numpy()
     if not target_offsets:
         return xpr, cat
-    src_offsets = dict(measure_stock_offsets(cat, xpr))
+    src_offsets = dict(source_offsets or measure_stock_offsets(cat, xpr))
     errors = {
         a: (np.asarray(target_offsets[a], float) - src_offsets[a])
         if (a in src_offsets and a in target_offsets) else np.zeros(3)
@@ -857,7 +862,8 @@ def adapt_doa3_skeleton(xpr, cat, target_offsets):
     out_cat = bytearray(cat)
     objs = parse_xpr(out_xpr)[3]
 
-    # Identify joint objects and bone-to-object assignments across HIGH, LOW, SHADOW, and ek=3 physics.
+    # Identify joint objects and bone-to-object assignments across HIGH, LOW, and ek=3 physics.
+    # Dedicated tag 5 shadow prisms are normalized (y=0..1, z=-1..0) and must not be shifted.
     joint_objs = {
         obj for _r, fb, ib, obj, a, b in read_joints(out_cat)
         if fb < ib and a in PARENT and b == WRIST.get(a, PARENT[a])
@@ -872,13 +878,6 @@ def adapt_doa3_skeleton(xpr, cat, target_offsets):
                 if out_cat[p] == 1:
                     obj_bone.setdefault(out_cat[p + 2], out_cat[p + 1])
                 p += 3
-        elif tag == 5 and out_cat[p] == 0xF0:
-            p += 1
-            bone = 0
-            while out_cat[p] != 0xFE and bone < 15:
-                obj_bone.setdefault(out_cat[p], bone)
-                p += 1
-                bone += 1
         q += 8
     b_start = u32(out_cat, 8)
     phys_ro = out_cat[b_start:cat_section_end(out_cat, b_start)]

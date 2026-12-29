@@ -16,9 +16,8 @@ XOnline and XNet bind to the Live adapter (`live_xapi.c`) unless
 `RECOMP_LIVE=0`; read `docs/xbox-live.md` before extending it.
 3D voices render through the game's HRTF tables with crosstalk bins folded to
 stereo. Recording sends and additional DSP processing remain guarded.
-Read the audio limits in `docs/bring-up.md` before extending this adapter.
-Read the graphics limits in `docs/bring-up.md` before extending this adapter.
-Before enabling another adapter,
+Read the audio and graphics limits in `docs/bring-up.md` before extending those
+adapters. Before enabling another adapter,
 verify the selected DOA2U executable identity, function address, calling
 convention and object layout. DOA3 and DOAXBV bindings are references only.
 
@@ -34,7 +33,7 @@ Document temporary seams beside their manual lookup.
 ## Ghidra
 
 Pass `program_name="/DOA2.xbe"` on every program-scoped GhidrAssistMCP
-call for the main game. Before analysis, call `list_binaries` and verify
+call for the main game. Before analysis, call `list_open_programs` and verify
 the target's Project Path and executable identity. If renamed or
 reimported, resolve its new path; never rely on the active tab.
 `program_name="/DOA2U-default.xbe"` is for launcher analysis only.
@@ -66,8 +65,7 @@ ask the user to save the program (Ctrl+S) after naming.
 ## Lifter and shared source
 
 `tools/xboxrecomp` is pinned to `132957208900e1efa8a68441de6ccc5e00a453b5`
-on `NoRain211/xboxrecomp`'s `codex/doa2u-recipe` branch. This is an initial
-tooling baseline, not a validated DOA2U recipe. Use its upstream interfaces
+on `NoRain211/xboxrecomp`'s `codex/doa2u-recipe` branch. Use its upstream interfaces
 (`--manual-functions`, `--coalesce-functions`). Update its gitlink and the
 export manifest together. Do not vendor lifter source or generated output.
 
@@ -75,10 +73,10 @@ Read `docs/reuse.md` before copying more sister-project code; take committed
 public source and preserve its notices. Neither sister runner's guest memory
 layout can be assumed safe for DOA2U.
 
-Host decisions remain in DOAXBV issues
-[#2](https://github.com/NoRain211/doaxbv-re/issues/2) (custody),
-[#6](https://github.com/NoRain211/doaxbv-re/issues/6) (semantic presenter), and
-[#8](https://github.com/NoRain211/doaxbv-re/issues/8) (audio and movie seams).
+Host decisions remain in DOAXBV (`NoRain211/ShizzoX`) issues
+[#2](https://github.com/NoRain211/ShizzoX/issues/2) (custody),
+[#6](https://github.com/NoRain211/ShizzoX/issues/6) (semantic presenter), and
+[#8](https://github.com/NoRain211/ShizzoX/issues/8) (audio and movie seams).
 Read the relevant decision before changing one of those boundaries.
 
 ## Checks and Git

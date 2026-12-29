@@ -3,6 +3,18 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/stat.h>
+
+static bool path_exists(const char *path)
+{
+#ifdef _WIN32
+    struct _stat st;
+    return _stat(path, &st) == 0;
+#else
+    struct stat st;
+    return stat(path, &st) == 0;
+#endif
+}
 
 /* Playable DOA3 Christie runtime integration.
    - christie.c: folder install, online digest, boot asset installation, disc
@@ -111,6 +123,13 @@ bool recomp_christie_install(const char *files)
     christie.costumes = 0u;
     if (files == NULL || snprintf(christie.folder, sizeof christie.folder, "%s", files) >= (int)sizeof christie.folder)
         return false;
+    char path[1100];
+    snprintf(path, sizeof path, "%s/.installing", christie.folder);
+    if (path_exists(path)) {
+        recomp_kernel_file_alias(VOICE_DISC_PATH, NULL);
+        fprintf(stderr, "recomp christie: skipping incomplete install in %s\n", christie.folder);
+        return false;
+    }
     for (uint16_t id = FIRST_ID; id < FIRST_ID + 4u; ++id)
         if (file_size(id) == 0u) return false;
     while (christie.costumes < MAX_COSTUMES &&
@@ -119,7 +138,6 @@ bool recomp_christie_install(const char *files)
         ++christie.costumes;
     if (christie.costumes != 0u)
         fprintf(stderr, "recomp christie: %u costumes in %s\n", christie.costumes, christie.folder);
-    char path[1100];
     snprintf(path, sizeof path, "%s/links.bin", christie.folder);
     FILE *file = fopen(path, "rb");
     christie.link_bytes = file != NULL ? (uint32_t)fread(christie.links, 1u, sizeof christie.links, file) : 0u;
@@ -399,11 +417,11 @@ static uint32_t utf16_end(const uint8_t *blob, size_t size, uint32_t off, uint32
     return 0u;
 }
 
-static bool valid_move_seq_off(const uint8_t *blob, size_t size, uint32_t off)
+static bool valid_move_seq_off(const uint8_t *blob, size_t size, uint32_t off, uint32_t header)
 {
-    if (off < CMD_LIST_HEADER + 2u || off > size - 2u || (off & 1u) != 0u) return false;
+    if (off < header + 2u || off > size - 2u || (off & 1u) != 0u) return false;
     if (christie_buf_u16(blob, off) == 0xffffu) return false;
-    for (uint32_t pos = off; pos >= CMD_LIST_HEADER + 2u; pos -= 2u)
+    for (uint32_t pos = off; pos >= header + 2u; pos -= 2u)
         if (christie_buf_u16(blob, pos - 2u) == 0xffffu) return true;
     return false;
 }
@@ -420,10 +438,22 @@ static void install_command_list(void)
     if (file != NULL) fclose(file);
     if (size < CMD_LIST_HEADER || size > CMD_LIST_MAX || (size & 3u) != 0u) { free(blob); return; }
 
+    const uint8_t flags = blob[7];
+    if (flags > 1u) { free(blob); return; }
+    const uint32_t header = flags != 0u ? CMD_LIST_HEADER_RUNNING : CMD_LIST_HEADER;
+    if (size < header) { free(blob); return; }
+
     uint32_t page_offs[7], title_off;
     memcpy(page_offs, blob + 8u, sizeof page_offs);
     memcpy(&title_off, blob + 36u, 4u);
-    if (!utf16_end(blob, size, title_off, CMD_LIST_HEADER)) { free(blob); return; }
+    if (!utf16_end(blob, size, title_off, header)) { free(blob); return; }
+
+    uint32_t running_offs[CONTINUE_LANGS];
+    if (flags != 0u) {
+        memcpy(running_offs, blob + CMD_LIST_HEADER, sizeof running_offs);
+        for (uint32_t lang = 0u; lang < CONTINUE_LANGS; ++lang)
+            if (!utf16_end(blob, size, running_offs[lang], header)) { free(blob); return; }
+    }
 
     for (uint32_t p = 0u; p < 7u; ++p) {
         const uint32_t count = blob[p];
@@ -431,7 +461,7 @@ static void install_command_list(void)
             if (page_offs[p] != 0u) { free(blob); return; }
             continue;
         }
-        if (page_offs[p] < CMD_LIST_HEADER || (page_offs[p] & 3u) != 0u ||
+        if (page_offs[p] < header || (page_offs[p] & 3u) != 0u ||
             page_offs[p] > size || count * CMD_LIST_ENTRY > size - page_offs[p]) {
             free(blob);
             return;
@@ -451,12 +481,12 @@ static void install_command_list(void)
             for (uint32_t f = 0u; f < 4u; ++f) {
                 uint32_t off;
                 memcpy(&off, blob + entry + str_fields[f], 4u);
-                if (off != 0u && !utf16_end(blob, size, off, CMD_LIST_HEADER)) { free(blob); return; }
+                if (off != 0u && !utf16_end(blob, size, off, header)) { free(blob); return; }
             }
             for (uint32_t m = 0u; m < 6u; ++m) {
                 uint32_t off;
                 memcpy(&off, blob + entry + 20u + m * 4u, 4u);
-                if (off != 0u && !valid_move_seq_off(blob, size, off)) { free(blob); return; }
+                if (off != 0u && !valid_move_seq_off(blob, size, off, header)) { free(blob); return; }
             }
         }
     }
@@ -464,6 +494,11 @@ static void install_command_list(void)
     const uint32_t base = recomp_runner_alloc((uint32_t)size, 4u);
     if (base == 0u) { free(blob); return; }
     memcpy(recomp_memory(base, size), blob, size);
+    if (flags != 0u) {
+        for (uint32_t lang = 0u; lang < CONTINUE_LANGS; ++lang)
+            *recomp_memory_u32(base + CMD_LIST_HEADER + lang * 4u) = base + running_offs[lang];
+        christie.assets.cmd_list_running_sit = base + CMD_LIST_HEADER;
+    }
     for (uint32_t p = 0u; p < 7u; ++p) {
         const uint32_t count = blob[p];
         if (count == 0u) continue;
@@ -847,13 +882,38 @@ void recomp_christie_set_enabled(bool on)
     *recomp_memory_u32(ROW_SIZES + CHRISTIE * 4u) = SIZE_LIST;
 }
 
+bool recomp_christie_costume_file(uint16_t file_id, char *path, size_t size)
+{
+    uint32_t room;
+    return christie.enabled && file_id >= FIRST_COSTUME_ID && file_of(file_id, path, size, &room);
+}
+
+void recomp_christie_set_matched(bool on)
+{
+    recomp_christie_set_enabled(on);
+    christie_write_lists();
+}
+
+bool recomp_christie_cat(unsigned costume, char *path, size_t size)
+{
+    return costume < christie.costumes && snprintf(path, size, "%s/cos%02u.cat", christie.folder, costume) < (int)size;
+}
+
+/* The common motions and scripts are the disc's with hers added past the end,
+   and the game keeps them loaded across matches: they stay hers while she is
+   installed, whichever way recomp_christie_set_matched has her. */
+static bool serves(uint16_t id)
+{
+    return christie.enabled || (christie.costumes != 0u && (id == COMMON_MOTIONS_ID || id == COMMON_SCRIPTS_ID));
+}
+
 static void start_read(void)
 {
     const uint32_t esp = recomp_runtime.registers.esp;
     const uint16_t id = christie_get_u16(esp + 4u);
     char path[1100];
     uint32_t room;
-    if (!christie.enabled || !file_of(id, path, sizeof path, &room) ||
+    if (!serves(id) || !file_of(id, path, sizeof path, &room) ||
         ((id == HELENA_BIN_ID || id == HELENA_MOT_ID) && !christie.assets.helena_poses) ||
         (id == COMMON_MOTIONS_ID && !christie.common_motions) ||
         (id == COMMON_SCRIPTS_ID && (!christie.common_scripts || !christie.common_motions))) {
@@ -880,7 +940,7 @@ static void start_read(void)
 static void bank_alloc(void)
 {
     sub_000D8500();
-    if (!christie.enabled || !christie.common_motions) return;
+    if (christie.costumes == 0u || !christie.common_motions) return;
     uint32_t *data = recomp_memory_u32(COMMON_MOTION_DATA);
     if (xbox_HeapCheckpoint() == *data + DISC_COMMON_ROOM &&
         xbox_HeapAlloc(COMMON_ROOM - DISC_COMMON_ROOM, 4u) == *data + DISC_COMMON_ROOM)

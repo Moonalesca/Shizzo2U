@@ -17,6 +17,8 @@ enum {
     SIDE_STRIDE = 0x94u,
     TAG_CHARACTERS = 0x0087ae0cu,
     TAG_COSTUMES = 0x0087d24cu,
+    STORY_PLAYER_CHAR = 0x008a3829u,
+    STORY_PLAYER_COS = 0x008a382au,
     OPPONENT_LIST = 0x008a3a08u,
     TEAM_LIST = 0x008a3a24u,
     STORY_COSTUMES = 0x008a393cu,
@@ -45,12 +47,15 @@ static uint8_t tag_match;     /* at 0x87d49d */
 static uint8_t side_setup[2u * SIDE_STRIDE]; /* at 0x87ae30 */
 static uint8_t tag_characters[2u * 7u];      /* at 0x87ae0c */
 static uint8_t tag_costumes[2u * 7u];        /* at 0x87d24c */
+static uint8_t story_player_char;            /* at 0x8a3829 */
+static uint8_t story_player_cos;             /* at 0x8a382a */
 static uint8_t opponents[7];                 /* at 0x8a3a08 */
 static uint8_t team[16];                     /* at 0x8a3a24 */
 static uint8_t story[8];                     /* at 0x8a393c, one spare byte */
 static uint8_t unlocked_groups;
 static uint32_t base_result;     /* what battle_get_fighter_costume returns */
 static uint32_t same_result;     /* what SAME_COSTUME returns */
+static bool same_compare_args;   /* when true, SAME_COSTUME compares (c1,cos1)==(c2,cos2) */
 static bool christie_tag_on;
 static uint8_t christie_tag_value;
 
@@ -87,6 +92,8 @@ uint8_t *recomp_memory(uint32_t address, size_t width)
         return &tag_characters[address - TAG_CHARACTERS];
     if (address >= TAG_COSTUMES && address + width <= TAG_COSTUMES + sizeof tag_costumes)
         return &tag_costumes[address - TAG_COSTUMES];
+    if (address == STORY_PLAYER_CHAR && width == 1u) return &story_player_char;
+    if (address == STORY_PLAYER_COS && width == 1u) return &story_player_cos;
     if (address >= OPPONENT_LIST && address + width <= OPPONENT_LIST + sizeof opponents)
         return &opponents[address - OPPONENT_LIST];
     if (address >= TEAM_LIST && address + width <= TEAM_LIST + sizeof team)
@@ -145,7 +152,11 @@ void recomp_dispatch_indirect_site(
     } else if (guest_address == UNLOCKED_GROUPS) {
         recomp_runtime.registers.eax = unlocked_groups;
     } else if (guest_address == SAME_COSTUME) {
-        recomp_runtime.registers.eax = same_result;
+        if (same_compare_args) {
+            recomp_runtime.registers.eax = (arg8(1u) == arg8(3u) && arg8(2u) == arg8(4u)) ? 1u : 0u;
+        } else {
+            recomp_runtime.registers.eax = same_result;
+        }
     } else {
         fprintf(stderr, "unexpected guest call %08x\n", guest_address);
         abort();
@@ -168,6 +179,9 @@ static void begin(void)
     unlocked_groups = 1u;
     base_result = 0u;
     same_result = 0u;
+    same_compare_args = false;
+    story_player_char = 0x0fu;
+    story_player_cos = 0x0fu;
     stock_table_on = false;
     stock_table_status[0] = stock_table_status[1] = -1;
     stock_table_ids[0] = stock_table_ids[1] = 0u;
@@ -394,6 +408,107 @@ int main(void)
     story[index] = kasumi_stock2;
     expect("Default leaves fight untouched", call_costume(kasumi, index) == kasumi_stock1);
     expect("Default leaves scene untouched", call_find(kasumi) == kasumi_stock2 && story[index] == kasumi_stock2);
+
+    /* Story cutscene overwrites SIDE_SETUP[0] with an opponent actor (e.g.
+       sc 0x53 puts Leifang in slot 0 while Tina is the story player). When
+       the opponent's random pick lands on a plain group (0/1), fighter_costume
+       called mid-cutscene (0xc92c0) must compare against STORY_PLAYER_CHAR/COS
+       instead of SIDE_SETUP[0] so it does not self-collide and diverge. */
+    begin();
+    same_compare_args = true;
+    unlocked_groups = 2u;
+    const uint8_t leifang = 0x0cu, leifang_plain = plain(leifang);
+    story_player_char = 0x01u; /* Tina */
+    story_player_cos = 0x00u;
+    side_setup[0] = 1u; /* P1 human */
+    opponents[1] = leifang;
+    story[1] = leifang_plain;
+    const uint32_t cutscene_pick = call_find(leifang);
+    /* Cutscene script puts Leifang in SIDE_SETUP[0] wearing cutscene_pick. */
+    side_setup[1] = leifang;
+    side_setup[2] = (uint8_t)cutscene_pick;
+    base_result = story[1];
+    expect("cutscene actor in SIDE_SETUP[0] does not self-collide",
+        call_costume(leifang, 1u) == cutscene_pick && story[1] == cutscene_pick);
+
+    /* Real collision against STORY_PLAYER_CHAR/COS is still avoided even when
+       SIDE_SETUP[0] holds a different cutscene actor. */
+    begin();
+    same_compare_args = true;
+    unlocked_groups = 2u;
+    story_player_char = leifang;
+    story_player_cos = leifang_plain;
+    side_setup[0] = 1u;
+    side_setup[1] = 0x06u; /* Gen Fu in slot 0 */
+    side_setup[2] = 0x00u;
+    opponents[1] = leifang;
+    story[1] = leifang_plain;
+    base_result = leifang_plain;
+    const uint32_t non_mirror = call_costume(leifang, 1u);
+    expect("Story player costume collision is avoided via STORY_PLAYER_CHAR/COS",
+        non_mirror == (uint32_t)(leifang_plain + 1u) && story[1] == non_mirror);
+
+    /* Tengu's scripted Story alt costume (group 1, paired with hardcoded
+       LIT(1) pre-scenes 0x6a/0x6c) stays intact in Story mode while group 0
+       (pre-scenes 0x69/0x6b) still randomizes consistently, and other modes
+       still randomize group 1. */
+    const uint8_t tengu = 0x11u, tengu_g0 = plain(tengu), tengu_g1 = (uint8_t)(tengu_g0 + 1u);
+    begin();
+    unlocked_groups = 1u;
+    story_player_char = 0x05u; /* Kasumi */
+    opponents[6] = tengu;
+    story[6] = tengu_g1;
+    base_result = tengu_g1;
+    expect("Tengu Story scripted group 1 stays in fight",
+        call_costume(tengu, 6u) == tengu_g1 && story[6] == tengu_g1);
+    expect("Tengu Story scripted group 1 stays in scene",
+        call_find(tengu) == tengu_g1 && story[6] == tengu_g1);
+    /* Group 0 in Story (0x69/0x6b) still randomizes and agrees across scene &
+       fight. The first opponent's low bit flips the hash's, so with two groups
+       exactly one of these runs changes his costume. */
+    unsigned tengu_changed = 0u;
+    for (uint8_t first = 0u; first < 2u; ++first) {
+        begin();
+        unlocked_groups = 2u;
+        story_player_char = 0x05u;
+        opponents[0] = first;
+        opponents[6] = tengu;
+        story[6] = tengu_g0;
+        const uint32_t tengu_scene = call_find(tengu);
+        base_result = story[6];
+        expect("Tengu Story group 0 agrees between scene and fight",
+            story[6] == tengu_scene && call_costume(tengu, 6u) == tengu_scene);
+        tengu_changed += tengu_scene != tengu_g0;
+    }
+    expect("Tengu Story group 0 still randomizes", tengu_changed == 1u);
+    /* Outside Story (e.g. Time Attack), Tengu group 1 is still plain and replaced. */
+    begin();
+    battle_mode = 4u;
+    unlocked_groups = 1u;
+    base_result = tengu_g1;
+    expect("Tengu group 1 still randomizes outside Story", call_costume(tengu, 6u) == tengu_g0);
+
+    /* Bass Story's scripted Tina group 1 (paired with LIT(1) ending sc 0x26)
+       stays intact in Bass's Story, while other Story runs still treat Tina
+       group 1 as plain. */
+    const uint8_t tina = 0x01u, tina_g0 = plain(tina), tina_g1 = (uint8_t)(tina_g0 + 1u);
+    begin();
+    unlocked_groups = 1u;
+    story_player_char = 0x09u; /* Bass */
+    opponents[5] = tina;
+    story[5] = tina_g1;
+    base_result = tina_g1;
+    expect("Bass Story keeps Tina's scripted group 1",
+        call_costume(tina, 5u) == tina_g1 && story[5] == tina_g1);
+    begin();
+    unlocked_groups = 1u;
+    story_player_char = 0x0cu; /* Leifang */
+    opponents[1] = tina;
+    story[1] = tina_g1;
+    base_result = tina_g1;
+    expect("non-Bass Story still randomizes Tina's plain group 1",
+        call_costume(tina, 1u) == tina_g0 && story[1] == tina_g0);
+
     if (failures == 0) puts("cpu costume tests passed");
     return failures != 0;
 }

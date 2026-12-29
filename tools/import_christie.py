@@ -56,9 +56,10 @@ HITOMI = SHARED.index(21)
 # (5 {count, pointer} pairs: scripts then channels 0 to 3), its launch rows
 # (the 0xaa both releases share), its throw-camera lists (a pointer per
 # character), entry 0x2f of its Continue subtitle table (6 language pointers),
-# and its command list page/count tables (0x68 bytes apart, per character).
-DOA3_TABLES = ((0x2c94e0, 0x2dc5c8, 0x21e3f8, 0x2d1dc8, 0x3dcaf8, 0x2d95a0, 0x3e3c48, 0x30b4c0, 0x26c6c0),
-               (0x2c9ee8, 0x2dcfc8, 0x21ed38, 0x2d27d0, 0x3dd550, 0x2d9fa0, 0x3e46a0, 0x30bed0, 0x26d0c0))
+# its 6-language Exercise situation-label pointer table, and its command list
+# page/count tables (0x68 bytes apart, per character).
+DOA3_TABLES = ((0x2c94e0, 0x2dc5c8, 0x21e3f8, 0x2d1dc8, 0x3dcaf8, 0x2d95a0, 0x3e3c48, 0x30b4c0, 0x21c77c, 0x26c6c0),
+               (0x2c9ee8, 0x2dcfc8, 0x21ed38, 0x2d27d0, 0x3dd550, 0x2d9fa0, 0x3e46a0, 0x30bed0, 0x21d0bc, 0x26d0c0))
 # Character Select's camera scripts for her, while the cursor is on her and
 # once picked: DOA3's, and DOA2U's (g_camera_scripts) of the same shapes
 # (Helena's) that take their values. christie.c points their streams at them.
@@ -100,9 +101,31 @@ HOLD_DAMAGE = {
 COMMON_SOUND_OVERRIDES = {0x4e: 0x4e, 0x58: None}
 # Partner voice cues (>= 0x1000) not present in DOA2U's voice banks, appended to voice_go.wva.
 EXTRA_VOICE_CUES = (0x1c03, 0x1c05, 0x2002, 0x200e, 0x1008)
+# DOA2U-native replacements for DOA3-only common hit/guard reactions, derived
+# from Team Ninja's DOA3 -> DOA2U conversions across the 14 shared fighters
+# (especially Hitomi). Guard-break reactions (0x88 on 4P+K, 0x8a on 3P+KK/7P,
+# all mid strikes) become normal mid guard (0x1); ground and air reactions map
+# per hit-slot column (front vs. back, NH vs. CH).
+GROUND_REACTION_OVERRIDES = {
+    0x88: {2: 0x1},                                             # 30f GB -> mid block (4P+K)
+    0x8a: {2: 0x1},                                             # 20f GB -> mid block (3P+KK, 7P)
+    0x168: {0: 0x164, 3: 0x164},                                # front KD (PP2K6K, 2F+K6K, etc.)
+    0x16a: {0: 0x14c, 1: 0x14e, 3: 0x14c, 4: 0x14e},            # 6F+K Hit 2 KD (Hitomi mapping)
+    0x22f: {5: 0x40, 7: 0x40},                                  # 3P vs. crouching -> critical stun
+    0x230: {0: 0x192, 1: 0x193, 3: 0x192, 4: 0x193},            # PKKK / HP knockback
+    0x231: {0: 0x192, 1: 0x193, 3: 0x82, 4: 0x193,              # 4P+K / HKK / slams (CH -> 0x82)
+            5: 0x192, 6: 0x193, 7: 0x192, 8: 0x82, 9: 0x193},
+}
+AIR_REACTION_OVERRIDES = {
+    0x232: {10: 0x1a6, 11: 0x1af},                              # air slam -> DOA2U air KB (ln=0x3)
+    0x233: {10: 0x1a6, 11: 0x1af},                              # air slam -> DOA2U air KB (ln=0x3)
+    0x234: {10: 0x18c, 11: 0x18d},                              # air slam -> Hitomi DOA2U air KB
+    0x235: {10: 0x166},                                         # air slam -> DOA2U air KB (ln=0xe)
+}
+REACTION_OVERRIDES = {**GROUND_REACTION_OVERRIDES, **AIR_REACTION_OVERRIDES}
 # Expected outputs from both supported releases.
 RESULTS = {
-    "christie.bin": "88b55d73e6e22f684d85031ae1250e3bcc1a21db237ffb910021f45c3ac03bef",
+    "christie.bin": "be40e6f69be47a85ec1addb976a1f4a137976fa181db726df00db465add24b3d",
     "christie.mot": "d8430c6016ac0686e5d8c125810a017e549c42994f497b77357f164e4e8382f4",
     "m_christie.mot": DOA3_FILES[2][1],
     "c_christie.mot": DOA3_FILES[3][1],
@@ -130,12 +153,12 @@ RESULTS = {
     # Her Character Select camera scripts (camera_script), 0xa0 bytes on her and 0xe0 once picked.
     "cameras.bin": "f66dc5671bd3d8701c745eb23b86060dad216f306efa6341b4ca62f2e67c2b6e",
     # DOA2U's common motions and scripts with the DOA3 ones her reactions play.
-    "comon.mot": "bb3bc8e39c70300b28bc986b1c21a37128b7842850c0cb68e5bf53e0d0458ce2",
-    "anime_cm.bin": "74ecd832359475a701d873a3743c9e976ad977fc14cd779620b1ab2de0ab1b9e",
+    "comon.mot": "03ec3db1a16adc9de374c8a7c1c35fcfcde84c34e55b8ce0e3b433d51b1017fc",
+    "anime_cm.bin": "46888dab703adb56dff739905344c6fd1bc271838842bd202c481902eeb4f18a",
     # Her DOA3 throw/hold camera rows, scripts and streams (christie_tables.throw_cameras).
     "throw_cameras.bin": "b8a32886f415f65fcdf130b072bbbe6009df44bf704f40512df93835328bf754",
     # Her DOA3 Pause / Exercise command list (christie_tables.command_list), minus 2P+K / 8P+K sidesteps.
-    "command_list.bin": "034ed15ac9fc4fb05ae35cad6f4a4170e1efd47156589bff6f14e1c8466a00f1",
+    "command_list.bin": "d00c634a76713cb2a2e1e475895097e14cffd246142c3a077b84cb73bb8a7999",
     "launches.bin": "9003072aeda178670e0d6560ecc3a398dac652f3ad81491e1bc717b540ce4c86",
     "dummy.bin": "107d5a4f8d5f23e0d10f19d9bacf92b91a1876114be6abd23f3c73f37684d18b",
     "poses.bin": "4a9d5138be64ccd674d15b172f1f8830268df96aa921a683b20307b266cfa3d6",
@@ -157,7 +180,7 @@ DOA4_FILES = (
     ("mot.afs", "gokei.mot", 1990400, "52e504d914e0aa368fe954303219cc89c7e9171b5aa66a3dc50dc6a7ba42fa4b"),
 )
 RESULTS_DOA4 = {
-    "christie.bin": "98ee0fd8e859d23d509f8f6aaf3b20cf5f89f1c834e33338b4efbd7a75e10776",
+    "christie.bin": "33eaf354306d98ec40fb30ebeb5903d2d11b4814d634c96c6b6fe13f7729b045",
     "christie.mot": "fc6933cb0d5ded5e52dac027e6941ffdba822e7e3ce63cb45b5854b02e4d0e7e",
     # Her 4-phase slope-throw rows for g_ledge_throw_table (christie_bank.doa4_slope_throws).
     "edges.bin": "d7b4ff14c8c363bf3b311ef034ddfbb83c63b584b7b3d4874628c88bc27f882d",
@@ -213,12 +236,19 @@ def camera_script(template, script3):
     return bytes(out)
 
 
+# An Xbox has 64 MiB of memory (a debug kit 128 MiB): no section of a real executable ends past it.
+MAX_IMAGE = 128 << 20
+
+
 def image(xbe):
     """An Xbox executable as it is loaded: its sections at their addresses."""
     if xbe is None or xbe[:4] != b"XBEH":
         raise ValueError("no Xbox executable")
     _base, sections = xbe_info.load(xbe)
-    out = bytearray(max(virtual + size for virtual, size, _on_disc, _offset, _name in sections))
+    end = max(virtual + size for virtual, size, _on_disc, _offset, _name in sections)
+    if end > MAX_IMAGE:
+        raise ValueError(f"the executable's sections end at {end:#x}, past an Xbox's memory")
+    out = bytearray(end)
     for virtual, _size, on_disc, offset, _name in sections:
         out[virtual:virtual + on_disc] = xbe[offset:offset + on_disc]
     return bytes(out)
@@ -285,7 +315,7 @@ def doa3_tables(x3):
     def pointed(pointer, size):
         return x3[struct.unpack_from("<I", x3, pointer)[0]:][:size] if pointer + 4 <= len(x3) else b""
 
-    for reactions, body_pointer, links, collisions, cam_desc, launches, throw_cams, cont_subs, cmd_pages in DOA3_TABLES:
+    for reactions, body_pointer, links, collisions, cam_desc, launches, throw_cams, cont_subs, sit_tables, cmd_pages in DOA3_TABLES:
         table = x3[reactions:reactions + 16 * christie_bank.N3]
         body = pointed(body_pointer, 0x110)
         link_table = x3[links:links + christie_tables.LINK_ROW * LINK_ROWS]
@@ -312,9 +342,12 @@ def doa3_tables(x3):
             christie_bank.need(len(helena_cam_row) == christie_tables.THROW_CAMERA_ROW3,
                                "missing Helena Christie tag throw camera row")
             return (table, body, link_table, rows, [pointed(cam_tables[0] + 4 * script, 0x100) for script in CAMERAS3],
-                    launch_rows, throw_cam_rows, helena_cam_row, cam_tables, cont_subs,
+                    launch_rows, throw_cam_rows, helena_cam_row, cam_tables, cont_subs, sit_tables,
                     (cmd_pages_ptr, cmd_counts_ptr), cmd_pages - DOA3_TABLES[0][-1])
-    raise ValueError("the executable is not Dead or Alive 3's Japan or Europe release")
+    raise ValueError(
+        "the executable is not Dead or Alive 3's Japan (3.1) or Europe (3.2) release "
+        "(USA 3.0 is not supported for playable Christie)"
+    )
 
 
 def doa4_files(doa4):
@@ -339,7 +372,7 @@ def convert(doa3, doa2u, doa4=None):
 
     x3 = image(doa3.read("default.xbe"))
     (table3, body, links, collisions, cameras3, launches3, throw_cam_rows, helena_cam_row,
-     cam_tables, cont_subs, cmd_ptrs, delta) = doa3_tables(x3)
+     cam_tables, cont_subs, sit_tables, cmd_ptrs, delta) = doa3_tables(x3)
     loadfile = Afs(doa3, "loadfile.afs")
     shared, mots2 = [], []
     for character in SHARED:                # the same fighter's BIN has the same name in both games
@@ -366,7 +399,8 @@ def convert(doa3, doa2u, doa4=None):
     tables.sounds.update({cue: christie_bank.OWN_BANK << 8 | (first_sound + i)
                           for i, cue in enumerate(EXTRA_VOICE_CUES)})
     bin2, mot2 = christie_bank.convert(
-        tables, bin3, mot3, mots2, drop_commands=SIDESTEPS, hold_damage=HOLD_DAMAGE, tune_6fk=True)
+        tables, bin3, mot3, mots2, drop_commands=SIDESTEPS, hold_damage=HOLD_DAMAGE,
+        tune_6fk=True, reaction_overrides=REACTION_OVERRIDES)
     files = [christie_ai.convert_ai(bin2, tables.notes, drop_moves=SIDESTEPS), mot2, m_mot, c_mot]
     for index in DOA3_COSTUMES:
         files += christie_model.convert(loadfile.read(index), loadfile.read(index + 1), body)
@@ -404,7 +438,7 @@ def convert(doa3, doa2u, doa4=None):
     archive, index = entry(COMMON_SCRIPTS)
     files.append(christie_bank.common_scripts(bin2, archive.read(index), loadfile.named("anime_cm.bin")))
     files.append(christie_tables.throw_cameras(x3, throw_cam_rows, cam_tables))
-    files.append(christie_tables.command_list(x3, *cmd_ptrs))
+    files.append(christie_tables.command_list(x3, *cmd_ptrs, sit_tables=sit_tables))
     files.append(tables.extra_launches)
     files.append(christie_tables.dummy_actions(x3, delta, CHRISTIE))
     files.append(christie_tables.pose_lists(x3, 0xa08 if delta else 0, CHRISTIE))
@@ -433,6 +467,9 @@ def convert(doa3, doa2u, doa4=None):
     return dict(zip(expected, files)), tables.notes
 
 
+INSTALL_MARKER = ".installing"
+
+
 def write_outputs(out_dir, files, remove_stale=()):
     """Stage all outputs beside out_dir, verify every destination is writable, then swap."""
     os.makedirs(out_dir, exist_ok=True)
@@ -442,6 +479,8 @@ def write_outputs(out_dir, files, remove_stale=()):
         if os.path.isfile(dst):
             with open(dst, "r+b"):
                 pass
+    marker = os.path.join(out_dir, INSTALL_MARKER)
+    marker_existed = os.path.exists(marker)
     staged = []
     backups = []
     try:
@@ -450,6 +489,8 @@ def write_outputs(out_dir, files, remove_stale=()):
             staged.append((name, tmp, os.path.join(out_dir, name)))
             with os.fdopen(fd, "wb") as file:
                 file.write(data)
+        with open(marker, "wb") as file:
+            file.flush()
         for name, tmp, dst in staged:
             bak = None
             if os.path.exists(dst):
@@ -483,24 +524,31 @@ def write_outputs(out_dir, files, remove_stale=()):
                         pass
                     raise
                 backups.append((stale, bak))
+        os.remove(marker)
     except OSError:
+        rollback_ok = True
         for dst, bak in reversed(backups):
             if bak is not None:
                 try:
                     os.replace(bak, dst)
                 except OSError:
-                    pass
+                    rollback_ok = False
             elif os.path.exists(dst):
                 try:
                     os.remove(dst)
                 except OSError:
-                    pass
+                    rollback_ok = False
         for _name, tmp, _dst in staged:
             if os.path.exists(tmp):
                 try:
                     os.remove(tmp)
                 except OSError:
                     pass
+        if rollback_ok and not marker_existed and os.path.exists(marker):
+            try:
+                os.remove(marker)
+            except OSError:
+                pass
         raise
     for _dst, bak in backups:
         if bak is not None and os.path.exists(bak):
@@ -516,6 +564,27 @@ def _is_install_christie_out(out_path):
     return target == install
 
 
+def installed_identity(out_dir):
+    """A text that changes each time an import replaces the Christie in out_dir, even with the same files."""
+    try:
+        with open(os.path.join(out_dir, "christie.bin"), "rb") as file:
+            return f"{os.fstat(file.fileno()).st_mtime_ns}-{sha256(file.read())}"
+    except FileNotFoundError:
+        return "none"
+
+
+def has_current_slope_throws(out_dir):
+    """True when out_dir holds the DOA4 slope-throw files this version writes."""
+    try:
+        for name, digest in RESULTS_DOA4.items():
+            with open(os.path.join(out_dir, name), "rb") as file:
+                if sha256(file.read()) != digest:
+                    return False
+    except OSError:
+        return False
+    return True
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("source", help="your DOA3 ISO or extracted disc folder (Japan or Europe release)")
@@ -524,11 +593,20 @@ def main(argv=None):
     parser.add_argument("--doa4", help="optional DOA4 ISO or extracted disc folder for her slope throws")
     parser.add_argument("--disc", default=os.path.join(ROOT, "private", "play-disc"), help="the built DOA2U disc folder")
     parser.add_argument("--out", default=os.path.join(ROOT, "private", "christie"))
+    # The installed_identity() a rebuild was decided for: an import that finished since then stays.
+    parser.add_argument("--replacing", help=argparse.SUPPRESS)
+    # A launcher refresh without the DOA4 disc: her installed slope throws stay if they are current.
+    parser.add_argument("--keep-slope-throws", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.doa4 is not None and args.doa4_pos is not None:
         parser.error("pass the DOA4 disc either as the second argument or with --doa4, not both")
+    if _is_install_christie_out(args.out):
+        from game_process import RUNNING_EXIT, refuse_if_running
+        if refuse_if_running(ROOT):
+            return RUNNING_EXIT
     doa4_source = args.doa4 if args.doa4 is not None else args.doa4_pos
-    if not os.path.isfile(os.path.join(args.disc, "DOA2.xbe")):
+    doa2u = Folder(args.disc)
+    if doa2u.find("DOA2.xbe") is None:
         sys.exit(f"{args.disc} has no DOA2U disc; build the game first")
     try:
         doa3 = open_source(args.source)
@@ -542,7 +620,7 @@ def main(argv=None):
             doa3.close()
             sys.exit(f"Cannot read {doa4_source}: {error}")
     try:
-        files, notes = convert(doa3, Folder(args.disc), doa4)
+        files, notes = convert(doa3, doa2u, doa4)
     except (ValueError, KeyError, IndexError, struct.error) as error:   # a disc that is not the expected one
         sys.exit(f"Christie was not imported: {error if isinstance(error, ValueError) else repr(error)}")
     finally:
@@ -551,7 +629,20 @@ def main(argv=None):
             doa4.close()
     stale = ("continue.bin", "edges.bin") if doa4 is None else ("continue.bin",)
     try:
-        write_outputs(args.out, files, remove_stale=stale)
+        if _is_install_christie_out(args.out):
+            from game_process import RUNNING_EXIT, christie_install_lock, refuse_if_running
+            with christie_install_lock(ROOT):
+                if args.replacing not in (None, installed_identity(args.out)):
+                    print("Christie changed while this rebuild was converting; kept the newer import.", flush=True)
+                    return 0
+                if refuse_if_running(ROOT):
+                    return RUNNING_EXIT
+                if args.keep_slope_throws and doa4 is None and has_current_slope_throws(args.out):
+                    files = {name: data for name, data in files.items() if name not in RESULTS_DOA4}
+                    stale = ("continue.bin",)
+                write_outputs(args.out, files, remove_stale=stale)
+        else:
+            write_outputs(args.out, files, remove_stale=stale)
     except OSError as error:
         sys.exit(f"Cannot write {args.out} (close the game if it is running): {error}")
     # Remember the DOA3 disc so launch and --update can backfill its music and costumes.
@@ -559,14 +650,17 @@ def main(argv=None):
         import optional_discs
 
         try:
-            optional_discs.remember_discs(ROOT, {"doa3": os.path.realpath(args.source)})
+            if args.replacing is None:  # a rebuild reuses the saved disc, which the player may have skipped
+                optional_discs.remember_discs(ROOT, {"doa3": os.path.realpath(args.source)})
+            optional_discs.retry_doa4_imports(ROOT, ("christie-slopes",))
         except OSError as error:
             print(f"Warning: could not remember the DOA3 disc in private/launcher.json: {error}")
     print(f"Wrote Christie's {len(files)} files to {os.path.abspath(args.out)}: "
           f"{sum(name.endswith('.xpr') for name in files)} costumes; " +
           ", ".join(f"{count} {what}" for what, count in sorted(notes.items())))
     print("She is on Character Select at the end of the second row (Random moved below the first column).")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

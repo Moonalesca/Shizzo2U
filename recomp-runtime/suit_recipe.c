@@ -12,6 +12,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifndef _WIN32
+#include <dirent.h>
+#include <strings.h>
+#endif
 
 /* ---- the disc's AFS archives -------------------------------------------- */
 
@@ -57,6 +61,22 @@ static bool open_archive(Archive *a, const char *directory, const char *name)
     char path[2048];
     snprintf(path, sizeof path, "%s/%s", directory, name);
     a->file = fopen(path, "rb");
+#ifndef _WIN32
+    if (!a->file) {
+        DIR *dir = opendir(directory);
+        if (dir) {
+            struct dirent *entry;
+            while ((entry = readdir(dir)) != NULL) {
+                if (strcasecmp(entry->d_name, name) == 0) {
+                    snprintf(path, sizeof path, "%s/%s", directory, entry->d_name);
+                    a->file = fopen(path, "rb");
+                    break;
+                }
+            }
+            closedir(dir);
+        }
+    }
+#endif
     a->base = 0;
     return a->file && read_archive_table(a);
 }
@@ -258,7 +278,26 @@ static void xform(const float v[3], const float m[16], float out[3], bool point)
    their FVF. */
 typedef struct Rows { uint8_t *data; uint32_t n, stride, fvf; } Rows;
 
-static bool provenance(Cursor *c, RecompSuitDisc *d, Rows *r, unsigned depth);
+static bool provenance(Cursor *c, RecompSuitDisc *d, Rows *r, unsigned depth, bool is_soft);
+
+/* Recipes fit each CPUSKIN record's A matrix against a captured DOAXBV frame.
+   On soft (breast-physics) parts, a small idle-frame droop/squash bakes a
+   1-3 mm mismatch against rest-pose skin (e.g. Tina has hasA=0 on chest skin
+   and hasA=1 on chest cloth; Helena has hasA=0 on 244/307 suits). Skip
+   near-identity residual fits on soft parts while keeping real placement
+   transforms (e.g. cross-girl fits or mounted accessories). */
+static bool is_soft_capture_residual(const float A[16])
+{
+    float frob2 = 0.0f;
+    for (unsigned r = 0; r < 3u; ++r) {
+        for (unsigned c = 0; c < 3u; ++c) {
+            const float d = A[r * 4u + c] - (r == c ? 1.0f : 0.0f);
+            frob2 += d * d;
+        }
+    }
+    const float t2 = A[12] * A[12] + A[13] * A[13] + A[14] * A[14];
+    return frob2 < 0.05f * 0.05f && t2 < 0.005f * 0.005f;
+}
 
 static bool trim_own(Cursor *c, Rows *r, uint32_t **own_out, uint32_t *own_count)
 {
@@ -282,14 +321,15 @@ static bool trim_own(Cursor *c, Rows *r, uint32_t **own_out, uint32_t *own_count
 }
 
 /* The innermost copy/record step's own list (index trimming) is returned
-   through these when asked. */
-static uint32_t *g_own; static uint32_t g_own_count;
+   through these when asked. The build's state is per thread: the costume
+   pictures build suits beside the game. */
+static _Thread_local uint32_t *g_own; static _Thread_local uint32_t g_own_count;
 /* The file record a part was built from, and the mirror applied to it, if
    any: a joint piece's numbers are found from them. */
-static struct { bool valid; uint32_t arc, entry, vbo, nv, stride; } g_record;
-static bool g_mirrored; static float g_mirror[16];
+static _Thread_local struct { bool valid; uint32_t arc, entry, vbo, nv, stride; } g_record;
+static _Thread_local bool g_mirrored; static _Thread_local float g_mirror[16];
 
-static bool provenance(Cursor *c, RecompSuitDisc *d, Rows *r, unsigned depth)
+static bool provenance(Cursor *c, RecompSuitDisc *d, Rows *r, unsigned depth, bool is_soft)
 {
     uint8_t kind[4] = {0};
     take(c, kind, 4);
@@ -321,7 +361,7 @@ static bool provenance(Cursor *c, RecompSuitDisc *d, Rows *r, unsigned depth)
         r->n = nv;
         r->data = calloc((size_t)nv, r->stride);
         if (!file || !r->data || !disc_read(d, l.arc, l.entry, l.offset, file, (size_t)nv * fst)) { free(file); return false; }
-        if (!has_a) { memset(A, 0, sizeof A); A[0] = A[5] = A[10] = A[15] = 1.0f; }
+        if (!has_a || (is_soft && is_soft_capture_residual(A))) { memset(A, 0, sizeof A); A[0] = A[5] = A[10] = A[15] = 1.0f; }
         for (uint32_t i = 0; i < nv; ++i) {
             const uint8_t *s = file + (size_t)i * fst;
             uint8_t *o = r->data + (size_t)i * r->stride;
@@ -359,7 +399,7 @@ static bool provenance(Cursor *c, RecompSuitDisc *d, Rows *r, unsigned depth)
     }
     if (kind[0] == 3) {                                   /* mirror of another piece */
         float M[16]; take(c, M, sizeof M);
-        if (depth >= 8u || !provenance(c, d, r, depth + 1u)) return false;
+        if (depth >= 8u || !provenance(c, d, r, depth + 1u, is_soft)) return false;
         g_mirrored = true; memcpy(g_mirror, M, sizeof M);
         const Layout lay = layout(r->fvf, r->stride);
         for (uint32_t i = 0; i < r->n; ++i) {
@@ -375,7 +415,7 @@ static bool provenance(Cursor *c, RecompSuitDisc *d, Rows *r, unsigned depth)
         float M[4][16];
         for (uint32_t i = 0; i < mats; ++i) take(c, M[i], sizeof M[i]);
         Rows s = {0};
-        if (depth >= 8u || !provenance(c, d, &s, depth + 1u) || 12u + 4u * nw > s.stride) { free(s.data); return false; }
+        if (depth >= 8u || !provenance(c, d, &s, depth + 1u, is_soft) || 12u + 4u * nw > s.stride) { free(s.data); return false; }
         (void)src_fvf; (void)src_stride;
         const Layout lay = layout(s.fvf, s.stride);
         const uint32_t rest = lay.normal >= 0 ? (uint32_t)lay.normal + 12u : 12u + 4u * lay.weights;
@@ -429,7 +469,9 @@ static uint32_t mirror_bone(uint32_t b)
     return b;
 }
 
-static struct { uint32_t arc, entry; uint8_t *geometry, *joints; size_t geometry_size, joints_size; } g_body;
+static _Thread_local struct {
+    uint32_t arc, entry; uint8_t *geometry, *joints; size_t geometry_size, joints_size;
+} g_body;
 
 /* The record's body entries (geometry and the one after), kept for the
    parts that follow from the same body. */
@@ -860,7 +902,7 @@ bool recomp_suit_recipe_build(const uint8_t *recipe, size_t recipe_size, RecompS
         const uint32_t weight_count = u32(&c); const size_t weights_at = c.at; take(&c, NULL, (size_t)weight_count * 4);
         Loc il = loc(&c); const uint32_t idx_len = u32(&c);
         Rows r = {0};
-        if (!c.ok || !provenance(&c, d, &r, 0u)) { free(r.data); c.ok = false; break; }
+        if (!c.ok || !provenance(&c, d, &r, 0u, (h[5] & 4u) != 0u)) { free(r.data); c.ok = false; break; }
         /* A cloth piece straight from a file record: a skirt record may move it. */
         if ((h[5] & 16u) && g_record.valid && !g_mirrored && skirt_src) {
             SkirtSource *s = &skirt_src[skirt_src_count];
@@ -1033,7 +1075,12 @@ bool recomp_suit_recipe_build(const uint8_t *recipe, size_t recipe_size, RecompS
 
 /* ---- the shipped pack --------------------------------------------------- */
 
-typedef struct PackSuit { RecompSuitPackSuit info; uint32_t first, count; } PackSuit;
+typedef struct PackSuit {
+    RecompSuitPackSuit info;
+    uint32_t first, count;
+    bool refit;
+    uint32_t body_source, suit_source;
+} PackSuit;
 
 struct RecompSuitPack {
     FILE *file;
@@ -1044,6 +1091,113 @@ struct RecompSuitPack {
     uint32_t *chunk_offset, *chunk_length;
     uint64_t data;            /* file offset of the chunk data */
 };
+
+/* Expands girl-exclusive suits (suit IDs present on exactly one girl in the
+   pack) to every other girl who has a native base body in the pack, sorted
+   by suit ID within each girl's list. */
+static bool synthesize_exclusive_suits(RecompSuitPack *k)
+{
+    if (k->girl_count < 2u || k->suit_count == 0u) return true;
+    uint32_t *base_raw = malloc((size_t)k->girl_count * sizeof *base_raw);
+    typedef struct UniqueSuit { uint32_t suit, owner_raw, count; } UniqueSuit;
+    UniqueSuit *uniq = malloc((size_t)k->suit_count * sizeof *uniq);
+    if (!base_raw || !uniq) { free(base_raw); free(uniq); return false; }
+
+    for (uint32_t g = 0; g < k->girl_count; ++g) base_raw[g] = UINT32_MAX;
+    uint32_t uniq_n = 0u;
+    for (uint32_t i = 0; i < k->suit_count; ++i) {
+        const uint32_t g = k->suits[i].info.girl, sid = k->suits[i].info.suit;
+        if (base_raw[g] == UINT32_MAX) base_raw[g] = i;
+        uint32_t found = UINT32_MAX;
+        for (uint32_t u = 0; u < uniq_n; ++u)
+            if (uniq[u].suit == sid) { found = u; break; }
+        if (found == UINT32_MAX) {
+            uniq[uniq_n].suit = sid;
+            uniq[uniq_n].owner_raw = i;
+            uniq[uniq_n].count = 1u;
+            ++uniq_n;
+        } else {
+            ++uniq[found].count;
+        }
+    }
+
+    uint32_t excl_n = 0u;
+    for (uint32_t u = 0; u < uniq_n; ++u)
+        if (uniq[u].count == 1u) uniq[excl_n++] = uniq[u];
+    if (excl_n == 0u) { free(base_raw); free(uniq); return true; }
+
+    /* Sort exclusives by suit ID so merged per-girl lists stay sorted. */
+    for (uint32_t i = 0; i < excl_n; ++i)
+        for (uint32_t j = i + 1u; j < excl_n; ++j)
+            if (uniq[j].suit < uniq[i].suit) {
+                UniqueSuit t = uniq[i];
+                uniq[i] = uniq[j];
+                uniq[j] = t;
+            }
+
+    uint32_t added = 0u;
+    for (uint32_t g = 0; g < k->girl_count; ++g) {
+        if (base_raw[g] == UINT32_MAX) continue;
+        for (uint32_t e = 0; e < excl_n; ++e)
+            if (k->suits[uniq[e].owner_raw].info.girl != g) ++added;
+    }
+    if (added == 0u) { free(base_raw); free(uniq); return true; }
+
+    PackSuit *expanded = calloc((size_t)k->suit_count + added + 1u, sizeof *expanded);
+    uint32_t *raw_to_new = malloc((size_t)k->suit_count * sizeof *raw_to_new);
+    if (!expanded || !raw_to_new) {
+        free(expanded); free(raw_to_new); free(base_raw); free(uniq);
+        return false;
+    }
+
+    uint32_t out_n = 0u;
+    for (uint32_t g = 0; g < k->girl_count; ++g) {
+        uint32_t e = 0u;
+        for (uint32_t i = 0; i < k->suit_count; ++i) {
+            if (k->suits[i].info.girl != g) continue;
+            while (base_raw[g] != UINT32_MAX && e < excl_n && uniq[e].suit < k->suits[i].info.suit) {
+                const uint32_t owner_raw = uniq[e].owner_raw;
+                if (k->suits[owner_raw].info.girl != g) {
+                    PackSuit *dst = &expanded[out_n++];
+                    dst->info = k->suits[owner_raw].info;
+                    dst->info.girl = g;
+                    dst->refit = true;
+                    dst->body_source = base_raw[g];
+                    dst->suit_source = owner_raw;
+                }
+                ++e;
+            }
+            raw_to_new[i] = out_n;
+            expanded[out_n++] = k->suits[i];
+        }
+        while (base_raw[g] != UINT32_MAX && e < excl_n) {
+            const uint32_t owner_raw = uniq[e].owner_raw;
+            if (k->suits[owner_raw].info.girl != g) {
+                PackSuit *dst = &expanded[out_n++];
+                dst->info = k->suits[owner_raw].info;
+                dst->info.girl = g;
+                dst->refit = true;
+                dst->body_source = base_raw[g];
+                dst->suit_source = owner_raw;
+            }
+            ++e;
+        }
+    }
+
+    for (uint32_t i = 0; i < out_n; ++i) {
+        if (!expanded[i].refit) continue;
+        expanded[i].body_source = raw_to_new[expanded[i].body_source];
+        expanded[i].suit_source = raw_to_new[expanded[i].suit_source];
+    }
+
+    free(k->suits);
+    k->suits = expanded;
+    k->suit_count = out_n;
+    free(raw_to_new);
+    free(base_raw);
+    free(uniq);
+    return true;
+}
 
 RecompSuitPack *recomp_suit_pack_open(const char *path)
 {
@@ -1086,6 +1240,7 @@ RecompSuitPack *recomp_suit_pack_open(const char *path)
 #else
         k->data = (uint64_t)ftello(k->file);
 #endif
+        ok = synthesize_exclusive_suits(k);
     }
     if (!ok) { recomp_suit_pack_close(k); return NULL; }
     return k;
@@ -1110,9 +1265,18 @@ const RecompSuitPackSuit *recomp_suit_pack_suit(const RecompSuitPack *k, uint32_
     return k && i < k->suit_count ? &k->suits[i].info : NULL;
 }
 
+bool recomp_suit_pack_refit_sources(const RecompSuitPack *k, uint32_t index,
+    uint32_t *body_source, uint32_t *suit_source)
+{
+    if (!k || index >= k->suit_count || !k->suits[index].refit) return false;
+    if (body_source) *body_source = k->suits[index].body_source;
+    if (suit_source) *suit_source = k->suits[index].suit_source;
+    return true;
+}
+
 bool recomp_suit_pack_recipe(RecompSuitPack *k, uint32_t index, uint8_t **recipe, size_t *size)
 {
-    if (!k || index >= k->suit_count || !recipe || !size) return false;
+    if (!k || index >= k->suit_count || k->suits[index].refit || !recipe || !size) return false;
     const PackSuit *s = &k->suits[index];
     size_t total = 0;
     for (uint32_t i = 0; i < s->count; ++i) total += k->chunk_length[k->refs[s->first + i]];
