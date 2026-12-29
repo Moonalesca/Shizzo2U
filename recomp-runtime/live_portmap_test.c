@@ -6,8 +6,8 @@
    status lines, 718 on renewal, cross-host SSRF pinning, and DeletePortMapping
    on teardown), and mismatched external ports. Touches only 127.0.0.1. */
 
-#include "live_portmap.h"
 #include "live_portmap_internal.h"
+#include "live_portmap.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -302,13 +302,18 @@ typedef struct UpnpStub {
     bool trailing_space_location;
     bool multi_service_fallback;
     bool existing_user_rule;
+    bool omit_existing_enabled;
     bool stall_existing_check;
     bool cross_host_control;
     bool keep_alive_response;
     int renew_error;                /* answer every AddPortMapping after the first with this error */
     bool malformed_add_status;      /* answer AddPortMapping with "HTTP/1.1 200x OK" */
+    bool non_soap_add_body;         /* answer AddPortMapping 200 OK with HTML instead of SOAP */
+    bool reassign_after_map;        /* report another client on GetSpecificPortMappingEntry after Add */
     const char *desc_chunk_prefix;  /* send the description chunked, with this before the chunk size */
     uint16_t existing_port;
+    bool mapped_active;
+    uint16_t mapped_port;
     TestStopFlag stop;
     int add_calls;
     int redirect_hits;
@@ -427,10 +432,22 @@ static void *upnp_stub_thread(void *arg)
                             "<s:Envelope><s:Body><u:GetSpecificPortMappingEntryResponse>"
                             "<NewInternalPort>%u</NewInternalPort>"
                             "<NewInternalClient>127.0.0.1</NewInternalClient>"
-                            "<NewEnabled>1</NewEnabled>"
+                            "%s"
                             "<NewPortMappingDescription>Manual Forward</NewPortMappingDescription>"
                             "</u:GetSpecificPortMappingEntryResponse></s:Body></s:Envelope>",
-                            (unsigned)st->existing_port);
+                            (unsigned)st->existing_port,
+                            st->omit_existing_enabled ? "" : "<NewEnabled>1</NewEnabled>");
+                        rlen = format_http(resp, sizeof resp, "200 OK", conn, body);
+                    } else if (st->mapped_active) {
+                        char body[512];
+                        snprintf(body, sizeof body,
+                            "<s:Envelope><s:Body><u:GetSpecificPortMappingEntryResponse>"
+                            "<NewInternalPort>%u</NewInternalPort>"
+                            "<NewInternalClient>%s</NewInternalClient>"
+                            "<NewEnabled>1</NewEnabled>"
+                            "</u:GetSpecificPortMappingEntryResponse></s:Body></s:Envelope>",
+                            (unsigned)st->mapped_port,
+                            st->reassign_after_map ? "192.0.2.9" : "127.0.0.1");
                         rlen = format_http(resp, sizeof resp, "200 OK", conn, body);
                     } else {
                         rlen = format_soap_fault(resp, sizeof resp, conn, 714, "NoSuchEntryInArray");
@@ -439,6 +456,8 @@ static void *upnp_stub_thread(void *arg)
                     ++st->add_calls;
                     const bool is_ppp = strncmp(buf, "POST /ctl/PPPConn?a=1&b=2 ", 26u) == 0;
                     const bool is_zero_lease = strstr(buf, "<NewLeaseDuration>0</NewLeaseDuration>") != NULL;
+                    const char *iport_tag = strstr(buf, "<NewInternalPort>");
+                    const uint16_t req_port = iport_tag != NULL ? (uint16_t)strtoul(iport_tag + 17, NULL, 10) : 0u;
                     if (is_zero_lease) st->saw_zero_lease = true;
                     if (st->reject_501 || (st->multi_service_fallback && !is_ppp)) {
                         rlen = format_soap_fault(resp, sizeof resp, conn, 501, "203.0.113.7 Action Failed");
@@ -448,11 +467,16 @@ static void *upnp_stub_thread(void *arg)
                         rlen = format_soap_fault(resp, sizeof resp, conn, st->renew_error, "Renewal refused");
                     } else {
                         if (is_ppp) st->saw_ppp_add = true;
-                        const char *ok = "<s:Envelope><s:Body><u:AddPortMappingResponse/></s:Body></s:Envelope>";
+                        st->mapped_active = true;
+                        st->mapped_port = req_port;
+                        const char *ok = st->non_soap_add_body
+                            ? "<html><body>OK</body></html>"
+                            : "<s:Envelope><s:Body><u:AddPortMappingResponse/></s:Body></s:Envelope>";
                         rlen = format_http(resp, sizeof resp, st->malformed_add_status ? "200x OK" : "200 OK", conn, ok);
                     }
                 } else if (strstr(buf, "DeletePortMapping") != NULL) {
                     st->saw_delete = true;
+                    st->mapped_active = false;
                     const char *ok = "<s:Envelope><s:Body><u:DeletePortMappingResponse/></s:Body></s:Envelope>";
                     rlen = format_http(resp, sizeof resp, "200 OK", conn, ok);
                 }
@@ -655,7 +679,7 @@ int main(void)
             stub.add_calls == 2 && stub.saw_ppp_add && stub.saw_delete);
     }
 
-    /* --- 7. UPnP IGD: pre-existing manual rule is preserved and never deleted on stop --- */
+    /* --- 7. UPnP IGD: pre-existing manual rule is preserved; missing NewEnabled fails closed --- */
     {
         UpnpStub stub = {.existing_user_rule = true, .existing_port = 47716u};
         const RecompLivePortmapStatus st = run_upnp_case("UPnP existing rule", &stub, 47716u, 500u, 0u, mapped);
@@ -663,6 +687,12 @@ int main(void)
             st.state == mapped && st.proto == RECOMP_LIVE_PORTMAP_UPNP);
         check("UPnP neither overwrote nor deleted pre-existing user rule",
             stub.add_calls == 0 && !stub.saw_delete);
+
+        UpnpStub no_enabled = {.existing_user_rule = true, .omit_existing_enabled = true, .existing_port = 47727u};
+        const RecompLivePortmapStatus st2 =
+            run_upnp_case("UPnP missing NewEnabled", &no_enabled, 47727u, 500u, 0u, mapped);
+        check("UPnP missing NewEnabled fails closed",
+            st2.state == failed && no_enabled.add_calls == 0 && !no_enabled.saw_delete);
     }
 
     /* --- 7b. UPnP IGD: timed-out ownership check fails closed (no Add or Delete) --- */
@@ -693,6 +723,22 @@ int main(void)
             st.state == failed && stub.add_calls >= 2 && stub.add_calls <= 4 && !stub.saw_delete);
     }
 
+    /* --- 7e. Reassigned entry is neither overwritten on renewal nor deleted on stop --- */
+    {
+        UpnpStub on_stop = {.reassign_after_map = true};
+        const RecompLivePortmapStatus st1 =
+            run_upnp_case("UPnP reassigned before stop", &on_stop, 47728u, 500u, 3600u, mapped);
+        check("UPnP teardown skips DeletePortMapping when entry was reassigned",
+            st1.state == mapped && on_stop.add_calls == 1 && !on_stop.saw_delete);
+
+        UpnpStub on_renew = {.reassign_after_map = true};
+        const RecompLivePortmapStatus st2 =
+            run_upnp_case("UPnP reassigned before renewal", &on_renew, 47729u, 500u, 1u, failed);
+        check("UPnP renewal detects reassignment without overwriting or deleting",
+            st2.state == failed && st2.upnp_error == PORTMAP_UPNP_CONFLICT &&
+            on_renew.add_calls == 1 && !on_renew.saw_delete);
+    }
+
     /* --- 8. UPnP IGD: cross-host controlURL redirect to an active 127.0.0.2 listener is blocked --- */
     {
         uint16_t redirect_port = 0u;
@@ -716,11 +762,16 @@ int main(void)
         check("UPnP 501 reports failure and errorCode", st.state == failed && st.upnp_error == 501);
     }
 
-    /* --- 10. HTTP: a malformed status line is not a 200, and the uncertain Add is cleaned up --- */
+    /* --- 10. HTTP: malformed status line or non-SOAP 200 body fails Add and cleans up --- */
     {
         UpnpStub stub = {.malformed_add_status = true};
         const RecompLivePortmapStatus st = run_upnp_case("HTTP 200x", &stub, 47723u, 500u, 0u, mapped);
         check("HTTP 200x is not treated as 200", st.state == failed && stub.add_calls == 1 && stub.saw_delete);
+
+        UpnpStub html = {.non_soap_add_body = true};
+        const RecompLivePortmapStatus st2 = run_upnp_case("UPnP non-SOAP 200", &html, 47730u, 500u, 0u, mapped);
+        check("non-SOAP HTTP 200 body is not treated as AddPortMapping success",
+            st2.state == failed && html.add_calls == 1 && html.saw_delete);
     }
 
     /* --- 11. HTTP: chunked description is joined; a 0x-prefixed chunk size is rejected --- */

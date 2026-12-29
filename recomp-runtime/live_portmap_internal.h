@@ -125,6 +125,13 @@ int portmap_udp_exchange(uint32_t local_ipv4, uint32_t gateway_ipv4, uint16_t po
     bool ignore_stop, bool *sent_out);
 
 /* live_portmap_upnp.c */
+enum {
+    PORTMAP_UPNP_OK = 0,
+    PORTMAP_UPNP_NO_SUCH_ENTRY = 714,
+    PORTMAP_UPNP_CONFLICT = 718,
+    PORTMAP_UPNP_ONLY_PERMANENT_LEASES = 725,
+};
+
 bool recomp_live_portmap_url_allowed(const char *url, bool allow_loopback, uint32_t *host_ipv4,
     uint16_t *port, char *path, size_t path_cap);
 unsigned portmap_upnp_find_igd_services(const char *xml, PortmapIgdService *out, unsigned max_out,
@@ -132,7 +139,9 @@ unsigned portmap_upnp_find_igd_services(const char *xml, PortmapIgdService *out,
 bool portmap_upnp_discover_and_map(uint32_t local_ipv4, uint16_t internal_port, uint32_t lease_s,
     uint32_t ssdp_ipv4, uint16_t ssdp_port, bool allow_loopback, unsigned ssdp_timeout_ms,
     unsigned http_timeout_ms, unsigned unmap_timeout_ms, PortmapUpnpService *svc_out, uint32_t *lease_out,
-    bool *owned_out, int *soap_err);
+    bool *owned_out, uint64_t *lease_start_ms, int *soap_err);
+int portmap_upnp_check_existing(const PortmapUpnpService *svc, uint32_t local_ipv4, uint16_t udp_port,
+    unsigned timeout_ms, bool ignore_stop);
 bool portmap_upnp_soap_add(const PortmapUpnpService *svc, uint32_t local_ipv4, uint16_t internal_port,
     uint16_t external_port, uint32_t lease_s, unsigned timeout_ms, int *soap_err, bool *sent_unknown);
 void portmap_upnp_soap_delete(const PortmapUpnpService *svc, uint16_t external_port, unsigned timeout_ms);

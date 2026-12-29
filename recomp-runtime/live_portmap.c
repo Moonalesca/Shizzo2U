@@ -193,6 +193,7 @@ typedef struct PortmapSession {
     RecompLivePortmapStatus st;
     bool owned;             /* we created the mapping, so we renew and remove it */
     bool renew_failed_once; /* the last renewal failed: the UPnP entry may not be ours */
+    uint64_t lease_start_ms;
     uint64_t expires_ms;
 } PortmapSession;
 
@@ -335,6 +336,7 @@ static bool probe_gateway(PortmapSession *s, RecompLivePortmapProto proto, int *
 {
     if (portmap_stopping() || s->gateway_ipv4 == 0u || s->gateway_port == 0u) return false;
     PortmapGrant grant;
+    const uint64_t sent_ms = recomp_host_monotonic_ms_u64();
     const bool ok = proto == RECOMP_LIVE_PORTMAP_PCP
         ? pcp_map(s, s->lease_req, s->pcp_ms, 2u, false, &grant)
         : natpmp_map(s, s->lease_req, s->natpmp_ms, 2u, false, &grant);
@@ -343,6 +345,7 @@ static bool probe_gateway(PortmapSession *s, RecompLivePortmapProto proto, int *
         s->st.proto = proto;
         s->st.lease_seconds = grant.lease_s;
         s->owned = true;
+        s->lease_start_ms = sent_ms;
         return true;
     }
     if (ok) {
@@ -365,7 +368,7 @@ static bool portmap_probe(PortmapSession *s)
     if (!mapped && !portmap_stopping() && s->ssdp_ipv4 != 0u && s->ssdp_port != 0u) {
         mapped = portmap_upnp_discover_and_map(s->local_ipv4, s->internal_port, s->lease_req, s->ssdp_ipv4,
             s->ssdp_port, s->allow_loopback, s->ssdp_ms, s->http_ms, s->unmap_ms, &s->upnp,
-            &s->st.lease_seconds, &s->owned, &upnp_err);
+            &s->st.lease_seconds, &s->owned, &s->lease_start_ms, &upnp_err);
         if (mapped) s->st.proto = RECOMP_LIVE_PORTMAP_UPNP;
     }
 
@@ -414,6 +417,7 @@ static bool portmap_renew(PortmapSession *s)
 {
     PortmapGrant grant = {s->internal_port, s->lease_req, 0, false};
     int soap_err = 0;
+    uint64_t sent_ms = recomp_host_monotonic_ms_u64();
     bool ok;
     if (s->st.proto == RECOMP_LIVE_PORTMAP_PCP) {
         /* Single packet per PCP renewal to honor RFC 6887 §11.2.1 4 s minimum spacing. */
@@ -421,6 +425,19 @@ static bool portmap_renew(PortmapSession *s)
     } else if (s->st.proto == RECOMP_LIVE_PORTMAP_NATPMP) {
         ok = natpmp_map(s, s->lease_req, s->natpmp_ms, 2u, false, &grant);
     } else {
+        /* Revalidate ownership before renewing in case a router reboot reassigned the port. */
+        const int existing = portmap_upnp_check_existing(&s->upnp, s->local_ipv4, s->internal_port,
+            s->http_ms, false);
+        if (portmap_stopping()) return false;
+        if (existing == PORTMAP_UPNP_CONFLICT) {
+            portmap_fail(s, PORTMAP_UPNP_CONFLICT, "lost ownership (UPnP entry reassigned)");
+            return false;
+        }
+        if (existing != PORTMAP_UPNP_OK && existing != PORTMAP_UPNP_NO_SUCH_ENTRY) {
+            s->renew_failed_once = true;
+            return true;
+        }
+        sent_ms = recomp_host_monotonic_ms_u64();
         ok = portmap_upnp_soap_add(&s->upnp, s->local_ipv4, s->internal_port, s->internal_port, s->lease_req,
             s->http_ms, &soap_err, NULL);
     }
@@ -429,15 +446,15 @@ static bool portmap_renew(PortmapSession *s)
         gateway_reject_port(s, s->st.proto, grant.external_port);
         return false;
     }
-    if (soap_err == 718) {
+    if (soap_err == PORTMAP_UPNP_CONFLICT) {
         /* ConflictInMappingEntry: port was reassigned (e.g. after router reboot); relinquish ownership. */
-        portmap_fail(s, 718, "lost ownership (UPnP SOAP error 718)");
+        portmap_fail(s, PORTMAP_UPNP_CONFLICT, "lost ownership (UPnP SOAP error 718)");
         return false;
     }
     s->renew_failed_once = !ok;
     if (ok) {
         s->st.lease_seconds = grant.lease_s;
-        s->expires_ms = recomp_host_monotonic_ms_u64() + (uint64_t)grant.lease_s * 1000u;
+        s->expires_ms = sent_ms + (uint64_t)grant.lease_s * 1000u;
         pm_set_status(&s->st);
     }
     return true;
@@ -450,7 +467,7 @@ static void portmap_renew_loop(PortmapSession *s)
         while (!pm_wait_stop(3600u * 1000u)) {}
         return;
     }
-    uint64_t last_renew_ms = recomp_host_monotonic_ms_u64();
+    uint64_t last_renew_ms = s->lease_start_ms != 0u ? s->lease_start_ms : recomp_host_monotonic_ms_u64();
     s->expires_ms = last_renew_ms + (uint64_t)s->st.lease_seconds * 1000u;
     for (;;) {
         const uint64_t now = recomp_host_monotonic_ms_u64();
@@ -482,8 +499,12 @@ static void portmap_unmap(const PortmapSession *s)
 {
     if (!s->owned || s->st.state != RECOMP_LIVE_PORTMAP_MAPPED) return;
     if (s->st.lease_seconds != 0u && recomp_host_monotonic_ms_u64() >= s->expires_ms) return;
-    if (s->st.proto != RECOMP_LIVE_PORTMAP_UPNP) gateway_unmap(s, s->st.proto, s->unmap_ms);
-    else if (!s->renew_failed_once) portmap_upnp_soap_delete(&s->upnp, s->internal_port, s->unmap_ms);
+    if (s->st.proto != RECOMP_LIVE_PORTMAP_UPNP) {
+        gateway_unmap(s, s->st.proto, s->unmap_ms);
+    } else if (!s->renew_failed_once &&
+        portmap_upnp_check_existing(&s->upnp, s->local_ipv4, s->internal_port, s->unmap_ms, true) == PORTMAP_UPNP_OK) {
+        portmap_upnp_soap_delete(&s->upnp, s->internal_port, s->unmap_ms);
+    }
 }
 
 #ifdef _WIN32

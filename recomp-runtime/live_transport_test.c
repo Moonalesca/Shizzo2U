@@ -3000,7 +3000,9 @@ int main(void)
         /* --- RECOMP_LIVE_PORT binds a fixed UDP port, falling back if busy --- */
         SOCKET probe_sock = INVALID_SOCKET;
         struct sockaddr_in probe_addr;
-        if (bind_loopback(&probe_sock, &probe_addr)) {
+        const bool probe_ok = bind_loopback(&probe_sock, &probe_addr);
+        check("RECOMP_LIVE_PORT probe socket binds", probe_ok);
+        if (probe_ok) {
             const uint16_t chosen_port = ntohs(probe_addr.sin_port);
             char port_text[16];
             snprintf(port_text, sizeof port_text, "%u", (unsigned)chosen_port);

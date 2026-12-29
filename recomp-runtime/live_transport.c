@@ -943,6 +943,13 @@ static void log_alternate_port(LivePeer *peer)
     peer->learned_logged = true;
 }
 
+static bool tokens_equal(const uint8_t *a, const uint8_t *b, size_t n)
+{
+    volatile uint8_t diff = 0u;
+    for (size_t i = 0u; i < n; ++i) diff = (uint8_t)(diff | (uint8_t)(a[i] ^ b[i]));
+    return diff == 0u;
+}
+
 /* A punch from an introduced peer: the only datagram that sets or moves the
    direct path, or upgrades a relayed peer back to it. */
 static void peer_handle_punch(LivePeer *peer, const RecompNetAddr *from, const uint8_t *payload,
@@ -960,7 +967,7 @@ static void peer_handle_punch(LivePeer *peer, const RecompNetAddr *from, const u
     const bool answer = payload_size == RECOMP_NETPLAY_TOKEN_BYTES + 1u &&
         payload[RECOMP_NETPLAY_TOKEN_BYTES] == 1u;
     if ((payload_size != RECOMP_NETPLAY_TOKEN_BYTES && !answer) ||
-        memcmp(payload, peer->token, RECOMP_NETPLAY_TOKEN_BYTES) != 0)
+        !tokens_equal(payload, peer->token, RECOMP_NETPLAY_TOKEN_BYTES))
         return; /* another pairing's punch proves nothing */
 
     const uint64_t now = peer_clock_ms();

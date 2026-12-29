@@ -185,6 +185,21 @@ static bool xml_next_element(const char *p, const char *end, const char *tag,
     return true;
 }
 
+/* True when [start, end) contains a well-formed <[ns:]tag/> or <[ns:]tag>...</[ns:]tag>. */
+static bool xml_has_element(const char *start, const char *end, const char *tag)
+{
+    const char *gt = NULL;
+    if (xml_next_tag(start, end, tag, false, &gt) == NULL) return false;
+    return gt[-1] == '/' || xml_next_tag(gt + 1, end, tag, true, &gt) != NULL;
+}
+
+static bool soap_has_fault(const char *start, const char *end)
+{
+    const char *gt = NULL;
+    return xml_next_tag(start, end, "UPnPError", false, &gt) != NULL ||
+        xml_next_tag(start, end, "Fault", false, &gt) != NULL;
+}
+
 static bool xml_tag_value(const char *start, const char *end, const char *tag, char *out, size_t cap)
 {
     const char *inner = NULL, *inner_end = NULL, *next = NULL;
@@ -381,48 +396,47 @@ static int upnp_soap_post(const PortmapUpnpService *svc, const char *action, uin
 
     const int status = http_request(svc->host_ipv4, svc->port, req, (size_t)rlen, resp, resp_cap,
         timeout_ms, ignore_stop, unknown_out);
+    const char *rend = resp + strlen(resp);
     char code_str[16];
     unsigned code = 0u;
-    if (status > 0 && status != 200 &&
-        xml_tag_value(resp, resp + strlen(resp), "errorCode", code_str, sizeof code_str) &&
+    if (status > 0 && (status != 200 || soap_has_fault(resp, rend)) &&
+        xml_tag_value(resp, rend, "errorCode", code_str, sizeof code_str) &&
         parse_strict_uint(code_str, 9999u, &code))
         *soap_err = (int)code;
     return status;
 }
 
-enum {
-    UPNP_OK = 0,
-    UPNP_NO_SUCH_ENTRY = 714,
-    UPNP_CONFLICT = 718,
-    UPNP_ONLY_PERMANENT_LEASES = 725,
-};
-
-/* Looks up our UDP port on the router. Returns UPNP_OK when an enabled rule already
-   maps it to this host, UPNP_NO_SUCH_ENTRY only when the router says so,
-   UPNP_CONFLICT when the entry is disabled or another client's, and otherwise
-   (timeout, bad framing) another error code or -1. */
-static int upnp_check_existing(const PortmapUpnpService *svc, uint32_t local_ipv4, uint16_t udp_port,
-    unsigned timeout_ms)
+/* Looks up our UDP port on the router. Returns PORTMAP_UPNP_OK when an enabled
+   rule already maps it to this host, PORTMAP_UPNP_NO_SUCH_ENTRY only when the
+   router says so, PORTMAP_UPNP_CONFLICT when the entry is disabled or another
+   client's, and otherwise (timeout, bad framing, missing fields) another error
+   code or -1. */
+int portmap_upnp_check_existing(const PortmapUpnpService *svc, uint32_t local_ipv4, uint16_t udp_port,
+    unsigned timeout_ms, bool ignore_stop)
 {
     char resp[4096];
     int soap_err = 0;
     bool unknown = false;
     const int status = upnp_soap_post(svc, "GetSpecificPortMappingEntry", udp_port, "", resp, sizeof resp,
-        timeout_ms, false, &soap_err, &unknown);
-    if (status != 200) return soap_err != 0 ? soap_err : -1;
+        timeout_ms, ignore_stop, &soap_err, &unknown);
+    if (status != 200 || soap_err != 0) return soap_err != 0 ? soap_err : -1;
 
     const char *rend = resp + strlen(resp);
     char local_str[16], client[64], iport_str[16], enabled_str[16];
     unsigned existing_port = 0u;
     if (!xml_tag_value(resp, rend, "NewInternalClient", client, sizeof client) ||
         !xml_tag_value(resp, rend, "NewInternalPort", iport_str, sizeof iport_str) ||
-        !parse_strict_uint(iport_str, 65535u, &existing_port))
+        !parse_strict_uint(iport_str, 65535u, &existing_port) ||
+        !xml_tag_value(resp, rend, "NewEnabled", enabled_str, sizeof enabled_str))
         return -1;
-    if (xml_tag_value(resp, rend, "NewEnabled", enabled_str, sizeof enabled_str) &&
-        (strcmp(enabled_str, "0") == 0 || ci_equal(enabled_str, "false")))
-        return UPNP_CONFLICT;
+    if (strcmp(enabled_str, "0") == 0 || ci_equal(enabled_str, "false"))
+        return PORTMAP_UPNP_CONFLICT;
+    if (strcmp(enabled_str, "1") != 0 && !ci_equal(enabled_str, "true"))
+        return -1;
     portmap_format_ipv4(local_ipv4, local_str);
-    return strcmp(client, local_str) == 0 && existing_port == (unsigned)udp_port ? UPNP_OK : UPNP_CONFLICT;
+    return strcmp(client, local_str) == 0 && existing_port == (unsigned)udp_port
+        ? PORTMAP_UPNP_OK
+        : PORTMAP_UPNP_CONFLICT;
 }
 
 /* *sent_unknown (optional) reports that the router may have added the mapping
@@ -440,10 +454,12 @@ bool portmap_upnp_soap_add(const PortmapUpnpService *svc, uint32_t local_ipv4, u
         (unsigned)internal_port, local_str, PORTMAP_UPNP_DESCRIPTION, (unsigned)lease_s);
     const int status = upnp_soap_post(svc, "AddPortMapping", external_port, args, resp, sizeof resp,
         timeout_ms, false, soap_err, &unknown);
-    if (sent_unknown != NULL) *sent_unknown = unknown;
     const char *rend = resp + strlen(resp);
-    return status == 200 && ci_find_range(resp, rend, "UPnPError") == NULL &&
-        ci_find_range(resp, rend, ":Fault") == NULL;
+    const bool fault = soap_has_fault(resp, rend);
+    const bool ok = status == 200 && !fault && xml_has_element(resp, rend, "AddPortMappingResponse");
+    if (status == 200 && !ok && !fault) unknown = true;
+    if (sent_unknown != NULL) *sent_unknown = unknown;
+    return ok;
 }
 
 void portmap_upnp_soap_delete(const PortmapUpnpService *svc, uint16_t external_port, unsigned timeout_ms)
@@ -521,26 +537,28 @@ static unsigned ssdp_discover(uint32_t local_ipv4, uint32_t ssdp_ipv4, uint16_t 
    error and the latest AddPortMapping error. */
 static bool upnp_map_service(const PortmapUpnpService *svc, uint32_t local_ipv4, uint16_t internal_port,
     uint32_t lease_s, unsigned http_timeout_ms, unsigned unmap_timeout_ms, uint32_t *lease_out,
-    bool *owned_out, int *soap_err)
+    bool *owned_out, uint64_t *lease_start_ms, int *soap_err)
 {
     /* Fail closed on ownership: only Add/Delete when the router explicitly
        confirms no entry exists (SOAP 714). Preserve existing rules for our host+port. */
-    const int existing = upnp_check_existing(svc, local_ipv4, internal_port, http_timeout_ms);
+    const int existing = portmap_upnp_check_existing(svc, local_ipv4, internal_port, http_timeout_ms, false);
     if (portmap_stopping()) return false;
     *lease_out = 0u;
     *owned_out = false; /* a preserved rule is neither renewed nor deleted by us, even if finite */
-    if (existing == UPNP_OK) return true;
-    if (existing != UPNP_NO_SUCH_ENTRY) {
+    if (existing == PORTMAP_UPNP_OK) return true;
+    if (existing != PORTMAP_UPNP_NO_SUCH_ENTRY) {
         if (*soap_err == 0 && existing > 0) *soap_err = existing;
         return false;
     }
 
     int err = 0;
     bool unknown = false;
+    *lease_start_ms = recomp_host_monotonic_ms_u64();
     bool ok = portmap_upnp_soap_add(svc, local_ipv4, internal_port, internal_port, lease_s,
         http_timeout_ms, &err, &unknown);
-    if (!ok && err == UPNP_ONLY_PERMANENT_LEASES && lease_s != 0u && !portmap_stopping()) {
+    if (!ok && err == PORTMAP_UPNP_ONLY_PERMANENT_LEASES && lease_s != 0u && !portmap_stopping()) {
         lease_s = 0u;
+        *lease_start_ms = recomp_host_monotonic_ms_u64();
         ok = portmap_upnp_soap_add(svc, local_ipv4, internal_port, internal_port, 0u,
             http_timeout_ms, &err, &unknown);
     }
@@ -559,7 +577,7 @@ static bool upnp_map_service(const PortmapUpnpService *svc, uint32_t local_ipv4,
 bool portmap_upnp_discover_and_map(uint32_t local_ipv4, uint16_t internal_port, uint32_t lease_s,
     uint32_t ssdp_ipv4, uint16_t ssdp_port, bool allow_loopback, unsigned ssdp_timeout_ms,
     unsigned http_timeout_ms, unsigned unmap_timeout_ms, PortmapUpnpService *svc_out, uint32_t *lease_out,
-    bool *owned_out, int *soap_err)
+    bool *owned_out, uint64_t *lease_start_ms, int *soap_err)
 {
     char locations[PORTMAP_MAX_LOCATIONS][PORTMAP_URL_BYTES];
     const unsigned count = ssdp_discover(local_ipv4, ssdp_ipv4, ssdp_port, allow_loopback, ssdp_timeout_ms, locations);
@@ -590,7 +608,7 @@ bool portmap_upnp_discover_and_map(uint32_t local_ipv4, uint16_t internal_port, 
                 continue;
             strcpy(svc_out->service_type, services[s].service_type);
             mapped = upnp_map_service(svc_out, local_ipv4, internal_port, lease_s, http_timeout_ms,
-                unmap_timeout_ms, lease_out, owned_out, soap_err);
+                unmap_timeout_ms, lease_out, owned_out, lease_start_ms, soap_err);
         }
     }
     return mapped;
