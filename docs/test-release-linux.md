@@ -44,7 +44,8 @@ Build (once, about 2 to 6 minutes):
 
       ./build_game.sh "/path/to/disc2.iso"
 
-3. Wait for "Build complete". The build is checked against the exact
+3. Wait for "Build complete", or "Built without DOA1 Ultimate" if DOA1
+   Ultimate could not be built. DOA2 Ultimate is checked against the exact
    program the developers tested; any difference stops the build.
 
 Or build from the launcher: ./launcher.sh opens on its GAME page.
@@ -63,7 +64,8 @@ Extract this ZIP under your home folder and, in Desktop Mode, either run
 To play in Game Mode, add launcher.sh with "Add a Non-Steam Game" in Desktop
 Mode. If one controller drives two players, turn Steam Input off for it.
 
-Play: ./launcher.sh opens a menu mirroring the Windows launcher: resolution,
+Play: ./launcher.sh opens a menu mirroring the Windows launcher: DOA2
+Ultimate or DOA1 Ultimate under Title on GAME; resolution,
 display mode, VRR, aspect ratio, frame rate, MSAA, SMAA, sharpening, ambient
 occlusion and lighting on VIDEO; stereo or 5.1, Hit Voices and Import DOA4
 Voices on AUDIO; intro skip, unlocks, CPU costumes, dedication card, Stage
@@ -73,11 +75,13 @@ Folder on JUKEBOX. Disc images can also be dropped on the window: Disc 2
 builds the game, and DOA3, DOA4, DOAXBV or decrypted Dimensions images import
 their soundtracks (DOA4 also imports its hit voices; DOA4 imports require `ffmpeg`
 with the `xma1` decoder installed on your system, e.g. `sudo apt install ffmpeg`). Choose START GAME on the GAME
-page.
+page. Settings that apply only to DOA2 Ultimate are hidden while DOA1
+Ultimate is selected.
 A controller, the mouse or touch work; on the keyboard, arrows move and
 change values, Q and E switch pages, Enter selects and Esc goes back. It saves the choices
-and starts the game.
-./run_game.sh plays again with the saved choices. The
+and starts the chosen game.
+./run_game.sh plays again with the saved choices (add --play --saved --game doa1u
+or --play --saved --game doa2u to pick one). The
 first launch copies about 700 MB of the game's disc archives into its
 hard-disk cache, which takes a few seconds. Saves and the cache live in
 private/play-disc. Start + Back + both triggers resets the game.
