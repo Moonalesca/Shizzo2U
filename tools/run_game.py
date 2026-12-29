@@ -105,6 +105,8 @@ def saved_settings():
     if not saved:
         return {}
     options = {}
+    if saved.get("game") in ("doa2u", "doa1u"):
+        options["game"] = saved["game"]
     if saved.get("height") in (480, 720, 1080, 1440, 2160):
         options["resolution"] = saved["height"]
     if saved.get("msaa") in (1, 2, 4, 8, 16, 32):
@@ -505,6 +507,16 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
     program_dir = ROOT / ("private/program-doa1u" if game == "doa1u" else "private/program")
     receipt_path = program_dir / "receipt.json"
     if not receipt_path.is_file():
+        if game == "doa1u":
+            try:
+                selected_xbe("doa1u")
+            except ValueError:
+                raise ValueError("Dead or Alive 1 Ultimate is unavailable: no supported Doa1.xbe found"
+                                 " on the imported disc") from None
+            except (OSError, KeyError):
+                pass
+            raise ValueError('Dead or Alive 1 Ultimate is not built yet. Build it from your Disc 2 ISO and wait'
+                             ' for "Build complete"; if it says "Build failed", report that line')
         raise ValueError('The game is not built yet. Build it from your Disc 2 ISO and wait for '
                          '"Build complete"; if it says "Build failed", report that line')
     rebuild_after_update(receipt_path)
@@ -530,7 +542,9 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
     prepare_disc(selected.parent, disc)
     if game == "doa2u":
         seed_hdd_cache(disc)
-    xbe = disc / selected.name
+    # A play disc from another dump can spell the name in another case, which Linux tells apart. The exact name wins.
+    xbe = min((path for path in disc.iterdir() if path.name.lower() == selected.name.lower()),
+              key=lambda path: path.name != selected.name, default=disc / selected.name)
     if sha256(xbe) != sha256(selected):
         raise ValueError("Play disc belongs to a different game import")
     if game == "doa2u":
@@ -678,8 +692,8 @@ if __name__ == "__main__":
                         help="Hide the staff roll's dedication card for this run")
     parser.add_argument("--dump-textures", choices=("png", "dds"), metavar="{png,dds}",
                         help="Write each game texture once to textures/dumps as PNG or DDS")
-    parser.add_argument("--game", choices=("doa2u", "doa1u"), default="doa2u",
-                        help="Game title to launch (default: doa2u)")
+    parser.add_argument("--game", choices=("doa2u", "doa1u"), default=None,
+                        help="Game title to launch (default: saved choice or doa2u)")
     parser.add_argument("--saved", action="store_true",
                         help="Use the choices saved by the launcher in private/launcher.json")
     parser.add_argument("--launcher", action="store_true",
@@ -706,7 +720,7 @@ if __name__ == "__main__":
                              args.free_camera, args.random_cpu_costumes, args.no_dedication_card,
                              args.dump_textures, lighting=args.lighting, fps=args.fps, saved=use_saved,
                              swimsuits=args.swimsuits, ui_upscale=args.ui_upscale,
-                             menu_categories=args.menu_categories, game=args.game))
+                             menu_categories=args.menu_categories, game=args.game or saved.get("game", "doa2u")))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"Cannot run game: {error}", file=sys.stderr)
         raise SystemExit(1)
