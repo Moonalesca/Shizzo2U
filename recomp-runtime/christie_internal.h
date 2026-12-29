@@ -405,6 +405,7 @@ typedef struct ChristieAssets {
     bool faces;
     uint32_t panel_rects, disc_panel_rects;
     uint32_t collision_list;
+    uint32_t ko_replay_list;
     uint32_t tag_pose_lists[2][2];
     bool helena_poses;
     bool helena_tag_throw;
