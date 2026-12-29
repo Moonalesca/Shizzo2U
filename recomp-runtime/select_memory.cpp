@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "select_memory.h"
 #include "christie.h"
+#include "costume_menu.h"
 #include "costume_select.h"
 #include "extra_costumes.h"
 #include "kernel_abi.h"
@@ -358,7 +359,8 @@ CostumeList *currentList;
    rear lighting and a +93 px widescreen offset) and Helena's (0x1f1) aims low
    (Y=0.75) for her crouched confirm pose; borrowing Kasumi's front-facing
    confirm camera (0x1ec), centered offset and front lighting frames both
-   upright fighters cleanly without altering their real confirm path. */
+   upright fighters cleanly without altering their real confirm path. The men
+   keep the portrait camera: theirs aim at the poses they confirm with. */
 void preview_setup_camera()
 {
     const uint32_t obj = kernel_arg(1u);
@@ -366,6 +368,7 @@ void preview_setup_camera()
     const bool fullBody = offline() && slot < SELECT_RECORD_COUNT &&
         costume_select::active(slot) &&
         obj == SELECT_PREVIEW_BASE + slot * SELECT_PREVIEW_STRIDE &&
+        recomp_costume_menu_girl(*recomp_memory(obj + SELECT_PREVIEW_CHARACTER, 1u)) >= 0 &&
         *recomp_memory(obj + SELECT_PREVIEW_CONFIRMED, 1u) == 0u;
     if (!fullBody) {
         sub_0012EA40();
@@ -427,15 +430,17 @@ void cycle_costume()
         }
     }
     /* Let the game skip unavailable and duplicate groups. At wrap, keep
-       the first legal group underneath DOAXBV, even on a one-costume profile. */
+       the first legal group underneath DOAXBV, even on a one-costume profile.
+       Without suits the browser opens on the costume worn, from either end. */
+    const bool keep = up || !costume_select::hasSuits(slot);
     uint8_t *group = recomp_memory(record + guest_byte(record + SELECT_RECORD_CURSOR), 1);
     const uint8_t before = *group;
     const uint8_t side = guest_byte(record + SELECT_RECORD_SIDE);
     const uint8_t beforeVar = costume_select::selectedVariant(side);
     uint32_t changed = kernel_call_lifted(sub_00122B20, args, 3);
     if (!selected && (up ? *group >= before : *group <= before) &&
-        costume_select::enter(slot, kernel_arg(1), record, side, up ? before : *group, up ? beforeVar : 0u)) {
-        if (up) {
+        costume_select::enter(slot, kernel_arg(1), record, side, keep ? before : *group, keep ? beforeVar : 0u)) {
+        if (keep) {
             *group = before;
             changed = 0;
         }
@@ -481,7 +486,8 @@ void choose_costume()
         return;
     }
     const unsigned slot = call_byte(sub_0011EFF0, &args[1], 1);
-    if (!costume_select::available(guest_byte(record + SELECT_RECORD_CHARACTER))) {
+    if (!costume_select::available(guest_byte(record + SELECT_RECORD_CHARACTER),
+            guest_byte(record + SELECT_RECORD_SIDE))) {
         const uint32_t result = kernel_call_lifted(choose_costume_next(), args, 2);
         costume_select::setNativeList(slot, guest_byte(record + SELECT_RECORD_STATE) == 1u);
         kernel_return(0, result);

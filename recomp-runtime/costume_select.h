@@ -48,10 +48,11 @@ struct PadButtons {
 void setOutfitProvider(const OutfitProvider *provider);
 uint8_t selectedVariant(unsigned side);
 void reset();
-bool available(uint8_t character);
+bool available(uint8_t character, uint8_t side);
 bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &buttons,
     uint32_t menu, uint32_t record, uint8_t side);
 bool active(unsigned slot);
+bool hasSuits(unsigned slot);
 bool enter(unsigned slot, uint32_t menu, uint32_t record, uint8_t side,
     uint8_t baseGroup, uint8_t baseVariant);
 void leave(unsigned slot);
