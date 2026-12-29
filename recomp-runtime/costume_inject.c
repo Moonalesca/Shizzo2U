@@ -59,9 +59,10 @@ enum {
 typedef struct SlotMap {
     uint32_t draw_list0, draw_list3;
     uint8_t character, costume;
-    uint8_t phys_counts[5]; /* strand, cloth_strand, accessory, rope, cloth_grid */
+    uint8_t phys_counts[8]; /* strand, cloth_strand, accessory, extra, rigid, rope, cloth_grid, fe_groups */
     uint64_t head_mask[2];
     uint64_t head_rigid_mask[2];
+    uint64_t prop_mask[2];
     int16_t hand_obj[2];
     uint32_t obj_ptrs[SLOT_OBJECTS];
     bool obj_ptrs_loaded;
@@ -457,10 +458,11 @@ static bool update_slot_map(unsigned s, uint8_t character, uint8_t costume)
     const uint32_t dl0 = *recomp_memory_u32(ctx + 0x08u);
     const uint32_t dl3 = *recomp_memory_u32(ctx + 0x14u);
     const uint32_t phys = ADDR_SLOT_PHYSICS + s * SLOT_PHYSICS_STRIDE;
-    const uint8_t pc[5] = {
+    const uint8_t pc[8] = {
         *recomp_memory(phys + 0x02u, 1u), *recomp_memory(phys + 0x03u, 1u),
-        *recomp_memory(phys + 0x04u, 1u), *recomp_memory(phys + 0x09u, 1u),
-        *recomp_memory(phys + 0x0au, 1u),
+        *recomp_memory(phys + 0x04u, 1u), *recomp_memory(phys + 0x05u, 1u),
+        *recomp_memory(phys + 0x06u, 1u), *recomp_memory(phys + 0x09u, 1u),
+        *recomp_memory(phys + 0x0au, 1u), *recomp_memory(phys + 0x0bu, 1u),
     };
     SlotMap *sm = &inject.slot_map[s];
     if (sm->draw_list0 == dl0 && sm->draw_list3 == dl3 && sm->character == character &&
@@ -487,20 +489,46 @@ static bool update_slot_map(unsigned s, uint8_t character, uint8_t costume)
         if (guest_addr_ok(alt, 4u)) mark_strand_id(sm->head_mask, *recomp_memory_u32(alt));
     }
     mark_head_cloth(sm->head_mask, phys + 0x2090u, pc[1], 16u);
-    mark_head_cloth(sm->head_mask, phys + 0x2b38u, pc[4], 8u);
+    mark_head_cloth(sm->head_mask, phys + 0x2b38u, pc[6], 8u);
     for (unsigned i = 0; i < (pc[2] < 8u ? pc[2] : 8u); ++i) {
         const uint32_t rec = phys + 0x2470u + i * 0x80u;
         if (*recomp_memory(rec + 2u, 1u) == 1u) mask_set(sm->head_mask, *recomp_memory_u16(rec + 0x0au));
     }
-    for (unsigned i = 0; i < (pc[3] < 4u ? pc[3] : 4u); ++i) {
+    for (unsigned i = 0; i < (pc[5] < 4u ? pc[5] : 4u); ++i) {
         const uint32_t rec = phys + 0x29f8u + i * 0xa0u;
         if (*recomp_memory(rec + 1u, 1u) != 1u && *recomp_memory(rec + 2u, 1u) != 1u) continue;
         const uint32_t hdr = *recomp_memory_u32(rec + 0x8cu);
         if (guest_addr_ok(hdr, 4u)) mask_set(sm->head_mask, *recomp_memory_u16(hdr + 2u) & 0x0fffu);
     }
+    /* Keep cutscene/victory hand props (Helena's kind-8 locket+chain and
+       hidden-by-default hand kind-3/0xfe props like her rose) visible when a
+       DOAXBV swimsuit replaces a stock costume. */
+    for (unsigned i = 0; i < (pc[3] < 5u ? pc[3] : 5u); ++i) {
+        const uint32_t rec = phys + 0x25f0u + i * 0x48u;
+        if (*recomp_memory(rec, 1u) != 8u) continue;
+        const uint32_t data = *recomp_memory_u32(rec + 0x10u);
+        if (!guest_addr_ok(data, 0x34u)) continue;
+        mask_set(sm->prop_mask, *recomp_memory_u16(data + 0x02u));
+        mask_set(sm->prop_mask, *recomp_memory_u16(data + 0x1au));
+        mask_set(sm->prop_mask, *recomp_memory_u16(data + 0x32u));
+    }
+    for (unsigned i = 0; i < (pc[7] < 16u ? pc[7] : 16u); ++i) {
+        const uint32_t grp = phys + 0xf718u + i * 0x24u;
+        if (*recomp_memory(grp, 1u) != 3u) continue;
+        const uint32_t v0 = *recomp_memory_u32(grp + 4u);
+        const uint32_t v1 = *recomp_memory_u32(grp + 8u);
+        if (!guest_addr_ok(v0, 4u) || !guest_addr_ok(v1, 4u)) continue;
+        const uint8_t b1 = *recomp_memory(v1 + 3u, 1u);
+        if (*recomp_memory(v0 + 2u, 1u) == 0u && *recomp_memory(v1 + 2u, 1u) == 1u &&
+            (b1 == 5u || b1 == 11u)) {
+            mask_set(sm->prop_mask, *recomp_memory_u16(v1) & 0x0fffu);
+        }
+    }
     /* Never keep an object that the draw list binds to a non-head body bone. */
     sm->head_mask[0] &= ~body_mask[0];
     sm->head_mask[1] &= ~body_mask[1];
+    sm->prop_mask[0] &= ~body_mask[0];
+    sm->prop_mask[1] &= ~body_mask[1];
     recomp_guest_load(sm->obj_ptrs, ADDR_SLOT_OBJECTS + s * SLOT_OBJECTS * 4u, sizeof sm->obj_ptrs);
     sm->obj_ptrs_loaded = true;
     return true;
@@ -773,6 +801,7 @@ bool recomp_costume_inject_draw(uint32_t vertex_data, const float world[16],
     }
     const bool is_head = obj >= 0 && mask_has(sm->head_mask, (uint32_t)obj);
     const bool is_head_rigid = obj >= 0 && mask_has(sm->head_rigid_mask, (uint32_t)obj);
+    if (obj >= 0 && mask_has(sm->prop_mask, (uint32_t)obj)) return false;
     const bool keep_native_hands = native_hands_enabled(ch);
     if (!keep_native_hands && obj >= 0) {
         if (obj == sm->hand_obj[0]) measure_hand_obj(f, 0u, present, template_draw);
