@@ -1856,10 +1856,13 @@ RecompD3dPresenterError bindTarget(
                         UINT64 prior = 0u;
                         HRESULT hr;
                         while ((hr = recompD3dQueryData(presenter->context, presenter->device, vis, &prior)) == S_FALSE) {}
-                        if (hr == S_OK) {
-                            const double d = presenter->target_scale_x * presenter->target_scale_y * presenter->target_samples;
-                            presenter->visibility_carry += static_cast<double>(prior) / (d > 0.0 ? d : 1.0);
+                        if (FAILED(hr)) {
+                            releaseCom(render);
+                            releaseCom(sample);
+                            return RECOMP_D3D_PRESENTER_HOST_FAILURE;
                         }
+                        const double d = presenter->target_scale_x * presenter->target_scale_y * presenter->target_samples;
+                        presenter->visibility_carry += static_cast<double>(prior) / (d > 0.0 ? d : 1.0);
                     }
                 }
                 blitPicture(presenter, entry->sample_view, render, fullViewport(entry->host_width, entry->host_height));

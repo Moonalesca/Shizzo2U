@@ -46,8 +46,9 @@ template <typename Context, typename Device, typename Query>
 auto recompD3dQueryData(Context *context, Device *device, Query *query, uint64_t *count)
 {
     const auto result = context->GetData(query, count, sizeof *count, 0u);
+    if (result != 1) return result;
     const auto removed = device->GetDeviceRemovedReason();
-    return result == 1 && removed < 0 ? removed : result;
+    return removed < 0 ? removed : result;
 }
 
 // Default-initializes instead of zeroing; Debug builds rebind to proxy types.
