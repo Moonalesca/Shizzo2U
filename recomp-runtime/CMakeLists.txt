@@ -579,6 +579,12 @@ if(NOT MSVC)
     target_link_libraries(recomp_game_render_decomp_test PRIVATE m)
 endif()
 add_test(NAME recomp-runtime-game-render-decomp COMMAND recomp_game_render_decomp_test)
+add_executable(recomp_decomp_diff_harness_test decomp_diff_harness.c decomp_diff_harness_test.c
+    game_rollback_config.c $<TARGET_OBJECTS:recomp_game_decomp_test_objects>)
+if(NOT MSVC)
+    target_link_libraries(recomp_decomp_diff_harness_test PRIVATE m)
+endif()
+add_test(NAME recomp-runtime-decomp-diff-harness COMMAND recomp_decomp_diff_harness_test)
 
 # WP1 Guest Xbox Live API: the guest's XOnline/XNet thunks over
 # RecompLiveBackend (live_backend.h), plus the in-memory backend for tests.
