@@ -970,6 +970,11 @@ static int test_story_menu_bank_lookup_by_bone_bank(void)
     CHECK(recomp_costume_inject_menu_bank(1u) == 0u);
     CHECK(recomp_costume_inject_menu_bank(0u) == 1u);
 
+    /* A mirror scene: side 0 stays the player and the copy on bank 0 the CPU. */
+    setup_slot(1u, 0u, 0x0cu, 20u, 1u, 2u, 8u, 9u);
+    CHECK(recomp_costume_inject_menu_bank(1u) == 0u);
+    CHECK(recomp_costume_inject_menu_bank(0u) == 1u);
+
     *recomp_memory(ADDR_BATTLE_DEMO_SCENE, 1u) = 0u;
     CHECK(recomp_costume_inject_menu_bank(1u) == 1u);
     CHECK(recomp_costume_inject_menu_bank(0u) == 0u);

@@ -614,6 +614,11 @@ static unsigned fighter_for_slot(unsigned s, uint32_t bone_ptr)
     return tag_actor_bank(physical_fighter_for_slot(s, bone_ptr));
 }
 
+static unsigned slot_bank(unsigned s)
+{
+    return fighter_for_slot(s, *recomp_memory_u32(ADDR_SLOT_DRAW_CTX + s * SLOT_DRAW_CTX_STRIDE + 0x28u));
+}
+
 static bool slot_matches_story_player(unsigned slot, uint8_t story_ch, uint8_t story_cos)
 {
     if (slot >= FIGHTERS) return false;
@@ -663,19 +668,18 @@ static unsigned menu_bank_for_draw(unsigned f, unsigned s, uint8_t ch, uint8_t c
     const uint8_t story_cos = *recomp_memory(ADDR_STORY_PLAYER_COS, 1u);
     const unsigned human_team = story_human_team();
     bool is_player = ch == story_ch && costume == story_cos;
-    if (is_player && f > 0u) {
+    if (is_player) {
         const int active0 = active_side_slot(0u);
         const int active1 = active_side_slot(1u);
         if (active0 >= 0 || active1 >= 0) {
-            if (active0 >= 0 && (unsigned)active0 != s &&
+            /* Side 0 is the player in a mirror scene, whichever bank it draws. */
+            if (active0 >= 0 && (unsigned)active0 != s && slot_bank((unsigned)active0) != f &&
                 slot_matches_story_player((unsigned)active0, story_ch, story_cos))
                 is_player = false;
         } else {
             for (unsigned o = 0u; o < FIGHTERS; ++o) {
                 if (o == s || !slot_matches_story_player(o, story_ch, story_cos)) continue;
-                const uint32_t obone =
-                    *recomp_memory_u32(ADDR_SLOT_DRAW_CTX + o * SLOT_DRAW_CTX_STRIDE + 0x28u);
-                if (fighter_for_slot(o, obone) < f) { is_player = false; break; }
+                if (slot_bank(o) < f) { is_player = false; break; }
             }
         }
     }
@@ -689,8 +693,7 @@ unsigned recomp_costume_inject_menu_bank(unsigned fighter)
     const unsigned resolved = tag_actor_bank(fighter);
     const int active = active_side_slot(resolved);
     /* Only if that side draws the bone bank asked for; else find the slot that does. */
-    if (active >= 0 && fighter_for_slot((unsigned)active,
-            *recomp_memory_u32(ADDR_SLOT_DRAW_CTX + (unsigned)active * SLOT_DRAW_CTX_STRIDE + 0x28u)) == resolved) {
+    if (active >= 0 && slot_bank((unsigned)active) == resolved) {
         const unsigned s = (unsigned)active;
         const uint8_t ch = *recomp_memory(ADDR_SLOT_INFO + s * SLOT_INFO_STRIDE + 2u, 1u);
         const uint8_t costume = *recomp_memory(ADDR_SLOT_INFO + s * SLOT_INFO_STRIDE + 3u, 1u);
