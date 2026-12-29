@@ -299,15 +299,11 @@ class PrerequisiteTests(unittest.TestCase):
         }
 
         def expand(value):
-            prev = None
-            while prev != value:
-                prev = value
-                value = re.sub(
-                    r"\$\{([A-Za-z0-9_]+)\}",
-                    lambda m: variables.get(m.group(1), m.group(0)),
-                    value,
-                )
-            return value
+            return re.sub(
+                r"\$\{([A-Za-z0-9_]+)\}",
+                lambda m: variables.get(m.group(1), m.group(0)),
+                value,
+            )
 
         # Strip comments outside double quotes while keeping line breaks.
         cleaned_lines = []
@@ -328,10 +324,11 @@ class PrerequisiteTests(unittest.TestCase):
             cleaned_lines.append("".join(out))
         cleaned = "\n".join(cleaned_lines)
 
-        downloads = []
+        downloads = {"win32": [], "non_win32": [], "common": []}
         in_function = False
+        if_stack = []
         for match in re.finditer(
-            r"\b(function|endfunction|set|recomp_download_verified)\s*\(([^()]*)\)",
+            r"\b(function|endfunction|if|elseif|else|endif|set|recomp_download_verified)\s*\(([^()]*)\)",
             cleaned,
             re.IGNORECASE,
         ):
@@ -343,6 +340,29 @@ class PrerequisiteTests(unittest.TestCase):
                 in_function = False
                 continue
             if in_function:
+                continue
+            if cmd == "if":
+                cond = " ".join(raw_args.split()).upper()
+                if cond == "WIN32":
+                    if_stack.append("win32")
+                elif cond == "NOT WIN32":
+                    if_stack.append("non_win32")
+                else:
+                    if_stack.append("other")
+                continue
+            if cmd == "elseif":
+                cond = " ".join(raw_args.split()).upper()
+                if if_stack:
+                    if_stack[-1] = "win32" if cond == "WIN32" else ("non_win32" if cond == "NOT WIN32" else "other")
+                continue
+            if cmd == "else":
+                if if_stack:
+                    prev = if_stack[-1]
+                    if_stack[-1] = "non_win32" if prev == "win32" else ("win32" if prev == "non_win32" else "other")
+                continue
+            if cmd == "endif":
+                if if_stack:
+                    if_stack.pop()
                 continue
             args = [tok[1:-1] if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"' else tok
                     for tok in re.findall(r'"(?:\\.|[^"])*"|[^\s]+', raw_args)]
@@ -358,11 +378,13 @@ class PrerequisiteTests(unittest.TestCase):
                 prefix = f"{build_sentinel}/"
                 if not dest.startswith(prefix):
                     raise AssertionError(f"Download destination not rooted at build dir: {dest!r}")
-                downloads.append((dest[len(prefix):], url, digest.lower()))
+                bucket = "win32" if "win32" in if_stack else ("non_win32" if "non_win32" in if_stack else "common")
+                downloads[bucket].append((dest[len(prefix):], url, digest.lower()))
+        total_parsed = sum(len(entries) for entries in downloads.values())
         total_calls = len(re.findall(r"\brecomp_download_verified\s*\(", cleaned, re.IGNORECASE))
-        if len(downloads) != total_calls:
+        if total_parsed != total_calls:
             raise AssertionError(
-                f"Parsed {len(downloads)} recomp_download_verified calls, expected {total_calls}")
+                f"Parsed {total_parsed} recomp_download_verified calls, expected {total_calls}")
         return downloads
 
     def test_cmake_downloads_stay_in_sync_with_cmakelists(self):
@@ -371,23 +393,21 @@ class PrerequisiteTests(unittest.TestCase):
         # Every CMake network fetch must go through recomp_download_verified.
         self.assertEqual(len(re.findall(r"\bfile\s*\(\s*DOWNLOAD\b", cmake_text, re.IGNORECASE)), 1)
 
-        cmake_entries = self._parse_cmakelists_downloads(cmake_text)
-        prefetch_entries = list(
-            prerequisites.CMAKE_WINDOWS_DOWNLOADS
-            + prerequisites.CMAKE_NON_WINDOWS_DOWNLOADS
-            + prerequisites.CMAKE_LINUX_SDL3_DOWNLOAD
-            + prerequisites.CMAKE_COMMON_DOWNLOADS
-        )
-        self.assertEqual(len(cmake_entries), len({rel for rel, _, _ in cmake_entries}),
+        cmake_buckets = self._parse_cmakelists_downloads(cmake_text)
+        prefetch_buckets = {
+            "win32": list(prerequisites.CMAKE_WINDOWS_DOWNLOADS),
+            "non_win32": list(prerequisites.CMAKE_NON_WINDOWS_DOWNLOADS + prerequisites.CMAKE_LINUX_SDL3_DOWNLOAD),
+            "common": list(prerequisites.CMAKE_COMMON_DOWNLOADS),
+        }
+        all_cmake = [entry for entries in cmake_buckets.values() for entry in entries]
+        all_prefetch = [entry for entries in prefetch_buckets.values() for entry in entries]
+        self.assertEqual(len(all_cmake), len({rel for rel, _, _ in all_cmake}),
                          "Duplicate download destination in CMakeLists.txt")
-        self.assertEqual(len(prefetch_entries), len({rel for rel, _, _ in prefetch_entries}),
+        self.assertEqual(len(all_prefetch), len({rel for rel, _, _ in all_prefetch}),
                          "Duplicate download destination in build_prerequisites.py")
-        self.assertEqual(set(prefetch_entries), set(cmake_entries))
-        # Spot-check key patched and platform-specific paths stay in the right bucket.
-        common_paths = {rel for rel, _, _ in prerequisites.CMAKE_COMMON_DOWNLOADS}
-        self.assertTrue({"xbrz_upstream.cpp", "xbrz_upstream.h", "xbrz/config.h", "pl_mpeg_upstream.h"} <= common_paths)
-        non_win_paths = {rel for rel, _, _ in prerequisites.CMAKE_NON_WINDOWS_DOWNLOADS}
-        self.assertIn("_deps/miniaudio/miniaudio.h", non_win_paths)
+        for bucket in ("win32", "non_win32", "common"):
+            self.assertEqual(set(prefetch_buckets[bucket]), set(cmake_buckets[bucket]),
+                             f"Download mismatch in {bucket} bucket")
 
     def test_prefetch_cmake_downloads_reports_mismatches_and_failures(self):
         build_dir = self.root / "build"
