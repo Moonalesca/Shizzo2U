@@ -171,11 +171,17 @@ typedef struct RecompOverlayRandomHint {
     char key[RECOMP_OVERLAY_STAGE_KEY_SIZE];
 } RecompOverlayRandomHint;
 
+typedef struct RecompOverlayNotice {
+    bool visible;
+    char text[80]; /* UTF-8 */
+} RecompOverlayNotice;
+
 typedef struct RecompOverlayHudSnapshot {
     RecompOverlayFrameData frame_data;
     RecompOverlayNetplayStats netplay;
     RecompOverlayStageVariant stage_variant;
     RecompOverlayRandomHint random_hint;
+    RecompOverlayNotice notice;
 } RecompOverlayHudSnapshot;
 
 void recomp_overlay_hud_publish_frame_data(const RecompOverlayFrameData *data);
@@ -190,6 +196,10 @@ void recomp_overlay_hud_publish_stage_variant_at(const RecompOverlayStageVariant
 
 void recomp_overlay_hud_publish_random_hint(const RecompOverlayRandomHint *hint);
 void recomp_overlay_hud_publish_random_hint_at(const RecompOverlayRandomHint *hint, double now_ms);
+
+/* One line at the top of the picture; NULL text clears it. */
+void recomp_overlay_hud_publish_notice(const char *text);
+void recomp_overlay_hud_publish_notice_at(const char *text, double now_ms);
 
 /* Atomically copies both active, unhidden HUD snapshots under a single lock.
    Returns true when at least one HUD panel is visible. */

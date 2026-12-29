@@ -149,5 +149,12 @@ int main(void)
     recomp_overlay_hud_publish_stage_variant(NULL);
     expect("clearing stage variant hides overlay", !recomp_overlay_hud_any_visible());
 
+    recomp_overlay_hud_publish_notice_at("Lost", 3000.0);
+    expect("notice round-trips", recomp_overlay_hud_take_all_at(&all, 3100.0) && all.notice.visible &&
+        strcmp(all.notice.text, "Lost") == 0);
+    expect("stale notice expires", !recomp_overlay_hud_take_all_at(&all, 3000.0 + (double)RECOMP_OVERLAY_HUD_STALE_MS + 1.0));
+    recomp_overlay_hud_publish_notice(NULL);
+    expect("clearing the notice hides overlay", !recomp_overlay_hud_any_visible());
+
     return failures == 0 ? 0 : 1;
 }

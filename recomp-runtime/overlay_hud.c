@@ -3,6 +3,7 @@
 #include "host_spinlock.h"
 #include "host_time.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static RecompOverlayFrameData published_frame_data;
@@ -10,12 +11,14 @@ static double published_frame_data_ms;
 static RecompOverlayNetplayStats published_netplay;
 static RecompOverlayStageVariant published_stage_variant;
 static RecompOverlayRandomHint published_random_hint;
+static RecompOverlayNotice published_notice;
 static bool hud_hidden;
 static RecompHostSpinlock hud_lock = RECOMP_HOST_SPINLOCK_INIT;
 
 static double published_netplay_ms;
 static double published_stage_variant_ms;
 static double published_random_hint_ms;
+static double published_notice_ms;
 
 static bool snapshot_fresh(bool visible, double published_ms, double now_ms)
 {
@@ -43,6 +46,11 @@ static bool stage_variant_fresh(double now_ms)
 static bool random_hint_fresh(double now_ms)
 {
     return snapshot_fresh(published_random_hint.visible, published_random_hint_ms, now_ms);
+}
+
+static bool notice_fresh(double now_ms)
+{
+    return snapshot_fresh(published_notice.visible, published_notice_ms, now_ms);
 }
 
 void recomp_overlay_hud_publish_frame_data_at(const RecompOverlayFrameData *data, double now_ms)
@@ -117,6 +125,20 @@ void recomp_overlay_hud_publish_random_hint(const RecompOverlayRandomHint *hint)
     recomp_overlay_hud_publish_random_hint_at(hint, recomp_host_monotonic_ms());
 }
 
+void recomp_overlay_hud_publish_notice_at(const char *text, double now_ms)
+{
+    recomp_host_spinlock_lock(&hud_lock);
+    published_notice.visible = text != NULL;
+    snprintf(published_notice.text, sizeof published_notice.text, "%s", text != NULL ? text : "");
+    published_notice_ms = text != NULL ? now_ms : 0.0;
+    recomp_host_spinlock_unlock(&hud_lock);
+}
+
+void recomp_overlay_hud_publish_notice(const char *text)
+{
+    recomp_overlay_hud_publish_notice_at(text, recomp_host_monotonic_ms());
+}
+
 bool recomp_overlay_hud_take_all_at(RecompOverlayHudSnapshot *out, double now_ms)
 {
     if (out == NULL) return false;
@@ -127,10 +149,11 @@ bool recomp_overlay_hud_take_all_at(RecompOverlayHudSnapshot *out, double now_ms
         if (netplay_fresh(now_ms)) out->netplay = published_netplay;
         if (stage_variant_fresh(now_ms)) out->stage_variant = published_stage_variant;
         if (random_hint_fresh(now_ms)) out->random_hint = published_random_hint;
+        if (notice_fresh(now_ms)) out->notice = published_notice;
     }
     recomp_host_spinlock_unlock(&hud_lock);
     return out->frame_data.visible || out->netplay.visible || out->stage_variant.visible ||
-        out->random_hint.visible;
+        out->random_hint.visible || out->notice.visible;
 }
 
 bool recomp_overlay_hud_take_all(RecompOverlayHudSnapshot *out)
@@ -168,7 +191,7 @@ bool recomp_overlay_hud_any_visible(void)
     recomp_host_spinlock_lock(&hud_lock);
     const bool any = !hud_hidden &&
         (frame_data_fresh(now_ms) || netplay_fresh(now_ms) || stage_variant_fresh(now_ms) ||
-         random_hint_fresh(now_ms));
+         random_hint_fresh(now_ms) || notice_fresh(now_ms));
     recomp_host_spinlock_unlock(&hud_lock);
     return any;
 }

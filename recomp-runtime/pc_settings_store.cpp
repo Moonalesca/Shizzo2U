@@ -13,6 +13,8 @@ namespace {
 
 using Entries = RecompSettingsEntries;
 
+constexpr const char *SOCDS[] = {"neutral", "up", "last", "off"}; // in RecompInputSocd's order
+
 const std::string *find(const Entries &entries, const char *key)
 {
     for (const auto &entry : entries)
@@ -128,6 +130,14 @@ void choose(const Entries &entries, const RecompPcSettingsStore &store, std::uin
     // Options is choice 0; an explicit Versus CPU level 1..8 is that choice.
     const int vsCpu = integer(entries, "versusCpuLevel", 0);
     choices[RECOMP_PC_VERSUS_CPU] = 1 <= vsCpu && vsCpu <= 8 ? static_cast<std::uint8_t>(vsCpu) : 0u;
+    const std::string socd = text(entries, "socd", SOCDS[0]);
+    choices[RECOMP_PC_SOCD] = 0u;
+    for (std::uint8_t i = 1u; i < std::size(SOCDS); ++i)
+        if (socd == SOCDS[i]) choices[RECOMP_PC_SOCD] = i;
+    const int deadzone = integer(entries, "stickDeadzone", 0);
+    choices[RECOMP_PC_STICK_DEADZONE] = 0u;
+    for (std::uint8_t i = 1u; i < std::size(RECOMP_PC_DEADZONES); ++i)
+        if (deadzone == RECOMP_PC_DEADZONES[i]) choices[RECOMP_PC_STICK_DEADZONE] = i;
 }
 
 void put(Entries *entries, const char *key, std::string value)
@@ -240,6 +250,9 @@ bool recomp_pc_settings_write(const std::string &path, const RecompPcSettingsSto
         put(&entries, "versusCpuLevel", std::to_string(choices[RECOMP_PC_VERSUS_CPU]));
     else
         put(&entries, "versusCpuLevel", "\"options\"");
+    put(&entries, "socd", std::string("\"") + SOCDS[choices[RECOMP_PC_SOCD] % std::size(SOCDS)] + "\"");
+    put(&entries, "stickDeadzone",
+        std::to_string(RECOMP_PC_DEADZONES[choices[RECOMP_PC_STICK_DEADZONE] % std::size(RECOMP_PC_DEADZONES)]));
     std::string out = "{";
     for (std::size_t i = 0u; i < entries.size(); ++i)
         out += (i == 0u ? "\"" : ",\"") + entries[i].first + "\":" + entries[i].second;
