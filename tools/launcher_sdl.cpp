@@ -3,7 +3,7 @@
 // display mode, anti-aliasing, SMAA, sharpening, ambient occlusion, lighting,
 // widescreen, frame rate, VRR, 5.1 surround, DOA4 hit voices, the intro skip,
 // unlocks, costumes, swimsuits, the free camera, texture dumping, keyboard
-// bindings, updates and the Jukebox's Import Disc, then exit 0 so run_game.py
+// bindings, updates and unified Import Disc, then exit 0 so run_game.py
 // starts the game. Mirrors tools/launcher.cs, with crisp TrueType text drawn on
 // a 960x540 canvas and scaled to the window/HiDPI output.
 // Gamepad, keyboard, mouse and touch all work, so it runs from Steam Game Mode.
@@ -63,12 +63,12 @@ const char *const kKeyboardPortLabels[] = {"P1", "P2", "P3", "P4"};
 
 enum Item {
     RESOLUTION, DISPLAY_MODE, MSAA, SMAA, SHARPEN, AO, LIGHTING, UI_UPSCALE, WIDESCREEN, FPS, VRR,
-    SURROUND, HIT_VOICES, IMPORT_VOICES,
-    SKIP_INTRO, MAIN_MENU, UNLOCKS, CPU_COSTUMES, FREE_CAMERA, SWIMSUITS, START_FAVORITE, IMPORT_COSTUMES,
-    DEDICATION, STAGE_SELECT, TEXTURE_DUMP, KEYBOARD_PORT, KEY_BINDINGS, CHRISTIE,
-    IMPORT_DISC, MUSIC_FOLDER,
+    SURROUND, HIT_VOICES,
+    SKIP_INTRO, MAIN_MENU, UNLOCKS, CPU_COSTUMES, FREE_CAMERA, SWIMSUITS, START_FAVORITE,
+    DEDICATION, STAGE_SELECT, TEXTURE_DUMP, KEYBOARD_PORT, KEY_BINDINGS,
+    MUSIC_FOLDER,
     UPDATE, CHECK_UPDATES,
-    CHOOSE_ISO, PLAY,
+    IMPORT_DISC, CHOOSE_ISO, PLAY,
     ITEM_COUNT
 };
 // One row per Item, in Item order: label, option count, toggle flag, optional section heading, and description.
@@ -86,8 +86,7 @@ const Row kRows[] = {
     {"Frame Rate", static_cast<int>(std::size(kFpsValues)), false, nullptr, "120-240 fps interpolates smoothly; 60 keeps original pacing, netplay-safe"},
     {"VRR", 2, true, nullptr, "For G-SYNC and FreeSync displays; fixed-refresh displays will tear when enabled"},
     {"Output", 2, false, "Sound", "5.1 plays the game's native surround mix"},
-    {"Hit Voices", static_cast<int>(std::size(kHitVoiceLabels)), false, "DOA4 Hit Voices", "Imported DOA4 hit grunts and KO voices in offline fights"},
-    {"Import DOA4 Voices", 1, false, nullptr, "Choose your Dead or Alive 4 ISO; existing clip selections are kept"},
+    {"Hit Voices", static_cast<int>(std::size(kHitVoiceLabels)), false, "DOA4 Hit Voices", "Imported DOA4 hit grunts and KO voices in offline fights (import your DOA4 disc on the Game page)"},
     {"Intro Movies", 2, false, "Experience", "Skip jumps straight to the title screen at boot"},
     {"Main Menu", 2, false, nullptr, "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row"},
     {"Unlocks", 2, false, nullptr, "Earn offers only profile-earned items; Everything never overwrites your save"},
@@ -95,17 +94,15 @@ const Row kRows[] = {
     {"Free Camera", 2, true, "Tools", "Press F1 or click the right stick to fly the camera and take screenshots"},
     {"Swimsuits", 2, true, nullptr, "In a fight, click L3: LB / LT P1, RB / RT P2, X / B favorite; built from your DOAXBV disc"},
     {"Start In Favorite", 2, true, nullptr, "Each fighter starts in her first favorite swimsuit (L3 + X / B)"},
-    {"Import Costumes", 1, false, nullptr, ""}, // shows saved DOAXBV disc when set
     {"Dedication Card", 2, false, nullptr, "Tomonobu Itagaki memorial card before the Story Mode credits"},
     {"Stage Select", 2, false, nullptr, "Wide Hero shows a large live preview and every stage; Original keeps the game's strip"},
     {"Texture Dump", static_cast<int>(std::size(kDumps)), false, nullptr, "Writes each texture once to textures/dumps for editing; may stutter while writing"},
     {"Keyboard Player", 4, false, "Controls", "Which player port the keyboard controls when a controller is also plugged in"},
     {"Key Bindings", 1, false, nullptr, "View and change the keyboard keys bound to each controller button"},
-    {"Import DOA3 Christie", 1, false, nullptr, "Choose your Dead or Alive 3 ISO (Japan or Europe), plus an optional DOA4 ISO for slope throws; build the game first"},
-    {"Import Disc", 1, false, "Custom Soundtracks", "Choose or drop a DOA3, DOA4, DOAXBV ISO or DOA Dimensions .cci to import music; DOA3 adds costumes, DOA4 costumes and hit voices, and DOAXBV sets up swimsuits"},
-    {"Music Folder", 1, false, nullptr, "Open the user_music folder for your own MP3, WAV and FLAC songs; they appear in the Jukebox as USER"},
+    {"Music Folder", 1, false, "Custom Music", "Open the user_music folder for your own MP3, WAV and FLAC songs; they appear in the Jukebox as USER"},
     {"Release Check", 1, false, "Release Updates", "Checks GitHub for a newer release and installs it"},
     {"Check at Startup", 2, true, nullptr, "Looks for a newer release automatically when the launcher opens"},
+    {"Import Disc", 1, false, nullptr, "Choose or drop a DOA3, DOA4, DOAXBV, or Dimensions disc to import soundtracks, costumes, Christie, hit voices, and swimsuits"},
     {"Disc 2 ISO", 1, false, nullptr, ""}, // its information is the build status
     {"Start Game", 1, false, nullptr, "Saves your settings and launches the game (F5 or Start from any page)"},
 };
@@ -113,14 +110,14 @@ static_assert(std::size(kRows) == ITEM_COUNT, "kRows needs one row per Item");
 
 struct Page { const char *name, *info; bool has_defaults; std::vector<int> rows; };
 const Page kPages[] = {
-    {"Game", "Starts the game, or builds it from your own Disc 2 ISO", false, {PLAY, CHOOSE_ISO}},
+    {"Game", "Starts the game, builds it from your Disc 2 ISO, or imports optional DOA discs", false, {PLAY, CHOOSE_ISO, IMPORT_DISC}},
     {"Video", "Display, frame rate, anti-aliasing, post-processing, aspect ratio, and variable refresh rate", true,
         {RESOLUTION, DISPLAY_MODE, VRR, WIDESCREEN, FPS, MSAA, SMAA, SHARPEN, AO, LIGHTING, UI_UPSCALE}},
-    {"Audio", "Surround output, DOA4 hit voice volume, and DOA4 voice import", true,
-        {SURROUND, HIT_VOICES, IMPORT_VOICES}},
+    {"Audio", "Surround output and DOA4 hit voice volume", true,
+        {SURROUND, HIT_VOICES}},
     {"Gameplay", "Boot behavior, unlocks, costumes, swimsuits, free camera, dumps, and controls", true,
-        {SKIP_INTRO, MAIN_MENU, UNLOCKS, CPU_COSTUMES, DEDICATION, STAGE_SELECT, FREE_CAMERA, SWIMSUITS, START_FAVORITE, IMPORT_COSTUMES, TEXTURE_DUMP, KEYBOARD_PORT, KEY_BINDINGS, CHRISTIE}},
-    {"Jukebox", "", false, {IMPORT_DISC, MUSIC_FOLDER}},
+        {SKIP_INTRO, MAIN_MENU, UNLOCKS, CPU_COSTUMES, DEDICATION, STAGE_SELECT, FREE_CAMERA, SWIMSUITS, START_FAVORITE, TEXTURE_DUMP, KEYBOARD_PORT, KEY_BINDINGS}},
+    {"Jukebox", "", false, {MUSIC_FOLDER}},
     {"Updates", "Checks GitHub for a newer release and installs it", true, {UPDATE, CHECK_UPDATES}},
 };
 constexpr int kPageCount = static_cast<int>(std::size(kPages));
@@ -620,6 +617,31 @@ bool isCardImageExtension(const std::string &path)
     return endsWithIgnoreCase(path, ".cci") || endsWithIgnoreCase(path, ".3ds");
 }
 
+bool isDiscArchiveFile(const std::string &path)
+{
+    const std::string name = baseName(path);
+    return SDL_strcasecmp(name.c_str(), "bgm.afs") == 0
+        || SDL_strcasecmp(name.c_str(), "snd.afs") == 0
+        || SDL_strcasecmp(name.c_str(), "datahdd.afs") == 0
+        || SDL_strcasecmp(name.c_str(), "datadvd.afs") == 0
+        || SDL_strcasecmp(name.c_str(), "bgm.ssw") == 0;
+}
+
+std::string normalizeDiscPick(const std::string &path)
+{
+    SDL_PathInfo info;
+    if (!isDiscArchiveFile(path) || !SDL_GetPathInfo(path.c_str(), &info) || info.type != SDL_PATHTYPE_FILE)
+        return path;
+    const std::filesystem::path parent = std::filesystem::path(path).parent_path();
+    if (parent.empty()) return path;
+    if (SDL_strcasecmp(baseName(path).c_str(), "bgm.ssw") == 0
+        && SDL_strcasecmp(parent.filename().string().c_str(), "sound") == 0) {
+        const std::filesystem::path romfs = parent.parent_path();
+        return romfs.empty() ? parent.string() : romfs.string();
+    }
+    return parent.string();
+}
+
 // Same canonical names private/keyboard.json uses (recomp-runtime/input_bindings.c).
 bool canonicalKeyName(const std::string &name, std::string &canonical)
 {
@@ -815,13 +837,12 @@ struct Launcher {
     Uint64 reset_armed_until = 0;
     // Builds and imports share a single child process slot and separate logs under private/.
     // task_progress sits in its own banner so row descriptions stay visible on every page during builds.
-    std::string game_source, notice, task_progress;
+    std::string game_source, notice, task_progress, imported_discs_summary;
     SDL_Process *build = nullptr;
-    enum class TaskKind { Build, Christie, Costumes, Soundtrack, Voices };
+    enum class TaskKind { Build, Import };
     TaskKind task_kind = TaskKind::Build;
-    enum class Disc { None, Game, Doa3, Doa4, ImportDisc, Voices, Costumes };
+    enum class Disc { None, Game, ImportDisc };
     Disc picking = Disc::None;
-    std::string doa3;
     SDL_Process *optional_plan = nullptr;
     std::vector<OptionalDisc> optional_discs;
     size_t optional_prompt_index = 0;
@@ -979,12 +1000,47 @@ struct Launcher {
     std::string valueText(int item) const
     {
         if (item == UPDATE) return update != nullptr ? "Working" : pending.empty() ? "Check" : "Install";
-        if (item == CHOOSE_ISO || item == CHRISTIE || item == IMPORT_DISC || item == IMPORT_VOICES) return "Choose ISO";
-        if (item == IMPORT_COSTUMES) return "Choose Disc";
+        if (item == CHOOSE_ISO) return "Choose ISO";
+        if (item == IMPORT_DISC) return "Choose Disc";
         if (item == MUSIC_FOLDER) return "Open";
         if (item == KEY_BINDINGS) return "Open Editor";
         if (item == PLAY) return "Launch";
         return choiceText(item, choice[item]);
+    }
+
+    std::string importedDiscsSummary() const
+    {
+        std::error_code ec;
+        std::vector<std::string> imported;
+        if (std::filesystem::is_regular_file(root + "/jukebox/doa3/tracks.txt", ec)
+            || std::filesystem::is_regular_file(root + "/mods/.doa3-costumes.json", ec)
+            || std::filesystem::is_regular_file(root + "/private/christie/christie.bin", ec))
+            imported.emplace_back("DOA3");
+        if (std::filesystem::is_regular_file(root + "/jukebox/doa4/tracks.txt", ec)
+            || std::filesystem::is_regular_file(root + "/private/doa4-voice-all/.import-complete", ec)
+            || std::filesystem::is_regular_file(root + "/mods/.doa4-costumes.json", ec))
+            imported.emplace_back("DOA4");
+        bool has_doaxbv_path = false;
+        {
+            std::ifstream file(root + "/private/doaxbv-path.txt");
+            std::string line;
+            if (std::getline(file, line))
+                has_doaxbv_path = line.find_first_not_of(" \t\r\n") != std::string::npos;
+        }
+        if (std::filesystem::is_regular_file(root + "/jukebox/doaxbv/tracks.txt", ec) || has_doaxbv_path)
+            imported.emplace_back("DOAX");
+        if (std::filesystem::is_regular_file(root + "/jukebox/doad/tracks.txt", ec))
+            imported.emplace_back("DOAD");
+        if (imported.empty()) return "Optional discs";
+        std::string text;
+        for (size_t i = 0; i < imported.size(); ++i)
+            text += (i == 0 ? "" : ", ") + imported[i];
+        return text;
+    }
+
+    void refreshImportedDiscsSummary()
+    {
+        imported_discs_summary = importedDiscsSummary();
     }
 
     std::string rowDetail(int item) const
@@ -993,6 +1049,7 @@ struct Launcher {
             if (game_source.empty()) return "No ISO selected";
             return baseName(game_source);
         }
+        if (item == IMPORT_DISC) return imported_discs_summary;
         if (item == UPDATE) {
             if (!pending.empty()) return "v" + pending + " available";
             return updater_available ? "Up to date" : "Source checkout";
@@ -1019,21 +1076,6 @@ struct Launcher {
         return kRows[UPDATE].info;
     }
 
-    std::string costumeImportInfo() const
-    {
-        std::ifstream file(root + "/private/doaxbv-path.txt");
-        std::string line;
-        if (std::getline(file, line)) {
-            while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
-            while (!line.empty() && (line.back() == '/' || line.back() == '\\')) line.pop_back();
-            if (!line.empty()) {
-                const std::string name = baseName(line);
-                return "DOA3, DOA4, or DOAXBV disc (DOAXBV: " + name + ")";
-            }
-        }
-        return "Choose a DOA3, DOA4, or DOAXBV disc for costumes or swimsuits";
-    }
-
     // The albums tools/import_soundtrack.py has put in jukebox/ for the game's Jukebox.
     std::string jukeboxStatus() const
     {
@@ -1050,9 +1092,9 @@ struct Launcher {
         if (!albums.empty()) {
             std::string text = "In the Jukebox: DOA2U";
             for (const std::string &album : albums) text += ", " + album;
-            return text + ". Import another disc to add its soundtrack";
+            return text + ". Import more discs on the Game page";
         }
-        return "Import your DOA3, DOA4, DOAXBV or DOA Dimensions disc to add its soundtrack to the in-game Jukebox";
+        return "Import a DOA3, DOA4, DOAXBV, or Dimensions disc on the Game page to add its soundtrack";
     }
 
     std::string pageInfo() const
@@ -1066,7 +1108,6 @@ struct Launcher {
     {
         if (item == CHOOSE_ISO) return buildStatus();
         if (item == UPDATE) return updateStatus();
-        if (item == IMPORT_COSTUMES) return costumeImportInfo();
         return kRows[item].info;
     }
 
@@ -1558,8 +1599,8 @@ struct Launcher {
     // ---------------------------------------------------------------------------------------
     static bool isButton(int item)
     {
-        return item == UPDATE || item == CHOOSE_ISO || item == PLAY || item == CHRISTIE || item == IMPORT_COSTUMES ||
-            item == MUSIC_FOLDER || item == IMPORT_DISC || item == IMPORT_VOICES || item == KEY_BINDINGS;
+        return item == UPDATE || item == CHOOSE_ISO || item == PLAY ||
+            item == MUSIC_FOLDER || item == IMPORT_DISC || item == KEY_BINDINGS;
     }
 
     void resetCurrentPage()
@@ -1598,15 +1639,8 @@ struct Launcher {
     {
         if (!isButton(item)) { change(item, 1); return -1; }
         if (item == PLAY) return play();
-        if (item == CHRISTIE) {
-            if (!built) notice = "Build the game first, then import Christie";
-            else chooseDisc(Disc::Doa3);
-            return -1;
-        }
-        if (item == IMPORT_COSTUMES) { chooseDisc(Disc::Costumes); return -1; }
         if (item == CHOOSE_ISO) { chooseDisc(Disc::Game); return -1; }
         if (item == IMPORT_DISC) { chooseDisc(Disc::ImportDisc); return -1; }
-        if (item == IMPORT_VOICES) { chooseDisc(Disc::Voices); return -1; }
         if (item == KEY_BINDINGS) { openBindings(); return -1; }
         if (item == UPDATE) { startUpdate(false); return -1; }
         if (item == MUSIC_FOLDER) { openMusicFolder(); return -1; }
@@ -1681,35 +1715,17 @@ struct Launcher {
         if (picking != Disc::None) return;
         if (hasTask() || installing) { notice = "Wait for the current task to finish"; return; }
         static SDL_DialogFileFilter iso[] = {{"Xbox disc image", "iso;xiso"}, {"All files", "*"}};
-        static SDL_DialogFileFilter costume_disc[] = {{"DOA3 / DOA4 / DOAXBV disc", "iso;xiso;afs"}, {"All files", "*"}};
-        static SDL_DialogFileFilter import_disc[] = {{"Dead or Alive disc image", "iso;xiso;cci;3ds"}, {"All files", "*"}};
-        static SDL_DialogFileFilter voice_disc[] = {{"Xbox 360 disc image", "iso;xiso"}, {"All files", "*"}};
+        static SDL_DialogFileFilter import_disc[] = {{"DOA disc images", "iso;xiso;cci;3ds;afs;ssw"}, {"All files", "*"}};
         picking = disc;
         const SDL_PropertiesID props = SDL_CreateProperties();
         SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, window);
-        SDL_DialogFileFilter *filters = iso;
-        if (disc == Disc::Costumes) filters = costume_disc;
-        else if (disc == Disc::ImportDisc) filters = import_disc;
-        else if (disc == Disc::Voices) filters = voice_disc;
-        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, filters);
+        SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, disc == Disc::ImportDisc ? import_disc : iso);
         SDL_SetNumberProperty(props, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, 2);
         if (disc == Disc::Game)
             SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, "Dead or Alive Ultimate Disc 2 ISO");
-        else if (disc == Disc::Costumes)
+        else
             SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING,
-                "Choose a DOA3, DOA4, or DOAXBV disc (.iso, or datahdd.afs in an extracted DOAXBV folder)");
-        else if (disc == Disc::Doa3)
-            SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING,
-                "Import Christie from your Dead or Alive 3 ISO (Japan or Europe)");
-        else if (disc == Disc::Doa4)
-            SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING,
-                "Choose your Dead or Alive 4 ISO for Christie's slope throws");
-        else if (disc == Disc::ImportDisc)
-            SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING,
-                "Dead or Alive 3, 4, Xtreme Beach Volleyball or Dimensions disc image");
-        else if (disc == Disc::Voices)
-            SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING,
-                "Import voices from your Dead or Alive 4 ISO");
+                "Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc");
         SDL_ShowFileDialogWithProperties(SDL_FILEDIALOG_OPENFILE, discChosen, nullptr, props);
         SDL_DestroyProperties(props);
     }
@@ -1769,11 +1785,11 @@ struct Launcher {
         } else if (isCardImageExtension(path)) {
             notice = "Choose a decrypted Dead or Alive Dimensions .cci or .3ds image to import.";
         } else if (last == "doa2u") {
-            notice = "That is your Disc 2 ISO; choose it on the Game page to build the game.";
+            notice = "That is your Disc 2 ISO; choose Disc 2 ISO above to build the game.";
         } else if (fallback) {
-            notice = name + " is not Disc 2 or a Dead or Alive 3, 4, Xtreme Beach Volleyball or Dimensions disc.";
+            notice = name + " is not Disc 2 or a Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc.";
         } else {
-            notice = "Choose a Dead or Alive 3, 4, Xtreme Beach Volleyball or Dimensions disc to import.";
+            notice = "Choose a Dead or Alive 3, 4, Xtreme Beach Volleyball, or Dimensions disc to import.";
         }
     }
 
@@ -1783,28 +1799,13 @@ struct Launcher {
         if (installing) { notice = "Wait for the update to finish"; return; }
         const std::string python = pythonExecutable();
         const std::string script = root + "/tools/import_soundtrack.py";
-        const std::vector<const char *> args{python.c_str(), script.c_str(), path.c_str()};
-        startTask(args, TaskKind::Soundtrack);
+        const std::vector<const char *> args{python.c_str(), script.c_str(), "--refresh", path.c_str()};
+        startTask(args, TaskKind::Import);
         if (build == nullptr) return;
-        menu = kJukeboxPage;
+        menu = kGamePage;
         in_page = true;
         row = rowIndexOf(IMPORT_DISC);
-        scroll_px = 0;
-    }
-
-    void startVoicesImport(const std::string &path)
-    {
-        if (hasTask()) { notice = "Wait for the current task to finish"; return; }
-        if (installing) { notice = "Wait for the update to finish"; return; }
-        const std::string python = pythonExecutable();
-        const std::string script = root + "/tools/import_doa4_voices.py";
-        const std::vector<const char *> args{python.c_str(), script.c_str(), path.c_str()};
-        startTask(args, TaskKind::Voices);
-        if (build == nullptr) return;
-        menu = kAudioPage;
-        in_page = true;
-        row = rowIndexOf(IMPORT_VOICES);
-        scroll_px = 0;
+        clampScroll();
     }
 
     void discPicked(const char *path)
@@ -1813,46 +1814,7 @@ struct Launcher {
         picking = Disc::None;
         if (!path || disc == Disc::None) return;
         if (disc == Disc::Game) { useDisc(path); return; }
-        if (disc == Disc::ImportDisc) { startDetect(path, false); return; }
-        if (disc == Disc::Voices) { startVoicesImport(path); return; }
-        if (hasTask() || installing) { notice = "Wait for the current task to finish"; return; }
-        if (disc == Disc::Costumes) {
-            const std::string python = pythonExecutable();
-            const std::string script = root + "/tools/optional_discs.py";
-            const std::vector<const char *> args{python.c_str(), script.c_str(), "--import-costumes", path};
-            startTask(args, TaskKind::Costumes);
-            if (build != nullptr) {
-                menu = kGameplayPage;
-                in_page = true;
-                row = rowIndexOf(IMPORT_COSTUMES);
-                scroll_px = 0;
-            }
-            return;
-        }
-        if (!built) { notice = "Build the game first, then import Christie"; return; }
-        if (disc == Disc::Doa3) {
-            doa3 = path;
-            const SDL_MessageBoxButtonData buttons[] = {
-                {0, 1, "Yes"}, {0, 2, "No"}, {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"}
-            };
-            const SDL_MessageBoxData prompt{SDL_MESSAGEBOX_INFORMATION, window, "Import DOA3 Christie",
-                "Also choose a Dead or Alive 4 ISO to add Christie's slope throws?", 3, buttons, nullptr};
-            int answer = 0;
-            if (!SDL_ShowMessageBox(&prompt, &answer)) return;
-            if (answer == 1) { chooseDisc(Disc::Doa4); return; }
-            if (answer != 2) return;
-        }
-        const std::string python = pythonExecutable();
-        const std::string script = root + "/tools/import_christie.py";
-        std::vector<const char *> args{python.c_str(), script.c_str(), doa3.c_str()};
-        if (disc == Disc::Doa4) args.insert(args.end(), {"--doa4", path});
-        startTask(args, TaskKind::Christie);
-        if (build != nullptr) {
-            menu = kGameplayPage;
-            in_page = true;
-            row = rowIndexOf(CHRISTIE);
-            scroll_px = 0;
-        }
+        if (disc == Disc::ImportDisc) { startDetect(normalizeDiscPick(path), false); return; }
     }
 
     // Drops are checked the same way as choosing Import Disc or the macOS/Windows launchers.
@@ -1863,13 +1825,21 @@ struct Launcher {
         if (hasTask()) { notice = "Wait for the current task to finish"; return; }
         if (installing) { notice = "Wait for the update to finish"; return; }
         const std::string path = data;
-        if (!isIsoExtension(path) && !isCardImageExtension(path)) {
-            notice = "Drop a Disc 2 .iso/.xiso, a DOA3/DOA4/DOAXBV disc image, or a decrypted Dimensions .cci/.3ds";
+        SDL_PathInfo info;
+        if (!SDL_GetPathInfo(path.c_str(), &info)) {
+            notice = "Drop a Dead or Alive disc image or extracted folder";
             return;
         }
-        SDL_PathInfo info;
-        if (!SDL_GetPathInfo(path.c_str(), &info) || info.type != SDL_PATHTYPE_FILE) {
-            notice = "Drop a Dead or Alive disc image file";
+        if (info.type == SDL_PATHTYPE_DIRECTORY) {
+            startDetect(path, false);
+            return;
+        }
+        if (info.type == SDL_PATHTYPE_FILE && isDiscArchiveFile(path)) {
+            startDetect(normalizeDiscPick(path), false);
+            return;
+        }
+        if (info.type != SDL_PATHTYPE_FILE || (!isIsoExtension(path) && !isCardImageExtension(path))) {
+            notice = "Drop a Disc 2 .iso/.xiso, a DOA3/DOA4/DOAXBV disc image or folder, or a decrypted Dimensions .cci/.3ds";
             return;
         }
         startDetect(path, true);
@@ -2092,13 +2062,7 @@ struct Launcher {
 
     static const char *taskLogPath(TaskKind kind)
     {
-        switch (kind) {
-        case TaskKind::Christie: return "/private/christie-import.log";
-        case TaskKind::Costumes: return "/private/costume-import.log";
-        case TaskKind::Soundtrack: return "/private/import.log";
-        case TaskKind::Voices: return "/private/voice-import.log";
-        default: return "/private/build.log";
-        }
+        return kind == TaskKind::Import ? "/private/import.log" : "/private/build.log";
     }
 
     void startTask(const std::vector<const char *> &command, TaskKind kind)
@@ -2113,10 +2077,7 @@ struct Launcher {
         args.push_back(nullptr);
         build = SDL_CreateProcess(args.data(), false);
         if (build == nullptr) {
-            notice = std::string(kind == TaskKind::Christie ? "Cannot start Christie import: "
-                : kind == TaskKind::Costumes ? "Cannot start costume import: "
-                : kind == TaskKind::Soundtrack ? "Cannot start soundtrack import: "
-                : kind == TaskKind::Voices ? "Cannot start voice import: "
+            notice = std::string(kind == TaskKind::Import ? "Cannot start disc import: "
                 : "Cannot start the build: ") + SDL_GetError();
             return;
         }
@@ -2127,10 +2088,7 @@ struct Launcher {
         next_log = 0;
         stop_armed = false;
         task_kind = kind;
-        task_progress = kind == TaskKind::Christie ? "Importing Christie..."
-            : kind == TaskKind::Costumes ? "Importing costumes..."
-            : kind == TaskKind::Soundtrack ? "Importing soundtrack..."
-            : kind == TaskKind::Voices ? "Importing DOA4 voices..."
+        task_progress = kind == TaskKind::Import ? "Importing disc..."
             : (update_build ? "REBUILDING 00:00 Starting..." : "BUILDING 00:00 Starting...");
         notice.clear();
     }
@@ -2159,6 +2117,21 @@ struct Launcher {
         return text.find(needle) != std::string::npos;
     }
 
+    std::string logLastLineWithPrefix(const char *rel, const std::string &prefix) const
+    {
+        std::ifstream file(root + rel, std::ios::binary);
+        if (!file) return "";
+        std::string found;
+        for (std::string line; std::getline(file, line);) {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) line.pop_back();
+            const size_t start = line.find_first_not_of(" \t");
+            if (start == std::string::npos) continue;
+            const std::string trimmed = line.substr(start);
+            if (trimmed.rfind(prefix, 0) == 0) found = trimmed;
+        }
+        return found;
+    }
+
     // After a voice import, Hit Voices turns on unless the player switched it off mid-task.
     // Returns false when that Off could not be saved over the importer's On.
     bool settleHitVoices(int imported)
@@ -2181,11 +2154,8 @@ struct Launcher {
                 const Uint64 seconds = (now - build_start) / 1000;
                 char clock[16];
                 std::snprintf(clock, sizeof clock, "%02d:%02d ", static_cast<int>(seconds / 60), static_cast<int>(seconds % 60));
-                const char *label = task_kind == TaskKind::Build ? (update_build ? "REBUILDING " : "BUILDING ")
-                    : task_kind == TaskKind::Christie ? "IMPORTING CHRISTIE "
-                    : task_kind == TaskKind::Costumes ? "IMPORTING COSTUMES "
-                    : task_kind == TaskKind::Soundtrack ? "IMPORTING "
-                    : "IMPORTING VOICES ";
+                const char *label = task_kind == TaskKind::Import ? "IMPORTING "
+                    : (update_build ? "REBUILDING " : "BUILDING ");
                 const std::string tail = logTail(taskLogPath(task_kind));
                 task_progress = utf8Truncate(std::string(label) + clock + (tail.empty() ? std::string("...") : tail), 120);
             }
@@ -2197,22 +2167,8 @@ struct Launcher {
         stop_armed = false;
         const TaskKind finished = task_kind;
         task_kind = TaskKind::Build;
-        if (finished == TaskKind::Christie) {
-            notice = code == 0 ? "Christie imported. Pick her at the end of the second row on Character Select"
-                               : "Christie import failed; see private/christie-import.log";
-            return;
-        }
-        if (finished == TaskKind::Costumes) {
-            const std::string tail = logTail("/private/costume-import.log");
-            if (code == 0) {
-                notice = tail.empty() ? "Costumes imported." : utf8Truncate(tail, 140);
-            } else {
-                const std::string head = tail.empty() ? "Costume import failed" : "Costume import failed: " + tail;
-                notice = utf8Truncate(head, 140) + " (see private/costume-import.log)";
-            }
-            return;
-        }
-        if (finished == TaskKind::Soundtrack) {
+        if (finished == TaskKind::Import) {
+            refreshImportedDiscsSummary();
             const auto logged = [this](const char *text) { return logContains("/private/import.log", text); };
             if (code == 0) {
                 const std::string tail = logTail("/private/import.log");
@@ -2225,9 +2181,24 @@ struct Launcher {
                 const auto join = [](std::string &list, const char *separator, const char *name) {
                     list += (list.empty() ? "" : separator) + std::string(name);
                 };
-                const bool doa4_pending = tail.rfind("DOA4 soundtrack imported;", 0) == 0;
-                if (logged("Warning: DOA3 costumes")) {
-                    notice = "Soundtrack imported, but DOA3 costumes failed; see private/import.log";
+                const std::string doa3_status = logLastLineWithPrefix("/private/import.log", "DOA3 soundtrack imported; ");
+                const std::string doa4_status = logLastLineWithPrefix("/private/import.log", "DOA4 soundtrack imported; ");
+                const bool christie_region_note = logged("Note: playable Christie requires a DOA3 Japan (3.1) or Europe (3.2) disc.");
+                if (tail.rfind("DOAXBV swimsuits disc set to ", 0) == 0) {
+                    notice = utf8Truncate(tail, 140);
+                } else if (logged("Warning: DOA4 soundtrack and hit voices need FFmpeg")) {
+                    std::string failed;
+                    if (logged("Warning: DOA4 costumes")) join(failed, " and ", "costumes");
+                    if (logged("Warning: DOA4 slope throws")) join(failed, " and ", "slope throws");
+                    notice = failed.empty()
+                        ? "DOA4 extras imported, but soundtrack and hit voices need FFmpeg; see private/import.log"
+                        : "DOA4 " + failed + " failed, and soundtrack/voices need FFmpeg; see private/import.log";
+                } else if (logged("Warning: DOA3")) {
+                    std::string failed;
+                    if (logged("Warning: DOA3 Christie") || logged("Warning: DOA3 costumes and Christie")) join(failed, " and ", "Christie");
+                    if (logged("Warning: DOA3 costumes")) join(failed, " and ", "costumes");
+                    notice = (failed.empty() ? "Soundtrack imported, but a DOA3 extra failed"
+                                             : "Soundtrack imported, but DOA3 " + failed + " failed") + "; see private/import.log";
                 } else if (logged("Warning: DOAXBV disc path could not be saved")) {
                     notice = "Soundtrack imported, but the DOAXBV swimsuit disc path could not be saved; see private/import.log";
                 } else if (logged("DOAXBV soundtrack imported (music only)")) {
@@ -2240,20 +2211,30 @@ struct Launcher {
                         join(failed, " and ", "slope throws");
                     notice = (failed.empty() ? "Soundtrack imported, but a DOA4 extra failed"
                                              : "Soundtrack imported, but DOA4 " + failed + " failed") + "; see private/import.log";
-                    if (doa4_pending) notice += ". " + utf8Truncate(tail, 140);
-                } else if (tail.rfind("DOA3 soundtrack and costumes imported.", 0) == 0) {
-                    notice = "DOA3 soundtrack and costumes imported. Open JUKEBOX or Character Select";
-                } else if (tail.rfind("DOA3 soundtrack imported; build the game to finish importing DOA3 costumes.", 0) == 0) {
-                    notice = "Soundtrack imported. Build the game to finish importing DOA3 costumes";
-                } else if (doa4_pending || tail.rfind("DOA3 soundtrack", 0) == 0) {
-                    notice = utf8Truncate(tail, 140);
+                    if (!doa4_status.empty()) notice += ". " + utf8Truncate(doa4_status, 140);
+                } else if (logged("DOA3 soundtrack, costumes, and playable Christie imported.")) {
+                    notice = "DOA3 imported with soundtrack, costumes, and playable Christie";
+                } else if (!doa3_status.empty()) {
+                    notice = christie_region_note
+                        ? utf8Truncate(doa3_status, 96) + " (Christie needs Japan 3.1/Europe 3.2)"
+                        : utf8Truncate(doa3_status, 140);
+                } else if (logged("Playable Christie imported.")) {
+                    notice = "DOA3 soundtrack and playable Christie imported";
+                } else if (logged("DOA3 soundtrack and costumes imported.")) {
+                    notice = christie_region_note
+                        ? "DOA3 soundtrack and costumes imported (Christie needs DOA3 Japan 3.1/Europe 3.2)"
+                        : "DOA3 soundtrack and costumes imported. Open JUKEBOX or Character Select";
+                } else if (christie_region_note) {
+                    notice = "DOA3 imported (Christie needs DOA3 Japan 3.1/Europe 3.2)";
+                } else if (!doa4_status.empty()) {
+                    notice = utf8Truncate(doa4_status, 140);
                 } else {
                     std::string extras;
-                    if (voices) join(extras, ", ", "hit voices");
+                    if (voices || logged("DOA4 hit voices refreshed.")) join(extras, ", ", "hit voices");
                     if (logged("DOA4 costumes imported.")) join(extras, ", ", "costumes");
                     if (logged("Christie DOA4 slope throws imported.")) join(extras, ", ", "slope throws");
-                    notice = extras.empty() ? "Imported. Open JUKEBOX in the game's main menu"
-                                            : "DOA4 soundtrack imported with " + extras + ". Open JUKEBOX in the game's main menu";
+                    notice = extras.empty() ? "Disc imported. Open JUKEBOX in the game's main menu"
+                                            : "DOA4 soundtrack imported with " + extras;
                 }
                 if (!voices_saved) notice += kHitVoicesOffSuffix;
             } else {
@@ -2263,23 +2244,10 @@ struct Launcher {
             }
             return;
         }
-        if (finished == TaskKind::Voices) {
-            const std::string tail = logTail("/private/voice-import.log");
-            if (code == 0) {
-                const bool was_off = choice[HIT_VOICES] == 0;
-                const bool saved = settleHitVoices(defaults[HIT_VOICES]);
-                notice = !saved ? kHitVoicesOffUnsaved
-                    : was_off && choice[HIT_VOICES] != 0 ? "Voices imported. Hit Voices is on; adjust its volume on the Audio page"
-                    : "Voices imported. Existing clip selections are kept";
-            } else {
-                const std::string head = tail.empty() ? "Voice import failed" : "Voice import failed: " + tail;
-                notice = utf8Truncate(head, 140) + " (see private/voice-import.log)";
-            }
-            return;
-        }
         update_build = false;
         built = SDL_GetPathInfo((root + "/build/recomp-program/recomp_program_runner").c_str(), nullptr);
         needs_rebuild = built && (code == 0 ? needsUpdateRebuild(root) : needs_rebuild || needsUpdateRebuild(root));
+        refreshImportedDiscsSummary();
         if (code == 0) {
             const std::string voice_receipt_after = readVoiceReceiptStamp();
             bool voices_saved = true;
@@ -2338,12 +2306,9 @@ struct Launcher {
         task_progress.clear();
         stop_armed = false;
         update_build = false;
-        notice = task_kind == TaskKind::Christie ? "Christie import cancelled"
-            : task_kind == TaskKind::Costumes ? "Costume import cancelled"
-            : task_kind == TaskKind::Soundtrack ? "Disc import cancelled"
-            : task_kind == TaskKind::Voices ? "Voice import cancelled"
-            : "Build cancelled";
+        notice = task_kind == TaskKind::Import ? "Disc import cancelled" : "Build cancelled";
         task_kind = TaskKind::Build;
+        refreshImportedDiscsSummary();
         // The stopped task may already have saved Hit Voices On over the player's Off.
         if (hit_voices_edited_during_task && !settleHitVoices(0))
             notice += kHitVoicesOffSuffix;
@@ -2357,10 +2322,8 @@ struct Launcher {
             if (stop_armed && now < stop_deadline) return 1;
             stop_armed = true;
             stop_deadline = now + 4000;
-            notice = task_kind == TaskKind::Christie ? "Exit again or click Cancel to stop importing Christie"
-                : task_kind == TaskKind::Costumes ? "Exit again or click Cancel to stop importing costumes"
-                : task_kind == TaskKind::Soundtrack ? "Exit again or click Cancel to stop importing the soundtrack"
-                : task_kind == TaskKind::Voices ? "Exit again or click Cancel to stop importing voices"
+            notice = task_kind == TaskKind::Import
+                ? "Exit again or click Cancel to stop importing the disc"
                 : "A build is running. Exit again (or click Cancel) to stop it";
             return -1;
         }
@@ -3187,6 +3150,7 @@ int main(int argc, char **argv)
     launcher.gamepad_mode = steam_mode;
     launcher.root = root;
     launcher.game_source = settings.game_source;
+    launcher.refreshImportedDiscsSummary();
 
     SDL_Rect usable{0, 0, kWidth, kHeight};
     if (!SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable) || usable.w <= 0 || usable.h <= 0)
