@@ -76,8 +76,8 @@ static int failures;
 static std::uint8_t *ram;
 static std::size_t ramSize = RECOMP_XBOX_RAM_SIZE;
 
-// The guest's own state the fake frames fold the other player's pads into (g_game_state in the kept hash range).
-constexpr std::uint32_t accAddress = 0x00864000u;
+// The guest's own state the fake frames fold the other player's pads into (inside the kept hash range).
+constexpr std::uint32_t accAddress = 0x00876000u;
 constexpr std::uint32_t modeAddress = 0x008a56d0u; // game mode 5 is a fight
 
 struct Stop {
