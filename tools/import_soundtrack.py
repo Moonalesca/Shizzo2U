@@ -1160,23 +1160,9 @@ def _sync_doa4(source_path, settings_before, *, refresh=False, ffmpeg_error=None
     running_slopes = False
     any_imported = False
     suffix = "" if ffmpeg_error is not None else "; soundtrack was still imported"
-    if costumes_needed:
-        print("Importing DOA4 costumes...", flush=True)
-        try:
-            code = optional_discs._import_doa4_costumes(root, disc_path, subprocess.call)
-        except OSError as error:
-            failed = True
-            print(f"Warning: DOA4 costumes import failed ({error}){suffix}.", flush=True)
-        else:
-            if code == 0:
-                any_imported = True
-                print("DOA4 costumes imported.", flush=True)
-            elif code == optional_discs.RUNNING_EXIT:
-                running_costumes = True
-            else:
-                failed = True
-                print(f"Warning: DOA4 costumes import exited with {code}{suffix}.", flush=True)
-    if slopes_needed:
+
+    def run_slopes():
+        nonlocal failed, running_slopes, any_imported
         print("Importing Christie DOA4 slope throws...", flush=True)
         had_slopes = optional_discs._has_christie_slope_throws(root)
         try:
@@ -1204,6 +1190,31 @@ def _sync_doa4(source_path, settings_before, *, refresh=False, ffmpeg_error=None
                 print("Christie DOA4 slope throws imported.", flush=True)
             elif optional_discs._christie_identity(root) == before:  # else a newer import won, as its line said
                 print(f"Warning: DOA4 slope throws need a DOA3 Japan (3.1) or Europe (3.2) disc{suffix}.", flush=True)
+
+    # An interrupted Christie install lacking cos00.cat must be repaired first so DOA4 costumes include her.
+    christie_dir = root / "private" / "christie"
+    repair_christie_first = (slopes_needed and (christie_dir / ".installing").exists()
+                             and not (christie_dir / "cos00.cat").is_file())
+    if repair_christie_first:
+        run_slopes()
+    if costumes_needed:
+        print("Importing DOA4 costumes...", flush=True)
+        try:
+            code = optional_discs._import_doa4_costumes(root, disc_path, subprocess.call)
+        except OSError as error:
+            failed = True
+            print(f"Warning: DOA4 costumes import failed ({error}){suffix}.", flush=True)
+        else:
+            if code == 0:
+                any_imported = True
+                print("DOA4 costumes imported.", flush=True)
+            elif code == optional_discs.RUNNING_EXIT:
+                running_costumes = True
+            else:
+                failed = True
+                print(f"Warning: DOA4 costumes import exited with {code}{suffix}.", flush=True)
+    if slopes_needed and not repair_christie_first:
+        run_slopes()
     running_refused = running_costumes or running_slopes
     if not failed:
         _save_doa4_disc(root, disc_path, replace=True)

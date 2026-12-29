@@ -263,7 +263,8 @@ def _has_doa4_costumes(root):
 # The DOA4 disc whose costumes or slope throws failed, so the next starts do not each try it again.
 FAILED_DOA4 = {"costumes": "private/doa4-costumes-failed.txt",
                "christie-slopes": "private/doa4-slope-throws-failed.txt"}
-# Ends that say nothing about the disc; the last one is Windows' Ctrl+C or closed window.
+# Ends that say nothing about the disc; negative codes are POSIX signal exits (matching
+# import_queued_extras), and the last one is Windows' Ctrl+C or closed window.
 _UNFINISHED_EXITS = (RUNNING_EXIT, PACKAGES_EXIT, -signal.SIGINT, -signal.SIGTERM, 0xC000013A)
 
 
@@ -365,6 +366,7 @@ def _import_christie(root, disc_path, run, all_discs=None):
             or remembered_discs(root, needed=("doa4",), include_skipped=has_throws).get("doa4"))
     if doa4:
         code = run([*cmd, "--doa4", str(doa4)])
+        # Any negative POSIX signal exit (matching import_queued_extras) propagates without retrying.
         if code <= 0 or code in _UNFINISHED_EXITS or _doa4_supports_slope_throws(doa4):
             return code
         print(
