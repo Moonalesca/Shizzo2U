@@ -394,8 +394,10 @@ Polygon offset now survives the simple-state model, captured draw and native
 rasterizer. The 5849 `ZBias(1)` receiver state is slope `-0.25`, D24 units
 `-1`, with fill offset enabled; resetting it restores zero bias. The reflection
 and floor-mirror receivers both use this state to separate their polygons
-from the floor. Active nonfinite parameters or fractional/out-of-range constant
-units stop explicitly. Disabled offset does not consume those parameters.
+from the floor. Active nonfinite parameters or out-of-range constant units stop explicitly;
+finite fractional constant units (used by DOA1U's camera-distance polygon
+offset) snap to 16 steps per power of two, because SDL_GPU needs a pipeline for
+each value. Disabled offset does not consume those parameters.
 The native rasterizer uses the [D3D11 depth-bias equation](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-output-merger-stage-depth-bias)
 with the existing D24 depth surfaces. Scaled main targets reconstruct slope
 per guest pixel in the receiver pixel shader, independently for X and Y, after
@@ -2631,3 +2633,20 @@ initialization reports hardware unavailable either way.
 
 Record each observed frontier privately. A public model-test pass or a
 completed lift alone is not a gameplay result.
+
+## DOA1 Ultimate
+
+Both retail discs carry `Doa1.xbe` alongside `DOA2.xbe`. The shared XDK 5849
+adapters (`xdk5849_config.h`/`.c`) take a per-title address table so DOA1U binds
+its own entry points (`doa1u_sdk_config.c`, `doa1u_manual.c`, `doa1u_runner.cpp`)
+while reusing the native runtime, presenters, audio and input libraries without
+DOA2U-only game hooks. `doa1u_runner.cpp` enables `recomp_kernel_hide_doa2_flag`
+in `kernel_file.c` so `Doa1.xbe` does not chain-launch `d:\doa2.xbe` when run
+from an unmodified Disc 2 tree.
+
+DOA1U's lift metadata lives in `tools/doa1u/seed_functions.json` and
+`tools/doa1u/functions/00.json`..`13.json`. `tools/build_game.py` lifts DOA1U
+into `private/program-doa1u/` and builds `recomp_doa1u_runner` (plus
+`recomp_doa1u_runner_vulkan` on Windows) alongside DOA2U in one CMake pass
+(`--doa2u-only` and `--doa1u-only` select a single title). Launch DOA1U with
+`python tools/run_game.py --game doa1u --play`.
