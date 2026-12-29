@@ -1403,8 +1403,9 @@ through `file_queue_start_read` (`0xd6f60`), with no archive changed; the
 comment in `christie.c` has each table and limit. Tag Select's partner line
 (`0x129f00`, `0x12a100`, `0x12ec80`) resolves her name cleanly despite icon 15.
 All three launchers (`tools/launcher.cs`, `tools/launcher_sdl.cpp`,
-`tools/launcher_macos.swift`) expose **Gameplay > Import DOA3 Christie** with an
-optional DOA4 ISO prompt for slope throws. Played with a scripted pad
+`tools/launcher_macos.swift`) import Christie together with DOA3's soundtrack
+and costumes through **Game > Import Disc** (and reuse any remembered DOA4
+disc, or add slope throws when a DOA4 disc is imported). Played with a scripted pad
 in Versus against the CPU: both picks, Stage Select, rounds, a KO replay and
 the next round, with no runtime stop. Still omitted: Story mode. Her only pair
 tag throws are with Helena, as in DOA3; other partners get the generic one. Her Pause Command List and Sparring

@@ -263,7 +263,8 @@ def _has_doa4_costumes(root):
 # The DOA4 disc whose costumes or slope throws failed, so the next starts do not each try it again.
 FAILED_DOA4 = {"costumes": "private/doa4-costumes-failed.txt",
                "christie-slopes": "private/doa4-slope-throws-failed.txt"}
-# Ends that say nothing about the disc; the last one is Windows' Ctrl+C or closed window.
+# Ends that say nothing about the disc; negative codes are POSIX signal exits (matching
+# import_queued_extras), and the last one is Windows' Ctrl+C or closed window.
 _UNFINISHED_EXITS = (RUNNING_EXIT, PACKAGES_EXIT, -signal.SIGINT, -signal.SIGTERM, 0xC000013A)
 
 
@@ -333,6 +334,22 @@ def _import_soundtrack(root, disc_path, run, _all_discs=None):
     ])
 
 
+def _doa4_supports_slope_throws(path):
+    """True when path holds the DOA4 Christie files accepted by import_christie.py."""
+    try:
+        import import_christie
+        source = open_source(str(path))
+    except (ImportError, OSError, ValueError):
+        return False
+    try:
+        import_christie.doa4_files(source)
+        return True
+    except (OSError, ValueError, struct.error):
+        return False
+    finally:
+        source.close()
+
+
 def _import_christie(root, disc_path, run, all_discs=None):
     if not _christie_available(root):
         return 0
@@ -348,8 +365,16 @@ def _import_christie(root, disc_path, run, all_discs=None):
     doa4 = ((all_discs or {}).get("doa4")
             or remembered_discs(root, needed=("doa4",), include_skipped=has_throws).get("doa4"))
     if doa4:
-        cmd.extend(["--doa4", str(doa4)])
-    elif (Path(root) / "private" / "christie" / "edges.bin").is_file():
+        code = run([*cmd, "--doa4", str(doa4)])
+        # Any negative POSIX signal exit (matching import_queued_extras) propagates without retrying.
+        if code <= 0 or code in _UNFINISHED_EXITS or _doa4_supports_slope_throws(doa4):
+            return code
+        print(
+            f"Warning: saved DOA4 disc ({Path(doa4).name}) lacks slope-throw archives; "
+            "retrying Christie from DOA3 alone.",
+            flush=True,
+        )
+    if has_throws:
         cmd.append("--keep-slope-throws")
     return run(cmd)
 
@@ -372,21 +397,30 @@ def _import_doa4_voices(root, disc_path, run, _all_discs=None, *, enable_voices=
     return code
 
 
-def _import_christie_slope_throws(root, disc_path, run, all_discs=None, *, disc_dir=None):
-    if not _christie_available(root):
-        return 0
-    # Read before the check: the conversion takes minutes, and an import that finishes meanwhile must stay.
-    with christie_install_lock(root):  # not halfway through another import's files
-        replacing = _christie_identity(root)
-    if _has_christie_slope_throws(root):
-        return 0
+def _saved_christie_doa3(root, all_discs=None):
+    """Return a validated DOA3 Japan 3.1 / Europe 3.2 source for Christie, else None."""
     doa3 = (all_discs or {}).get("doa3")
     if not doa3:
         settings, _readable = _read_settings(root)
         saved = settings.get("doa3_source")
         if isinstance(saved, str) and saved.strip() and probe_disc(saved) == "doa3":
             doa3 = Path(saved).resolve()
-    if not doa3 or not _doa3_supports_christie(doa3):
+    return doa3 if doa3 and _doa3_supports_christie(doa3) else None
+
+
+def _import_christie_slope_throws(root, disc_path, run, all_discs=None, *, disc_dir=None, force=False):
+    if not _christie_available(root):
+        return 0
+    # Read before the check: the conversion takes minutes, and an import that finishes meanwhile must stay.
+    with christie_install_lock(root):  # not halfway through another import's files
+        replacing = _christie_identity(root)
+    if force:
+        if not _has_christie_core(root) and _has_christie_slope_throws(root):
+            return 0
+    elif _has_christie_slope_throws(root):
+        return 0
+    doa3 = _saved_christie_doa3(root, all_discs)
+    if not doa3:
         return 0
     code = run([
         sys.executable,
@@ -1441,6 +1475,7 @@ def import_queued_extras(root, run=subprocess.call):
     christie_doa3 = next((path for path in (known.get("doa3"), saved.get("doa3"))
                           if path and _doa3_supports_christie(path)), None)
     christie_discs = {**known, "doa3": christie_doa3}
+    christie_refreshed_with_doa4 = False
     for disc_id in (key for key in EXTRA_ASSETS if key in known):
         for key, label, present, importer in DISCS_BY_ID[disc_id]["assets"]:
             sources = christie_discs if key.startswith("christie") else known
@@ -1448,11 +1483,18 @@ def import_queued_extras(root, run=subprocess.call):
             # A newly added Christie can leave the saved DOA4 disc's costumes without hers.
             if key not in EXTRA_ASSETS[disc_id] or not source or (source != discs.get(disc_id) and present(root)):
                 continue
+            if key == "christie-slopes" and christie_refreshed_with_doa4 and present(root):
+                continue
             print(f"Importing {label} from {source.name}; this takes a few minutes...", flush=True)
             try:
-                code = importer(root, source, run, sources)
+                if key == "christie-slopes" and source == discs.get(disc_id) and not christie_refreshed_with_doa4:
+                    code = importer(root, source, run, sources, force=True)
+                else:
+                    code = importer(root, source, run, sources)
             except Exception as error:  # any that got out would stop every start
                 code = error
+            if code == 0 and key == "christie" and discs.get("doa4") is not None and sources.get("doa4") == discs.get("doa4"):
+                christie_refreshed_with_doa4 = True
             if code == RUNNING_EXIT:
                 print(waits, flush=True)
                 return

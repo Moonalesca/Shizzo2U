@@ -211,8 +211,9 @@ $afterRailWrap = "$($type.GetField('inPage', $flags).GetValue($form))/$($type.Ge
 
     @unittest.skipUnless(os.name == "nt", "The launchers are Windows executables")
     def test_launcher_game_page_has_no_build_row_and_disc_starts_build(self):
-        # The Game page only offers Start Game and Disc 2 ISO; choosing or dropping a disc
-        # starts optional-disc planning and blocks duplicate builds until cancelled or finished.
+        # The Game page offers Start Game, Disc 2 ISO, and the unified Import Disc row
+        # (with no separate disc import rows on Audio, Gameplay, or Jukebox); choosing or
+        # dropping Disc 2 starts optional-disc planning and blocks duplicate builds.
         script = r'''
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -267,7 +268,7 @@ $source = $type.GetField('gameSource', $instance).GetValue($form)
                                     env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
             rows, deferred, after_use, after_second, after_cancel, build_lines, row, source = result.stdout.strip().splitlines()
-            self.assertEqual(rows, "Start Game=play;Title=;Disc 2 ISO=game")
+            self.assertEqual(rows, "Start Game=play;Title=;Disc 2 ISO=game;Import Disc=import")
             self.assertEqual(deferred, f"{iso}|False")
             self.assertEqual(after_use, "True/True/1/Checking for optional game images...")
             self.assertEqual(after_second, f"{iso}|1|Wait for the current task to finish")
