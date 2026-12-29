@@ -542,7 +542,7 @@ class PrecompileTests(unittest.TestCase):
                 precompile.assert_called_once()
 
     def test_a_doa1u_failure_leaves_doa2u_built(self):
-        for failing in ("lift", "compile", "doa2u compile"):
+        for failing in (None, "folder", "lift", "compile", "doa2u compile"):
             with self.subTest(failing), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 runners, xbes = {}, {}
@@ -554,6 +554,9 @@ class PrecompileTests(unittest.TestCase):
                     runners[game].write_bytes(b"runner")
                     xbes[game] = root / f"private/{game}.xbe"
                     xbes[game].write_bytes(game.encode())
+                if failing == "folder":
+                    shutil.rmtree(root / "private/program-doa1u")
+                    (root / "private/program-doa1u").write_bytes(b"a file where the folder goes")
                 compiled = []
 
                 def run_logged(args, log_path, cwd=None, on_line=None):
@@ -579,7 +582,9 @@ class PrecompileTests(unittest.TestCase):
                         with self.assertRaises(subprocess.CalledProcessError):
                             build()
                         continue
-                    build()
+                    self.assertEqual(build(), {"doa2u"} if failing else {"doa2u", "doa1u"})
+                    if failing is None:
+                        continue
                 self.assertIn("Warning: Dead or Alive 1 Ultimate failed", output.getvalue())
                 self.assertNotIn("recomp_doa1u_runner", compiled[-1])
                 receipt = json.loads((root / "private/program/receipt.json").read_text())
@@ -601,7 +606,7 @@ class SoundtrackTests(unittest.TestCase):
         (self.root / "jukebox").mkdir()
 
     def run_main(self, argv, call):
-        with patch("build_game.ROOT", self.root), patch("build_game.build"), \
+        with patch("build_game.ROOT", self.root), patch("build_game.build", return_value={"doa2u", "doa1u"}), \
                 patch("build_game.sys.argv", ["build_game.py", *argv]), \
                 patch("build_game.subprocess.call", call):
             output = io.StringIO()
@@ -1147,13 +1152,18 @@ class Doa1uBuildTests(unittest.TestCase):
             root = Path(folder)
             with patch("build_game.ROOT", root), patch("build_game.build") as run_build, \
                     patch("build_game.subprocess.call", return_value=0):
-                for argv, expected_doa2u, expected_doa1u in (
-                        ([], True, True),
-                        (["--doa2u-only"], True, False),
-                        (["--doa1u-only"], False, True)):
+                for argv, expected_doa2u, expected_doa1u, built, skipped in (
+                        ([], True, True, {"doa2u", "doa1u"}, False),
+                        ([], True, True, {"doa2u"}, True),
+                        (["--doa2u-only"], True, False, {"doa2u"}, False),
+                        (["--doa1u-only"], False, True, {"doa1u"}, False)):
                     run_build.reset_mock()
-                    with patch("build_game.sys.argv", ["build_game.py", *argv]):
+                    run_build.return_value = built
+                    output = io.StringIO()
+                    with patch("build_game.sys.argv", ["build_game.py", *argv]), contextlib.redirect_stdout(output):
                         self.assertEqual(main(), 0)
+                    # The launchers look for this line in the log.
+                    self.assertEqual(output.getvalue().endswith("Built without DOA1 Ultimate\n"), skipped)
                     self.assertEqual(run_build.call_args.kwargs["doa2u"], expected_doa2u)
                     self.assertEqual(run_build.call_args.kwargs["doa1u"], expected_doa1u)
 

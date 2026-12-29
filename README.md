@@ -70,17 +70,20 @@ You need **Windows 10/11 (64-bit)**, **macOS**, or **Linux / Steam Deck**, about
    [latest release](https://github.com/NoRain211/Shizzo2U/releases/latest) and
    extract it to a short path, such as `C:\Shizzo2U`.
 2. On Windows, open `Launcher.exe` and drag your ISO onto it. Setup takes about 10
-   minutes and needs nothing else installed. On macOS, Linux, or Steam Deck, install
+   minutes, builds both **DOA2 Ultimate** and **DOA1 Ultimate** from the same disc, and
+   needs nothing else installed. If your disc has no **DOA1 Ultimate** or it cannot be
+   built, setup says so and still builds **DOA2 Ultimate**. On macOS, Linux, or Steam Deck, install
    the prerequisites in [building on macOS and Linux](docs/building.md) (or the ZIP's
    `README.txt`) and run `./launcher.sh` or `./build_game.sh`.
-3. Pick your settings and press **Start Game**.
+3. Choose **DOA2 Ultimate** or **DOA1 Ultimate** in **Title** on the **GAME**
+   page, pick your settings, and press **Start Game**.
 
 > [!NOTE]
 > For **online matchmaking across platforms**, download the release ZIP rather than
 > cloning `main`. Matchmaking only pairs players with the same build and mod set
 > (including the DOA3 Booster Pack costumes imported during setup).
 
-After that, `DOA2U.exe` starts the game straight away with your settings.
+After that, `DOA2U.exe` starts the last chosen game straight away with your settings.
 Press **F11** for fullscreen. Offline, hold **Back** for two seconds to quit.
 
 **Keyboard (player 1):** arrows move, Z/X are A/B, A/S are X/Y, Q/W are
