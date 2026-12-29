@@ -112,7 +112,8 @@ costume, confirm that costume and put the swimsuit on in the fight. Tina, Lei Fa
 Christie keep that costume's bare DOA2U hands; the other girls use the suit's
 own bare hands rather than its gloves, hand armor or wrist bands. DOA2U and
 Remember Picks receive that stock costume. Confirming a normal costume clears
-the swimsuit. Online selection keeps the game's own list.
+the swimsuit. Online selection keeps the game's own list; use the
+[L3 menu](#online) there.
 
 ## In a fight
 
@@ -146,6 +147,17 @@ her DOA2U costume through every DOAXBV swimsuit she can wear.
 Favorites are kept per girl in `private/suit-favorites.txt` and last between
 sessions.
 
+### Online
+
+On DOA ONLINE, **L3** opens the same menu on Character Select and in the fight,
+and **LB / LT**, **RB / RT** or **1** dress your own fighter, whichever side you
+are on. She keeps the suit for the next fights until you leave DOA ONLINE.
+
+Everyone in the room who has a DOAXBV disc set sees it, spectators too: the
+games tell each other which suit is worn, never its files, and each draws it
+from its own disc. A player without a disc sees the costume under it.
+DOA TV viewers do not see the fighters' suits.
+
 ### In Free Camera
 
 In [Free Camera and Photo Mode](free-camera.md), press **D-Pad Left** (without
@@ -156,7 +168,8 @@ cycles the camera speed there and does not open the Swimsuits menu.
 
 ## How it works
 
-Offline, `select_memory.cpp` wraps the game's costume list and its cycle
+Online, `live_costumes.c` sends each player's suits to the room and puts the
+others' on their fighters. Offline, `select_memory.cpp` wraps the game's costume list and its cycle
 routine. `costume_select.cpp` handles browsing and sends a suit to the
 renderer for the selected fighter and side. No new costume ID is stored in
 the game or the save file.

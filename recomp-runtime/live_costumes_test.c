@@ -2,6 +2,8 @@
 #include "live_costumes.h"
 
 #include "christie.h"
+#include "costume_inject.h"
+#include "costume_menu.h"
 #include "extra_costumes.h"
 #include "game_state.h"
 #include "live_chat.h"
@@ -135,6 +137,32 @@ bool recomp_game_live_fighters(uint32_t pair[2])
     pair[1] = spectator ? THEM + 1u : ME;
     return true;
 }
+/* The swimsuit menu: what each side wears, and which one its keys dress. */
+static int16_t worn[2][RECOMP_COSTUME_GIRLS];
+static int editable = -1;
+static bool suits_on, second_side;
+bool recomp_costume_inject_enabled(void) { return suits_on; }
+void recomp_costume_menu_set_editable(int team) { editable = team; }
+void recomp_costume_menu_reset_selection(void)
+{
+    for (unsigned g = 0u; g < RECOMP_COSTUME_GIRLS; ++g) worn[0][g] = worn[1][g] = RECOMP_COSTUME_UNSET;
+}
+void recomp_costume_menu_get_suits(unsigned team, int16_t suits[RECOMP_COSTUME_GIRLS])
+{
+    memcpy(suits, worn[team], sizeof worn[team]);
+}
+void recomp_costume_menu_wear_suits(unsigned team, const int16_t suits[RECOMP_COSTUME_GIRLS])
+{
+    memcpy(worn[team], suits, sizeof worn[team]);
+}
+bool recomp_game_live_sides(uint32_t side[2])
+{
+    side[second_side] = spectator ? THEM + 1u : ME;
+    side[!second_side] = THEM;
+    return true;
+}
+static bool in_room = true;
+bool recomp_game_live_member(uint32_t ina) { return in_room && ina == THEM; }
 void recomp_live_transport_set_content_handler(RecompLiveContentHandler handler) { content = handler; }
 void recomp_live_transport_set_guest_filter(RecompLiveGuestFilter with) { filter = with; }
 uint32_t recomp_live_transport_local(void) { return ME; }
@@ -151,11 +179,19 @@ unsigned recomp_live_transport_peers(uint32_t *virtual_inas, unsigned capacity)
 
 /* The other runner is this module over the other lists: asked for a part, it
    swaps them in and lets the module answer itself. */
+static uint8_t suits_sent[1u + 2u * RECOMP_COSTUME_GIRLS];
+static unsigned suits_sends;
 static uint8_t answer[RECOMP_LIVE_CONTENT_BYTES];
 static size_t answer_size;
 bool recomp_live_transport_content_send(uint32_t virtual_ina, const uint8_t *data, size_t size)
 {
     CHECK((virtual_ina == THEM || (both_here && virtual_ina == THEM + 1u)) && size <= RECOMP_LIVE_CONTENT_BYTES);
+    if (data[0] == 5u) {
+        CHECK(size == sizeof suits_sent);
+        memcpy(suits_sent, data, sizeof suits_sent);
+        ++suits_sends;
+        return true;
+    }
     if (data[0] == 1u || data[0] == 3u) memcpy(&my_revision, data + 2u, 4u);
     if (data[0] == 2u || data[0] == 4u) {
         memcpy(answer, data, size);
@@ -406,6 +442,73 @@ static void test_held_back_host(void)
     awaits_fight = false;
 }
 
+/* Each fighter wears what their own player picked, wherever they sit. */
+static void test_suits(void)
+{
+    uint8_t message[1u + 2u * RECOMP_COSTUME_GIRLS] = {5u, 0u, 0u, 0x40u, 1u}; /* the second girl in suit 320 */
+    suits_on = true;
+    session_players = 2u;
+    recomp_costume_menu_reset_selection();
+    start();
+    suits_sends = 0u;
+    recomp_live_costumes_tick(now);
+    CHECK(editable == 0 && suits_sends == 1u && worn[1][1] == -1); /* not this player's Start In Favorite */
+    now += 100u;
+    recomp_live_costumes_tick(now);
+    CHECK(suits_sends == 1u);
+    worn[0][3] = 40;
+    recomp_live_costumes_tick(now);
+    CHECK(suits_sends == 2u && suits_sent[7] == 40u && suits_sent[8] == 0u);
+    now += 1000u;
+    recomp_live_costumes_tick(now);
+    CHECK(suits_sends == 3u); /* again, in case one was lost */
+
+    content(THEM, message, sizeof message - 1u);
+    content(THEM + 5u, message, sizeof message);
+    now += 250u;
+    recomp_live_costumes_tick(now);
+    CHECK(worn[1][1] == -1);
+    content(THEM, message, sizeof message);
+    recomp_live_costumes_tick(now);
+    CHECK(worn[1][1] == -1); /* a flood of suits cannot load one every frame */
+    now += 250u;
+    recomp_live_costumes_tick(now);
+    CHECK(worn[1][1] == 320 && worn[1][0] == -1 && worn[0][3] == 40);
+    now += 10000u; /* they started again without suits */
+    recomp_live_costumes_tick(now);
+    CHECK(worn[1][1] == -1);
+    content(THEM, message, sizeof message);
+    now += 1000u;
+    in_room = false; /* still connected from an earlier room */
+    suits_sends = 0u;
+    recomp_live_costumes_tick(now);
+    in_room = true;
+    CHECK(suits_sends == 0u && worn[1][1] == 320);
+
+    second_side = true; /* the next fight, on the other side */
+    recomp_live_costumes_tick(now);
+    CHECK(editable == 1 && worn[1][3] == 40 && worn[1][1] == RECOMP_COSTUME_UNSET && worn[0][1] == 320 && worn[0][3] == -1);
+    spectator = true;
+    recomp_live_costumes_tick(now);
+    CHECK(editable == RECOMP_COSTUME_TEAMS && worn[0][1] == 320 && worn[1][3] == -1);
+    spectator = second_side = false; /* and back to fighting, in the same suit */
+    recomp_live_costumes_tick(now);
+    CHECK(editable == 0 && worn[0][3] == 40);
+
+    session_players = 0u;
+    recomp_live_costumes_tick(now);
+    CHECK(editable == -1 && worn[0][3] == RECOMP_COSTUME_UNSET && worn[1][1] == RECOMP_COSTUME_UNSET);
+    session_players = 2u;
+    recomp_live_costumes_tick(now);
+    CHECK(worn[0][3] == 40); /* another room */
+    recomp_live_costumes_set_online(false);
+    CHECK(editable == -1);
+    recomp_live_costumes_set_online(true);
+    recomp_live_costumes_tick(now);
+    CHECK(worn[0][3] == RECOMP_COSTUME_UNSET);
+    suits_on = false;
+}
+
 int main(void)
 {
     /* The other has three parts of DOA4 outfits; one part is lost and asked for again. */
@@ -651,6 +754,7 @@ int main(void)
     test_spectator();
     test_loser_watches();
     test_held_back_host();
+    test_suits();
 
     if (failures == 0) printf("live costumes: ok\n");
     return failures == 0 ? 0 : 1;

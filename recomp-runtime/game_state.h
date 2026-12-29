@@ -52,6 +52,11 @@ bool recomp_game_live_fight_pair(uint32_t *local, uint32_t *opponent);
 /* The same two, lower address first, whoever this player is: a spectator gets
    them too. False when they cannot be named. */
 bool recomp_game_live_fighters(uint32_t pair[2]);
+/* The same two by the side they fight on, as online_get_player0_side
+   (0x299fa0) tells it: side[0] is P1's. */
+bool recomp_game_live_sides(uint32_t side[2]);
+/* Whether the player at this virtual address is in this room. */
+bool recomp_game_live_member(uint32_t ina);
 
 /* Where the game is, for the Live log: g_game_mode (0x878392), the frontend
    scene (g_frontend_scene_current 0xdf5dd8, an index into the table at

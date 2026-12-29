@@ -295,6 +295,8 @@ show.
   direction scrolls and **A** picks. On the **DOAXBV** row, press **A** again to
   confirm, **X** to reopen the list, **Y** for a random suit or **LT / RT**
   for another of Kasumi's or Lei Fang's hairstyles.
+- **Online.** **L3** on Character Select or in the fight dresses your own
+  fighter. Everyone in the room with a DOAXBV disc sees it.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
   netplay and SyncTest, on Direct3D 11 and SDL_GPU.
