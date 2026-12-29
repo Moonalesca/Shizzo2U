@@ -76,11 +76,12 @@ SCENARIOS = {
                          (TO_BATTLE + once("buttons", DOWN, 250) + presses(400, 150, 90000, A) + ATTACK,)),
     "synctest": Scenario("SyncTest through a Story fight", "synctest_fight:300", "Story", 480, (STORY,),
                          {"RECOMP_SYNCTEST": "loop", "RECOMP_SYNCTEST_FRAMES": "3", "RECOMP_SYNCTEST_START": "600"}),
-    # The first runner opens a room (Y, A) and attacks faster; the others join it one after another (X, X).
-    "live_winner_stays": Scenario("Winner-stays room, three runners", "", "Versus", 240, (
-        TO_ONLINE + once("analog", Y, 1040) + once("analog", A, 1190) + presses(2440, 40, 90000, A),
+    # The first runner opens a room (Y, A), waits for the other two and then attacks faster. They search
+    # (X) and join (A) ten seconds apart: a join sent while the host takes another can go unanswered.
+    "live_winner_stays": Scenario("Winner-stays room, three runners", "", "Versus", 300, (
+        TO_ONLINE + once("analog", Y, 1040) + once("analog", A, 1190) + presses(3200, 40, 90000, A),
         TO_ONLINE + once("analog", X, 1490, 1690) + presses(1840, 150, 90000, A),
-        TO_ONLINE + once("analog", X, 1590, 1790) + presses(1940, 150, 90000, A))),
+        TO_ONLINE + once("analog", X, 2150, 2350) + presses(2440, 150, 90000, A))),
 }
 
 
