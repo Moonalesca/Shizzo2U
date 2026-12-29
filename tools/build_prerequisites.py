@@ -54,7 +54,7 @@ CMAKE_COMMON_DOWNLOADS = (
     ("opus-1.6.1.tar.gz",
      "https://downloads.xiph.org/releases/opus/opus-1.6.1.tar.gz",
      "6ffcb593207be92584df15b32466ed64bbec99109f007c82205f0194572411a1"),
-    ("xbrz/xbrz.cpp",
+    ("xbrz_upstream.cpp",
      "https://raw.githubusercontent.com/hrydgard/ppsspp/9f286ee4ca1093ba7ad3541d9c66b68fbeda0f23/ext/xbrz/xbrz.cpp",
      "35283301d48ff518c8394c674195d086325697a51bf4d72213e636f1df213c7e"),
     ("xbrz/config.h",
@@ -83,6 +83,11 @@ CMAKE_WINDOWS_DOWNLOADS = (
     ("dxc_2026_02_20.zip",
      "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2602/dxc_2026_02_20.zip",
      "a1e89031421cf3c1fca6627766ab3020ca4f962ac7e2caa7fab2b33a8436151e"),
+)
+CMAKE_NON_WINDOWS_DOWNLOADS = (
+    ("_deps/miniaudio/miniaudio.h",
+     "https://raw.githubusercontent.com/mackron/miniaudio/0.11.22/miniaudio.h",
+     "9019743287e443c55e5737a7297f38e5e358561701d6db2d905afb114390c410"),
 )
 CMAKE_LINUX_SDL3_DOWNLOAD = (
     ("SDL3-3.4.12.tar.gz",
@@ -402,9 +407,13 @@ def prefetch_cmake_downloads(build_dir, platform_name=None):
         entries = CMAKE_DOWNLOADS
     elif target.startswith("linux"):
         need_sdl3 = not _has_system_sdl3() and _find_cached_sdl3_cmake_dir(linux_sdl3_cache_dir()) is None
-        entries = (CMAKE_LINUX_SDL3_DOWNLOAD if need_sdl3 else ()) + CMAKE_COMMON_DOWNLOADS
+        entries = (
+            (CMAKE_LINUX_SDL3_DOWNLOAD if need_sdl3 else ())
+            + CMAKE_NON_WINDOWS_DOWNLOADS
+            + CMAKE_COMMON_DOWNLOADS
+        )
     else:
-        entries = CMAKE_COMMON_DOWNLOADS
+        entries = CMAKE_NON_WINDOWS_DOWNLOADS + CMAKE_COMMON_DOWNLOADS
     missing = []
     mismatches = []
     for rel, url, digest in entries:

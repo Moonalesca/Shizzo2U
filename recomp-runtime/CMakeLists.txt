@@ -9,7 +9,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 # Downloads to a .part sibling so a failed TLS/network fetch never truncates a
-# pre-existing file or leaves a 0-byte archive behind.
+# pre-existing file or leaves a 0-byte archive behind. Retries transient
+# download or verification failures with bounded exponential backoff.
 function(recomp_download_verified url dest expected_sha256)
     string(TOLOWER "${expected_sha256}" _expected_sha256)
     set(_existing_note "")
@@ -31,28 +32,71 @@ function(recomp_download_verified url dest expected_sha256)
     get_filename_component(_dest_dir "${dest}" DIRECTORY)
     file(MAKE_DIRECTORY "${_dest_dir}")
     set(_tmp "${dest}.part")
-    file(REMOVE "${_tmp}")
-    file(DOWNLOAD "${url}" "${_tmp}" STATUS _status)
-    list(GET _status 0 _code)
-    list(GET _status 1 _msg)
-    if(NOT _code EQUAL 0)
-        file(REMOVE "${_tmp}")
-        message(FATAL_ERROR
-            "Failed to download ${dest}\n"
-            "  from url: \"${url}\"\n"
-            "  status: [${_code};\"${_msg}\"]${_existing_note}")
+    set(_max_attempts 4)
+    if(DEFINED RECOMP_DOWNLOAD_MAX_ATTEMPTS AND "${RECOMP_DOWNLOAD_MAX_ATTEMPTS}" MATCHES "^[1-9][0-9]*$")
+        set(_max_attempts "${RECOMP_DOWNLOAD_MAX_ATTEMPTS}")
     endif()
-    file(SHA256 "${_tmp}" _downloaded_sha256)
-    string(TOLOWER "${_downloaded_sha256}" _downloaded_sha256)
-    if(NOT _downloaded_sha256 STREQUAL "${_expected_sha256}")
-        file(REMOVE "${_tmp}")
-        message(FATAL_ERROR
-            "Downloaded ${dest} failed SHA-256 verification\n"
-            "  from url: \"${url}\"\n"
-            "  got: ${_downloaded_sha256}\n"
-            "  expected: ${_expected_sha256}${_existing_note}")
+    set(_delay 2)
+    if(DEFINED RECOMP_DOWNLOAD_RETRY_DELAY AND "${RECOMP_DOWNLOAD_RETRY_DELAY}" MATCHES "^[0-9]+$")
+        set(_delay "${RECOMP_DOWNLOAD_RETRY_DELAY}")
     endif()
-    file(RENAME "${_tmp}" "${dest}")
+    set(_inactivity_timeout 30)
+    if(DEFINED RECOMP_DOWNLOAD_INACTIVITY_TIMEOUT AND "${RECOMP_DOWNLOAD_INACTIVITY_TIMEOUT}" MATCHES "^[1-9][0-9]*$")
+        set(_inactivity_timeout "${RECOMP_DOWNLOAD_INACTIVITY_TIMEOUT}")
+    endif()
+    foreach(_attempt RANGE 1 "${_max_attempts}")
+        file(REMOVE "${_tmp}")
+        file(DOWNLOAD "${url}" "${_tmp}"
+            INACTIVITY_TIMEOUT "${_inactivity_timeout}"
+            STATUS _status)
+        list(GET _status 0 _code)
+        list(GET _status 1 _msg)
+        string(REGEX REPLACE "^\"(.*)\"$" "\\1" _msg "${_msg}")
+        set(_fail_summary "")
+        set(_fail_detail "")
+        if(NOT _code EQUAL 0)
+            file(REMOVE "${_tmp}")
+            set(_fail_summary "[${_code};\"${_msg}\"]")
+            string(CONCAT _fail_detail
+                "Failed to download ${dest}\n"
+                "  from url: \"${url}\"\n"
+                "  status: [${_code};\"${_msg}\"]\n"
+                "  attempts: ${_attempt}/${_max_attempts}${_existing_note}")
+        else()
+            file(SHA256 "${_tmp}" _downloaded_sha256)
+            string(TOLOWER "${_downloaded_sha256}" _downloaded_sha256)
+            if(_downloaded_sha256 STREQUAL "${_expected_sha256}")
+                file(RENAME "${_tmp}" "${dest}")
+                return()
+            endif()
+            file(REMOVE "${_tmp}")
+            set(_fail_summary "SHA-256 mismatch (got ${_downloaded_sha256}, expected ${_expected_sha256})")
+            string(CONCAT _fail_detail
+                "Downloaded ${dest} failed SHA-256 verification\n"
+                "  from url: \"${url}\"\n"
+                "  got: ${_downloaded_sha256}\n"
+                "  expected: ${_expected_sha256}\n"
+                "  attempts: ${_attempt}/${_max_attempts}${_existing_note}")
+        endif()
+        if(_attempt LESS _max_attempts)
+            if(_delay GREATER 0)
+                message(STATUS
+                    "Download attempt ${_attempt}/${_max_attempts} failed for ${dest} (${_fail_summary}); "
+                    "retrying in ${_delay}s...")
+                execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep "${_delay}")
+                math(EXPR _delay "${_delay} * 2")
+                if(_delay GREATER 30)
+                    set(_delay 30)
+                endif()
+            else()
+                message(STATUS
+                    "Download attempt ${_attempt}/${_max_attempts} failed for ${dest} (${_fail_summary}); "
+                    "retrying...")
+            endif()
+        else()
+            message(FATAL_ERROR "${_fail_detail}")
+        endif()
+    endforeach()
 endfunction()
 
 # user_music.cpp plays MP3, WAV and FLAC from the user_music folder. Windows
