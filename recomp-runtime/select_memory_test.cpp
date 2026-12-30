@@ -1701,6 +1701,17 @@ bool test_browser_filters()
     const int fallback = chosen[1];
     check(picked >= 0 && fallback >= 0 && fallback != picked, "a suit that fails after being picked steps on");
     check(!stepList(0x200).suits[1].browsing && chosen[1] == fallback, "and Back closes the browser on the fallback");
+    const int confirmed = confirmations;
+    brokenLater = failIndex = fallback;
+    const auto swapped = stepList(0x100).suits[1];
+    check(swapped.active && confirmations == confirmed && chosen[1] >= 0 && chosen[1] != fallback,
+        "A pressed on a suit that just failed does not confirm its replacement");
+    brokenLater = chosen[1];
+    failMask = 0xffffffffu;
+    const auto none = stepList(0x100).suits[1];
+    check(!none.active && !none.browsing && confirmations == confirmed && chosen[1] == -1 &&
+        std::strstr(none.title, "Could not load suit") != nullptr, "with no suit left the picker goes back to stock");
+    failMask = 0u;
     brokenLater = failIndex = -1;
 
     nextPickSlot = 0xffffffffu;

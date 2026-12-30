@@ -680,6 +680,18 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
     syncBaseVariant(p);
     constexpr unsigned accept = 0x110, back = 0x220, x = 0x400, y = 0x800, peek = 0x1000;
     constexpr unsigned prevFilter = 0x4000, nextFilter = 0x8000;
+    /* A suit that failed to build in the background: step on to the next match,
+       or back to stock without one. A press this frame was meant for the failed
+       suit, so only Back still counts. */
+    if (recomp_costume_menu_failed(p.suitIndex)) {
+        p.suitIndex = -1;
+        if (!preview(slot, 0, false)) {
+            stopTyping(p);
+            leave(slot);
+            p.notice = "Could not load suit";
+        }
+        if (!p.selected || !(pressed & back)) return true;
+    }
     bool refreshed = false;
     if (p.browsing && syncFavorites(p)) refreshed = refreshFavorites(slot);
     if (p.typing) {
@@ -840,11 +852,6 @@ void draw(unsigned slot, unsigned group)
     if (p.items.empty()) return;
     syncBaseVariant(p);
     if (syncFavorites(p)) refreshFavorites(slot);
-    /* A suit that failed to build in the background: step on to the next match. */
-    if (p.selected && recomp_costume_menu_failed(p.suitIndex)) {
-        p.suitIndex = -1;
-        preview(slot, 0, false);
-    }
     auto &out = overlay.suits[slot % 2];
     out = {};
     out.visible = true;
