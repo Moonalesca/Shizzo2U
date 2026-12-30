@@ -1099,7 +1099,8 @@ static void test_pump_thread_batching(void)
     CHECK(CALL(0x363641, h) == 0);
 }
 
-/* A silent 3D voice keeps its guest terms current but reaches the host only at Play. */
+/* A silent 3D voice keeps its guest terms current but reaches the host only at
+   Play, and until the host has played what it was given. */
 static void test_silent_3d_routing(void)
 {
     const size_t size = recomp_dsound_buffer_state_size();
@@ -1124,9 +1125,18 @@ static void test_silent_3d_routing(void)
     CHECK(route_calls == routes + 1u && near(route_dry[0], .2f));
     listener[0] = 0; recomp_dsound_buffers_refresh_3d();
     CHECK(route_calls == routes + 2u && near(route_dry[0], 2.f));
-    /* The refresh that plays a one-shot's last span still routes it; later ones do not. */
+    /* The refresh that plays a one-shot's last span still routes it, as do later
+       ones until the host's queue of it has surely drained. */
+    now = 90; recomp_dsound_buffers_pump(); now = 180; recomp_dsound_buffers_pump();
     now = 250; recomp_dsound_buffers_refresh_3d(); CHECK(route_calls == routes + 3u);
-    recomp_dsound_buffers_refresh_3d(); CHECK(route_calls == routes + 3u);
+    listener[0] = -9; recomp_dsound_buffers_refresh_3d();
+    CHECK(route_calls == routes + 4u && near(route_dry[0], .2f));
+    wall += 1000; listener[0] = 0; recomp_dsound_buffers_refresh_3d(); CHECK(route_calls == routes + 4u);
+    /* Stop drops the queue, so nothing is left to route. */
+    CHECK(CALL(0x364802, h, 0, 0, 0) == 0);
+    now += 50; recomp_dsound_buffers_pump();
+    CHECK(CALL(0x364826, h) == 0);
+    routes = route_calls; recomp_dsound_buffers_refresh_3d(); CHECK(route_calls == routes);
     CHECK(CALL(0x363641, h) == 0);
     free(before); free(after);
 }

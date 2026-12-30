@@ -25,7 +25,7 @@ constexpr uint32_t kVoiceCount = RECOMP_AUDIO_OUTPUT_SLOTS;
    SubmitSourceBuffer fails with XAUDIO2_E_INVALID_CALL, which disables the
    output, where a full ring only drops the piece. */
 constexpr uint32_t kQueueSize = 64;
-constexpr float kMaxQueueMs = 250.0f;
+constexpr float kMaxQueueMs = RECOMP_AUDIO_OUTPUT_MAX_QUEUE_MS;
 constexpr uint32_t kMaxBufferBytes = 160000;
 /* Silence queued ahead of a new or starved voice, so producer jitter (15.6 ms
    clock steps, thread wakeups) is absorbed instead of heard as gaps. */
