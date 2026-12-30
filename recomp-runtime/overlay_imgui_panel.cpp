@@ -588,7 +588,7 @@ void drawSuitSlots(RecompOverlayImgui &state, const RecompOverlayText &text, con
         } else {
             rowAt(ownX, fullWidth, 289, 23, slot.title, slot.active ? selected : panel,
                 slot.active ? kGoldCol : kBrightCol, 14, true);
-            if (slot.active) rowAt(ownX, fullWidth, 449, 22, slot.hint, panel, kBrightCol, 12);
+            if (slot.active || slot.hint[0] != '\0') rowAt(ownX, fullWidth, 449, 22, slot.hint, panel, kBrightCol, 12);
         }
     }
 }

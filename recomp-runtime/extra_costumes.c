@@ -105,7 +105,7 @@ typedef struct ExtraGroup {
 typedef struct CostumeRow {
     uint32_t ids, widths, pairs, values;
     uint32_t stock_ids, stock_widths, stock_pairs, stock_values;
-    uint8_t stock_count, stock_groups, visible, visible_stock_groups, total_groups;
+    uint8_t stock_count, stock_groups, visible, visible_stock_groups, visible_active_groups, total_groups;
     uint8_t added, added_groups, standalone_added, stock_replaced;
     uint8_t extra[SLOTS];
     char extra_stem[SLOTS][20];
@@ -253,6 +253,19 @@ static bool side_owns(const CostumeRow *row, unsigned side, uint8_t id)
     return (row->owners[id - FIRST_EXTRA] >> player & 1u) != 0u;
 }
 
+static uint64_t taken_variant_bit(const CostumeRow *row, unsigned group, uint8_t other_group, uint8_t other_id)
+{
+    uint8_t v = 0u;
+    if (find_variant_of_id(row, group, other_id, &v))
+        return v < 64u ? (1ULL << v) : 0u;
+    /* Only fall back to the group number when the opponent's ID is absent from
+       this row's full ID table; an ID found in another group (e.g. across
+       differing Earn-mode unlock counts) is a different outfit. */
+    if (other_group == (uint8_t)group && !find_id_in_row(row, row->total_groups, other_id, NULL, NULL))
+        return 1ULL;
+    return 0u;
+}
+
 /* Variants of (c, group) this side cannot pick: its player lacks them, or the
    opposite team confirmed them (0x11edb0). */
 static uint64_t confirmed_taken_variants_mask(uint32_t state, unsigned c, unsigned group, const CostumeRow *row)
@@ -265,12 +278,7 @@ static uint64_t confirmed_taken_variants_mask(uint32_t state, unsigned c, unsign
     const uint8_t *costumes = recomp_memory(CONFIRMED_COSTUMES + other_team * 7u, 7u);
     for (unsigned i = 0u; i < 7u; ++i) {
         if (confirmed_groups[i] == 0xffu || picks[i] != (uint8_t)c) continue;
-        uint8_t v = 0u;
-        if (find_variant_of_id(row, group, costumes[i], &v)) {
-            if (v < 64u) mask |= 1ULL << v;
-        } else if (confirmed_groups[i] == (uint8_t)group) {
-            mask |= 1ULL;
-        }
+        mask |= taken_variant_bit(row, group, confirmed_groups[i], costumes[i]);
     }
     const unsigned side = *recomp_memory(state + 0x18u, 1u);
     for (unsigned v = 0u; v < row->vis_var_count[group] && v < 64u; ++v) {
@@ -307,12 +315,7 @@ static uint64_t taken_variants_mask(uint32_t state, unsigned c, unsigned group, 
         if (other_cursor < 0 || other_cursor >= 0x12 || (uint8_t)other_cursor != my_cursor) continue;
         const uint8_t other_group = *recomp_memory((uint32_t)((int32_t)other + other_cursor), 1u);
         const uint8_t other_id = *recomp_memory(other + 0x13u, 1u);
-        uint8_t v = 0u;
-        if (find_variant_of_id(row, group, other_id, &v)) {
-            if (v < 64u) mask |= 1ULL << v;
-        } else if (other_group == (uint8_t)group) {
-            mask |= 1ULL;
-        }
+        mask |= taken_variant_bit(row, group, other_group, other_id);
     }
     return mask;
 }
@@ -404,7 +407,7 @@ static void show_groups(unsigned character, unsigned unlocked)
     CostumeRow *row = &rows[character];
     if (unlocked == row->visible) return;
     if (unlocked > row->stock_groups || row->stock_groups > MAX_STOCK_GROUPS) recomp_stop(2, "extra-costumes:count");
-    const unsigned max_groups = row->stock_groups + row->added_groups;
+    const unsigned max_groups = row->stock_groups + SLOTS;
     uint8_t *widths = recomp_memory(row->widths, max_groups > 0x15u ? max_groups : 0x15u);
     uint8_t *ids = recomp_memory(row->ids, row->stock_count + row->added);
     const uint8_t *stock_widths = recomp_memory(row->stock_widths, row->stock_groups);
@@ -418,20 +421,26 @@ static void show_groups(unsigned character, unsigned unlocked)
     }
     if (pos > row->stock_count) recomp_stop(2, "extra-costumes:groups");
 
+    bool emitted_stock[MAX_STOCK_GROUPS] = {0};
+    bool emitted_stock_extra[MAX_STOCK_GROUPS] = {0};
     unsigned out_g = 0u, out_id = 0u;
     for (unsigned g = 0u; g < unlocked; ++g) {
         if (row->stock_merge_parent[g] < unlocked) continue;
         unsigned w = 0u, vc = 0u;
-        for (unsigned src = g; src < unlocked; ++src) {
+        /* Fold same-outfit stock recolors onto their unlocked merge parent. */
+        for (unsigned src = g; src < row->stock_groups; ++src) {
             if (src != g && row->stock_merge_parent[src] != g) continue;
             append_variant(row, out_g, &vc, &w, &out_id, ids, stock_ids + orig_off[src], stock_widths[src]);
+            emitted_stock[src] = true;
         }
-        for (unsigned src = g; src < unlocked; ++src) {
+        /* Fold stock-attached add-ons whose target group or merge parent is unlocked. */
+        for (unsigned src = g; src < row->stock_groups; ++src) {
             if (src != g && row->stock_merge_parent[src] != g) continue;
             for (unsigned k = 0u; k < row->stock_extra_count[src]; ++k) {
                 const HairGroup *hg = &row->stock_extra[src][k];
                 append_variant(row, out_g, &vc, &w, &out_id, ids, hg->ids, hg->count);
             }
+            emitted_stock_extra[src] = true;
         }
         row->vis_var_count[out_g] = (uint8_t)vc;
         widths[out_g++] = (uint8_t)w;
@@ -451,8 +460,31 @@ static void show_groups(unsigned character, unsigned unlocked)
     memcpy(ids + out_id, row->extra, row->standalone_added);
     out_id += row->standalone_added;
 
+    /* Stock-attached add-ons targeting still-locked stock groups stay selectable
+       as extra rows in Earn mode until their stock group (or its merge parent)
+       is unlocked. */
+    for (unsigned g = unlocked; g < row->stock_groups; ++g) {
+        if (emitted_stock_extra[g]) continue;
+        unsigned w = 0u, vc = 0u;
+        for (unsigned src = g; src < row->stock_groups; ++src) {
+            if (emitted_stock_extra[src]) continue;
+            if (src != g && row->stock_merge_parent[src] != g) continue;
+            for (unsigned k = 0u; k < row->stock_extra_count[src]; ++k) {
+                const HairGroup *hg = &row->stock_extra[src][k];
+                append_variant(row, out_g, &vc, &w, &out_id, ids, hg->ids, hg->count);
+            }
+            emitted_stock_extra[src] = true;
+        }
+        if (w > 0u) {
+            row->vis_var_count[out_g] = (uint8_t)vc;
+            widths[out_g++] = (uint8_t)w;
+        }
+    }
+    row->visible_active_groups = (uint8_t)out_g;
+
     /* Battle records validate against the full list, including locked IDs. */
     for (unsigned g = unlocked; g < row->stock_groups; ++g) {
+        if (emitted_stock[g]) continue;
         row->vis_var_count[out_g] = 1u;
         row->vis_vars[out_g][0] = (VariantSpan){ 0u, stock_widths[g] };
         widths[out_g++] = stock_widths[g];
@@ -822,7 +854,7 @@ bool recomp_extra_costume_position(unsigned character, unsigned id, unsigned unl
     CostumeRow *row = active_row(character);
     if (row == NULL) return false;
     show_groups(character, unlocked);
-    const unsigned active_groups = (unsigned)row->visible_stock_groups + row->added_groups;
+    const unsigned active_groups = row->visible_active_groups;
     return find_id_in_row(row, active_groups, (uint8_t)id, group_out, col_out);
 }
 
@@ -888,7 +920,9 @@ bool recomp_extra_costume_resolve_legacy_stock(unsigned character, unsigned orig
     unsigned unlocked, uint8_t *group_out, uint8_t *col_out)
 {
     CostumeRow *row = active_row(character);
-    if (row == NULL || orig_stock_group >= unlocked || orig_stock_group >= row->stock_groups) return false;
+    if (row == NULL || orig_stock_group >= row->stock_groups ||
+        (orig_stock_group >= unlocked && row->stock_merge_parent[orig_stock_group] >= unlocked))
+        return false;
     const uint8_t *stock_widths = recomp_memory(row->stock_widths, row->stock_groups);
     const uint8_t *stock_ids = recomp_memory(row->stock_ids, row->stock_count);
     unsigned off = 0u;
@@ -1113,7 +1147,7 @@ void recomp_extra_costumes_unlocked_groups_with_base(RecompFunction base)
     const unsigned unlocked = (uint8_t)recomp_runtime.registers.eax;
     show_groups(c, unlocked);
     recomp_runtime.registers.eax = (recomp_runtime.registers.eax & ~0xffu)
-        | (uint32_t)(row->visible_stock_groups + row->added_groups);
+        | (uint32_t)row->visible_active_groups;
 }
 
 static void unlocked_groups(void)
@@ -1667,7 +1701,7 @@ unsigned recomp_extra_costumes_list_entries(unsigned character, unsigned side,
     CostumeRow *row = active_row(character);
     if (row != NULL) {
         show_groups(character, unlocked);
-        const unsigned groups = (unsigned)row->visible_stock_groups + row->added_groups;
+        const unsigned groups = row->visible_active_groups;
         for (unsigned g = 0u; g < groups; ++g) {
             const unsigned vc = row->vis_var_count[g];
             for (unsigned v = 0u; v < vc; ++v) {
@@ -1766,7 +1800,7 @@ bool recomp_extra_costumes_preview_entry(uint32_t menu, uint32_t state,
     const RecompRegisters saved = recomp_runtime.registers;
     const CostumeRow *row = sync_row_for_side(c, side);
     if (row != NULL) {
-        const unsigned active_groups = (unsigned)row->visible_stock_groups + row->added_groups;
+        const unsigned active_groups = row->visible_active_groups;
         if (group >= active_groups || variant >= row->vis_var_count[group] ||
             hair_col >= row->vis_vars[group][variant].hairs) {
             recomp_runtime.registers = saved;

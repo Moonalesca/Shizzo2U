@@ -243,7 +243,7 @@ def main(argv=None):
                         help="built DOA2U disc folder (default: private/play-disc)")
     parser.add_argument("--out", default=str(ROOT / "mods"), help="mods output directory (default: mods/)")
     parser.add_argument("--only", nargs="+", help="import only these costumes and their Left/Right variants")
-    parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="parallel worker count")
+    parser.add_argument("--jobs", type=int, default=min(12, os.cpu_count() or 1), help="parallel worker count")
     parser.add_argument("--include-duplicates", action="store_true",
                         help="also import the DOA1U versions of costumes DOA2U already has")
     args = parser.parse_args(argv)

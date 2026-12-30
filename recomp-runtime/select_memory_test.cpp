@@ -2050,6 +2050,49 @@ bool test_christie_earn_mode_count()
     return failures == 0;
 }
 
+bool test_native_variant_hint()
+{
+    selectedMode = onlineFlag = 0u;
+    hasDisc = false;
+    std::memset(stubSelectedVariant, 0, sizeof stubSelectedVariant);
+    recomp_select_memory_install(nullptr, false);
+    costume_select::reset();
+    freshRecords();
+    record(0)[0x12] = nextCharacter = 5u;
+    record(0)[0x14] = nextCursor = 0u;
+    record(0)[0] = 0u;
+    nextPickSlot = 1u;
+    sideSlots[3] = 0u;
+    padSlots[0] = simulatedPad = 2u;
+    groupCount = 2;
+
+    stubOutfitEntryCount = 4u;
+    stubOutfitEntries[0] = {0u, 0u, 0u, costume_select::OutfitSource::Doa2u, "COS. 1"};
+    stubOutfitEntries[1] = {1u, 0u, 1u, costume_select::OutfitSource::Doa2u, "COS. 2"};
+    stubOutfitEntries[2] = {1u, 1u, 80u, costume_select::OutfitSource::Doa3, "COS. 2/2"};
+    stubOutfitEntries[3] = {1u, 2u, 81u, costume_select::OutfitSource::Doa4, "COS. 2/3"};
+    const uint8_t hintSide = record(0)[0x18];
+    stubSelectedVariant[hintSide] = 0u;
+
+    const auto single = stepList(0u).suits[1];
+    check(single.visible && !single.active && single.hint[0] == '\0',
+        "single-variant COS. row shows no Left/Right variant hint");
+    record(0)[0] = 1u;
+    const auto multi0 = stepList(0u).suits[1];
+    check(multi0.visible && !multi0.active &&
+        std::strcmp(multi0.hint, "< Left/Right >   COS. 2   1/3") == 0,
+        "multi-variant COS. row shows Left/Right count");
+    stubSelectedVariant[hintSide] = 2u;
+    const auto multi2 = stepList(0u).suits[1];
+    check(std::strcmp(multi2.hint, "< Left/Right >   COS. 2   3/3") == 0,
+        "multi-variant COS. hint tracks the selected variant");
+
+    stubSelectedVariant[hintSide] = 0u;
+    stubOutfitEntryCount = 0u;
+    nextPickSlot = 0xffffffffu;
+    return failures == 0;
+}
+
 } // namespace
 
 int main()
@@ -2067,6 +2110,7 @@ int main()
     if (!test_virtual_row()) return 1;
     if (!test_browser_accessories()) return 1;
     if (!test_browser_filters()) return 1;
+    if (!test_native_variant_hint()) return 1;
     if (!test_preview_camera_framing()) return 1;
     return failures == 0 ? 0 : 1;
 }

@@ -48,6 +48,46 @@ def _make_afs(entries_with_names, pre_entry_names=False):
     return bytes(out)
 
 
+def _reference_keystream(seed, word_count, new):
+    """DOA2U's cipher written out in full, to check the stdlib-backed one against."""
+    mt = [seed & 0xFFFFFFFF]
+    for i in range(1, 624):
+        prev = mt[-1]
+        mt.append(((1812433253 * (prev ^ (prev >> 30)) + i) if new else 69069 * prev) & 0xFFFFFFFF)
+    out = bytearray()
+    for n in range(word_count):
+        i = n % 624
+        if i == 0:
+            for k in range(624):
+                y = (mt[k] & 0x80000000) | (mt[(k + 1) % 624] & 0x7FFFFFFF)
+                mt[k] = mt[(k + 397) % 624] ^ (y >> 1) ^ (0x9908B0DF if y & 1 else 0)
+        v = mt[i]
+        v ^= v >> 11
+        v ^= (v << 7) & 0x9D2C5680
+        v ^= (v << 15) & 0xEFC60000
+        v ^= v >> 18
+        out += ((v + 0x31415926) & 0xFFFFFFFF).to_bytes(4, "little")
+    return bytes(out)
+
+
+class DecryptionTests(unittest.TestCase):
+    def test_keystream_and_xor_match_the_full_cipher(self):
+        backends = [None] if costume_format.np is None else [costume_format.np, None]
+        for new in (True, False):
+            for seed in (0, 1, 0x12345678, 0xFFFFFFFF):
+                # Byte sizes, then enough words to cross the 624-word twist twice.
+                for size in (0, 1, 3, 4, 7, 2500, 3000, 5003):
+                    plain = bytes(i * 7 & 0xFF for i in range(size))
+                    words = size // 4
+                    stream = _reference_keystream(seed, words, new)
+                    expected = bytes(a ^ b for a, b in zip(plain, stream)) + plain[4 * words:]
+                    for backend in backends:
+                        with self.subTest(new=new, seed=seed, size=size, numpy=backend is not None), \
+                                mock.patch.object(costume_format, "np", backend):
+                            self.assertEqual(costume_format._mt_keystream_bytes(seed, words, new), stream)
+                            self.assertEqual(costume_format.doa2u_xor(plain, seed, new), expected)
+
+
 class CostumeFormatTests(unittest.TestCase):
     def test_afs_reader_standard_and_pre_entry_name_table(self):
         items = [("kas00.xpr", b"XPR0hello"), ("kas00.cat", b"CATdata1234")]
