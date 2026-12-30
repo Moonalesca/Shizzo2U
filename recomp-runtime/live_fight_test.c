@@ -55,6 +55,9 @@ static uint8_t side_setup[2];
 static uint32_t fighter_render_options;
 /* 0x855bf4: g_player_picks. */
 static uint8_t player_picks[14];
+/* 0x80b7a8: the four fighters' cloth physics records. */
+enum { CLOTH_BASE = 0x0080b7a8u, CLOTH_RECORD = 0xf994u };
+static uint8_t cloth_ram[4u * CLOTH_RECORD];
 
 RecompRuntime recomp_runtime;
 uint8_t *recomp_fast_ram;
@@ -67,6 +70,7 @@ uint8_t *recomp_memory(uint32_t address, size_t width)
     if (address == 0x0087ae30u && width == 1u) return &side_setup[0];
     if (address == 0x0087aec4u && width == 1u) return &side_setup[1];
     if (address >= FIGHT_BASE && address + width <= FIGHT_BASE + sizeof fight_ram) return fight_ram + (address - FIGHT_BASE);
+    if (address >= CLOTH_BASE && address + width <= CLOTH_BASE + sizeof cloth_ram) return cloth_ram + (address - CLOTH_BASE);
     if (address >= 0x00855bf4u && address + width <= 0x00855c02u) return player_picks + (address - 0x00855bf4u);
     if (address >= 0x008a3a00u && address + width <= 0x008a3d00u) return match_ram + (address - 0x008a3a00u);
     if (address == 0x008504ecu && width == 4u) return (uint8_t *)&fighter_render_options;
@@ -118,6 +122,8 @@ bool recomp_netplay_session_enabled(void) { return session_enabled; }
 bool recomp_live_rollback_active(void) { return session_active; }
 bool recomp_live_rollback_hidden(void) { return session_hidden; }
 bool recomp_live_skip_hidden_draw(void) { return skip_hidden_draw; }
+static bool skips_hidden_draws;
+bool recomp_live_skips_hidden_draws(void) { return skips_hidden_draws; }
 uint32_t recomp_live_rollback_frame(void) { return session_frame; }
 void recomp_live_round_started(uint32_t opponent_ina)
 {
@@ -211,6 +217,7 @@ static unsigned hidden_draw_body_calls;
 static uint32_t hidden_draw_last_body;
 static uint32_t fighter_render_param3_seen;
 static unsigned fighter_render_calls;
+static uint8_t cloth_reset_seen, cloth_strands_seen;
 static unsigned stencil_shadow_body_calls;
 
 #define DEFINE_HIDDEN_DRAW_STUB(hex, addr, ret_bytes) \
@@ -262,6 +269,11 @@ DEFINE_HIDDEN_DRAW_STUB(001AA820, 0x001aa820u, 0u)
 void sub_0005A740(void)
 {
     ++fighter_render_calls;
+    uint8_t *const cloth = cloth_ram + CLOTH_RECORD; /* slot 1's: a step moves its strand's node */
+    cloth_reset_seen = cloth[0];
+    cloth_strands_seen = cloth[2];
+    cloth[0] = 0u;
+    if (cloth_strands_seen != 0u) ++cloth[0x2f18u];
     fighter_render_param3_seen = *recomp_memory_u32(recomp_runtime.registers.esp + 12u);
     *recomp_memory_u32(0x008504ecu) = fighter_render_param3_seen;
     if (fighter_render_invoke_item) {
@@ -883,6 +895,48 @@ static void test_hidden_draw_skips(void)
             CHECK(recomp_runtime.registers.esp == 0x1044u);
             fighter_render_invoke_item = false;
         }
+    }
+
+    /* Cloth moves on shown frames only, from where the last one left it. */
+    {
+        const RecompFunction render_task = recomp_live_fight_lookup(0x0005a740u);
+        uint8_t *const cloth = cloth_ram + CLOTH_RECORD, *const node = cloth + 0x2f18u;
+        const uint32_t nodes = CLOTH_BASE + CLOTH_RECORD + 0x2f18u;
+        cloth[2] = 1u;     /* one strand... */
+        cloth[0x10u] = 1u; /* ...of one node */
+        memcpy(cloth + 0x10u + 0x48u, &nodes, sizeof nodes);
+        *node = 10u;
+        #define RENDER_SLOT_1(hidden) do { \
+            skip_hidden_draw = (hidden); \
+            recomp_runtime.registers.esp = 0x1040u; \
+            *recomp_memory_u32(0x1040u + 8u) = 1u; \
+            *recomp_memory_u32(0x1040u + 12u) = 0u; \
+            render_task(); \
+        } while (0)
+        skips_hidden_draws = true;
+        RENDER_SLOT_1(false);
+        CHECK(cloth_strands_seen == 1u && *node == 11u);
+
+        *node = 5u;       /* a rewind */
+        cloth[0] = 0x05u; /* strand and accessory resets */
+        RENDER_SLOT_1(true);
+        CHECK(cloth_reset_seen == 0x05u); /* accessories move the fight, so theirs is not held back */
+        CHECK(cloth_strands_seen == 0u && cloth[2] == 1u && *node == 5u);
+        RENDER_SLOT_1(true);
+        RENDER_SLOT_1(false);
+        CHECK(cloth_reset_seen == 0x01u && *node == 12u);
+        RENDER_SLOT_1(false);
+        CHECK(cloth_reset_seen == 0u && *node == 13u);
+
+        /* Another costume loaded since: its nodes are not the held ones. */
+        RENDER_SLOT_1(true);
+        cloth[0x10u] = 2u;
+        *node = 50u;
+        RENDER_SLOT_1(false);
+        CHECK(*node == 51u);
+        #undef RENDER_SLOT_1
+        skips_hidden_draws = false;
+        memset(cloth_ram, 0, sizeof cloth_ram);
     }
 
     /* fighter_stencil_shadow_draw_hook (0x000632e0): clears u8[0x00854de0] = 0 on skip. */

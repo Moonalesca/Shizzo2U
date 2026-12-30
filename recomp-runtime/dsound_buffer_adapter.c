@@ -439,19 +439,30 @@ static uint64_t wall_ms(void)
 #endif
 }
 
+static bool buffer_matches(uint32_t slot, uint32_t address)
+{
+    const Buffer *buffer = &buffers[slot];
+    return handle_table[slot] == address && read32(buffer->root + 4u) == buffer->references &&
+        read32(address) == buffer->settings;
+}
+
 static Buffer *buffer_at(uint32_t handle)
 {
+    /* The slot each handle was last found in. A stage can ask for the status of
+       all 40 voices once per object, so skip the scan when it still holds. */
+    static uint8_t hints[BUFFER_COUNT];
     uint32_t address = canonical(handle);
+    uint8_t *const hint = &hints[address * 0x9e3779b1u >> 24];
+    if (mask_test(active_mask, *hint) && buffer_matches(*hint, address)) return &buffers[*hint];
     for (uint32_t w = 0u; w < 4u; ++w) {
         uint64_t bits = active_mask[w];
         while (bits) {
             const uint32_t bit = ctz64(bits);
             bits &= bits - 1u;
             const uint32_t i = (w << 6) | bit;
-            if (handle_table[i] == address) {
-                Buffer *buffer = &buffers[i];
-                if (read32(buffer->root + 4u) == buffer->references &&
-                    read32(address) == buffer->settings) return buffer;
+            if (buffer_matches(i, address)) {
+                *hint = (uint8_t)i;
+                return &buffers[i];
             }
         }
     }
@@ -813,6 +824,11 @@ static uint32_t heard_span(Buffer *buffer, uint64_t now, uint64_t wall, bool bac
 
 static void output_span(Buffer *buffer, uint32_t offset, uint32_t bytes, bool background);
 
+static bool has_output(const Buffer *buffer)
+{
+    return buffer->pcm && (buffer->model.playing || (frame_clock && heard[buffer - buffers].model.playing));
+}
+
 /* Copies the cursor's span up to now into host output. The pump thread
    (background) batches >= 10 ms and leaves failures to the game thread. */
 static void pump(Buffer *buffer, uint64_t now, uint64_t wall, bool background)
@@ -824,7 +840,7 @@ static void pump(Buffer *buffer, uint64_t now, uint64_t wall, bool background)
     /* Every game-thread call counts, so a loop started by Play is not capped behind its start. */
     if (!background) game_pump_ms = now;
     const uint32_t slot = (uint32_t)(buffer - buffers);
-    if (!buffer->pcm || !(buffer->model.playing || (frame_clock && heard[slot].model.playing))) return;
+    if (!has_output(buffer)) return;
     uint32_t offset = 0u, bytes;
     if (frame_clock) bytes = heard_span(buffer, now, wall, background, &offset);
     else {
@@ -845,7 +861,7 @@ static void pump(Buffer *buffer, uint64_t now, uint64_t wall, bool background)
 
 static void pump_one(Buffer *buffer, uint64_t now)
 {
-    pump(buffer, now, frame_clock ? wall_ms() : 0u, false);
+    pump(buffer, now, frame_clock && has_output(buffer) ? wall_ms() : 0u, false);
 }
 
 /* Apart from pump, so a call with nothing to play skips probing this 80 KB stack frame. */
@@ -1320,6 +1336,11 @@ static uint32_t release_buffer(Buffer *buffer)
 
 enum Operation { RELEASE, DATA, LOCK, UNLOCK, PLAY, STOP, STOP_EX, STATUS, POSITION, SEEK, LOOP, FREQUENCY, VOLUME, HEADROOM, MIX_BINS, MIX_VOLUMES,
     POSITION_3D, VELOCITY_3D, MIN_DISTANCE, MAX_DISTANCE, DISTANCE_FACTOR, ROLLOFF };
+static uint32_t status_bits(const Buffer *buffer)
+{
+    return buffer->model.playing ? 1u | ((buffer->model.play_flags & 1u) ? 4u : 0u) : 0u;
+}
+
 static void buffer_call(enum Operation operation, uint32_t arguments)
 {
     recomp_dsound_output_lock();
@@ -1426,7 +1447,7 @@ static void buffer_call(enum Operation operation, uint32_t arguments)
     case STATUS:
         if (!span(value, 4u)) { result = RECOMP_DSOUND_POINTER_ERROR; break; }
         pump_one(buffer, now);
-        write32(value, buffer->model.playing ? 1u | ((buffer->model.play_flags & 1u) ? 4u : 0u) : 0u); break;
+        write32(value, status_bits(buffer)); break;
     case POSITION: {
         uint32_t write = kernel_arg(3u);
         if ((!value && !write) || (value && !span(value, 4u)) || (write && !span(write, 4u))) {
@@ -1478,13 +1499,35 @@ static void buffer_call(enum Operation operation, uint32_t arguments)
 #define METHOD(name, op, count) static void name(void) { buffer_call(op, count); }
 METHOD(release, RELEASE, 1u) METHOD(data, DATA, 3u) METHOD(lock_buffer, LOCK, 8u)
 METHOD(unlock, UNLOCK, 5u) METHOD(play, PLAY, 4u) METHOD(stop, STOP, 1u)
-METHOD(stop_ex, STOP_EX, 4u) METHOD(status, STATUS, 2u) METHOD(position, POSITION, 3u)
+METHOD(stop_ex, STOP_EX, 4u) METHOD(position, POSITION, 3u)
 METHOD(seek, SEEK, 2u) METHOD(loop, LOOP, 3u) METHOD(frequency, FREQUENCY, 2u)
 METHOD(volume, VOLUME, 2u) METHOD(headroom, HEADROOM, 2u)
 METHOD(mix_bins, MIX_BINS, 2u) METHOD(mix_volumes, MIX_VOLUMES, 2u)
 METHOD(position_3d, POSITION_3D, 5u) METHOD(velocity_3d, VELOCITY_3D, 5u)
 METHOD(min_distance, MIN_DISTANCE, 3u) METHOD(max_distance, MAX_DISTANCE, 3u)
 METHOD(distance_factor, DISTANCE_FACTOR, 3u) METHOD(rolloff, ROLLOFF, 3u)
+/* Some stages ask for the status of all 40 voices once per object, tens of
+   thousands of calls a frame. On the frame-locked clock only guest calls move
+   the models, so a voice that is stopped or already at this millisecond needs
+   neither the lock nor a pump; the pump thread plays out what heard[] holds. */
+static void status(void)
+{
+    const uint32_t result = kernel_arg(2u);
+    if (!frame_clock || !span(result, 4u)) {
+        buffer_call(STATUS, 2u);
+        return;
+    }
+    Buffer *buffer = buffer_at(kernel_arg(1u));
+    const uint64_t now = now_ms(); /* each read moves the guest clock a tick */
+    if (buffer->model.playing && now > buffer->model.last_ms) {
+        recomp_dsound_output_lock();
+        pump_one(buffer, now);
+        recomp_dsound_output_unlock();
+    }
+    write32(result, status_bits(buffer));
+    kernel_return(2u, RECOMP_DSOUND_OK);
+}
+
 static void private_release(void)
 {
     recomp_dsound_output_lock();

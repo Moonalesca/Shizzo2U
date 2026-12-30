@@ -1094,6 +1094,17 @@ static void test_pump_thread_batching(void)
     CHECK(recomp_dsound_buffer_state_equal(alone, beside, size) &&
         !recomp_dsound_buffer_state_equal(start, beside, size));
     recomp_test_dsound_set_pump_running(false);
+
+    /* A status asked for again in the same millisecond answers the same without
+       a pump, and one asked for later leaves the state any pump would. */
+    recomp_dsound_buffer_state_restore(start);
+    now = 17;
+    for (uint32_t i = 0u; i < 2u; ++i) {
+        CHECK(CALL(0x364882, h, OUTPUT) == 0 && read32(OUTPUT) == 5u);
+        recomp_dsound_buffer_state_save(beside);
+        CHECK(recomp_dsound_buffer_state_equal(alone, beside, size));
+    }
+    CHECK(CALL(0x364826, h) == 0 && CALL(0x364882, h, OUTPUT) == 0 && read32(OUTPUT) == 0u);
     recomp_dsound_buffer_set_frame_clock(false);
     free(start); free(alone); free(beside);
     CHECK(CALL(0x363641, h) == 0);
