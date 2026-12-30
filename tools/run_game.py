@@ -341,6 +341,37 @@ def rebuild_after_update(receipt_path):
                              " Report the build's warning")
 
 
+def start_update_check(env):
+    """Asks GitHub for a newer release on a daemon thread, so neither the game's start nor its exit waits for
+    the network, and returns the thread. The runner reads the version from the file and shows it
+    (recomp-runtime/host_notice.c). None in a source checkout or with the check turned off."""
+    version = installed_version(ROOT)
+    if version is None or env.get("RECOMP_UPDATE_CHECK") == "0" or _launcher_json().get("checkUpdates") is False:
+        return None
+    token = f"{os.getpid()}-{uuid.uuid4().hex[:12]}"
+    notice = ROOT / "private" / f"update-notice-{token}.txt"
+    partial = notice.with_suffix(".tmp")
+
+    def check():
+        try:
+            import update
+            release = update.newer(version, timeout=5)
+            if release is not None:
+                update.pick_asset(release["assets"])  # raises when the launcher has nothing to install here
+                partial.write_text(release["tag_name"], encoding="utf-8")
+                partial.replace(notice)
+        except Exception:  # offline, rate limited or an odd answer: the next start asks again
+            try:
+                partial.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    env.update(RECOMP_VERSION=version, RECOMP_UPDATE_NOTICE=str(notice))
+    thread = threading.Thread(target=check, daemon=True)
+    thread.start()
+    return thread
+
+
 def _can_write_pending_mods(label):
     try:
         import game_process
@@ -651,70 +682,82 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
     logs = ROOT / ("private/play-logs" if seconds is None else "private/boot-logs")
     logs.mkdir(exist_ok=True)
     log_path = logs / (uuid.uuid4().hex[:8] + ".log")
+    update_thread = None
     if seconds is None:
         print(f"Play session log={log_path}", flush=True)
-    with log_path.open("x", buffering=1, encoding="utf-8", errors="surrogateescape") as log:
-        log.write(f"runner_sha256={sha256(runner)}\nprogram_manifest={receipt['manifest_sha256']}\n")
-        log.flush()
-        try:
-            command = [str(runner), "--xbe", str(xbe), "--disc-root", str(disc)]
-            if isolated:
-                command.append("--input-script-only")
-            if game == "doa2u":
-                if story_finale:
-                    command.append("--story-finale")
-                if skip_intro:
-                    command.append("--skip-intro")
-                if not unlock_all:
-                    command.append("--no-unlock-all")
-            for poll in start_polls:
-                command.extend(["--input-start-pulse-at", str(poll)])
-            for poll in a_polls:
-                command.extend(["--input-a-pulse-at", str(poll)])
-            for poll, mask in buttons_polls:
-                command.extend(["--input-buttons-pulse-at", str(poll), str(mask)])
-            for poll, index in analog_polls:
-                command.extend(["--input-analog-pulse-at", str(poll), str(index)])
-            code = RELAUNCH
-            # The game's soft reset relaunches its own XBE; a fresh runner is that cold boot.
-            while code == RELAUNCH:
-                with contextlib.ExitStack() as launch_lock:
-                    try:
-                        launch_lock.enter_context(optional_discs.start_lock(ROOT))
-                    except OSError as error:
-                        print(f"Start lock skipped: {error}; the game still plays.", file=sys.stderr, flush=True)
-                    lock_error = None
-                    if game == "doa2u" and not isolated:
-                        with contextlib.ExitStack() as tried:  # the imports below take the lock themselves
-                            lock_error = _take_install_lock(tried)
-                        if lock_error is None:
-                            optional_discs.import_queued_extras(ROOT)
-                            sync_pending_doa3_costumes(disc)
-                            sync_pending_doa4_extras(disc)
-                    lock_error = lock_error or _take_install_lock(launch_lock)
-                    if lock_error is not None:
-                        import game_process
-                        if game_process.import_running(ROOT):
-                            raise ValueError("a disc import or build is still running, and the game could load its "
-                                             "unfinished files. Wait until it is done, then try again")
-                        print(f"Import lock skipped: {lock_error}; the game still plays. "
-                              "Unfinished disc imports wait for the next start.", file=sys.stderr, flush=True)
-                    child = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                             env=settings_env(env, cli, saved, False if game == "doa1u" else swimsuits),
-                                             encoding="utf-8", errors="surrogateescape")
-                with child:
-                    copy = threading.Thread(target=lambda: log.writelines(map(redact_private, child.stdout)))
-                    copy.start()
-                    try:
-                        code = child.wait(timeout=seconds)
-                    finally:
-                        child.kill()  # no-op once it has exited
-                        copy.join()
-                if seconds is not None:
-                    break
-        except subprocess.TimeoutExpired:
-            log.write("\nprobe timed out; child process terminated\n")
-            code = 124
+        if not isolated:
+            update_thread = start_update_check(env)
+    try:
+        with log_path.open("x", buffering=1, encoding="utf-8", errors="surrogateescape") as log:
+            log.write(f"runner_sha256={sha256(runner)}\nprogram_manifest={receipt['manifest_sha256']}\n")
+            log.flush()
+            try:
+                command = [str(runner), "--xbe", str(xbe), "--disc-root", str(disc)]
+                if isolated:
+                    command.append("--input-script-only")
+                if game == "doa2u":
+                    if story_finale:
+                        command.append("--story-finale")
+                    if skip_intro:
+                        command.append("--skip-intro")
+                    if not unlock_all:
+                        command.append("--no-unlock-all")
+                for poll in start_polls:
+                    command.extend(["--input-start-pulse-at", str(poll)])
+                for poll in a_polls:
+                    command.extend(["--input-a-pulse-at", str(poll)])
+                for poll, mask in buttons_polls:
+                    command.extend(["--input-buttons-pulse-at", str(poll), str(mask)])
+                for poll, index in analog_polls:
+                    command.extend(["--input-analog-pulse-at", str(poll), str(index)])
+                code = RELAUNCH
+                # The game's soft reset relaunches its own XBE; a fresh runner is that cold boot.
+                while code == RELAUNCH:
+                    with contextlib.ExitStack() as launch_lock:
+                        try:
+                            launch_lock.enter_context(optional_discs.start_lock(ROOT))
+                        except OSError as error:
+                            print(f"Start lock skipped: {error}; the game still plays.", file=sys.stderr, flush=True)
+                        lock_error = None
+                        if game == "doa2u" and not isolated:
+                            with contextlib.ExitStack() as tried:  # the imports below take the lock themselves
+                                lock_error = _take_install_lock(tried)
+                            if lock_error is None:
+                                optional_discs.import_queued_extras(ROOT)
+                                sync_pending_doa3_costumes(disc)
+                                sync_pending_doa4_extras(disc)
+                        lock_error = lock_error or _take_install_lock(launch_lock)
+                        if lock_error is not None:
+                            import game_process
+                            if game_process.import_running(ROOT):
+                                raise ValueError("a disc import or build is still running, and the game could load its "
+                                                 "unfinished files. Wait until it is done, then try again")
+                            print(f"Import lock skipped: {lock_error}; the game still plays. "
+                                  "Unfinished disc imports wait for the next start.", file=sys.stderr, flush=True)
+                        child = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                                 env=settings_env(env, cli, saved, False if game == "doa1u" else swimsuits),
+                                                 encoding="utf-8", errors="surrogateescape")
+                    with child:
+                        copy = threading.Thread(target=lambda: log.writelines(map(redact_private, child.stdout)))
+                        copy.start()
+                        try:
+                            code = child.wait(timeout=seconds)
+                        finally:
+                            child.kill()  # no-op once it has exited
+                            copy.join()
+                    if seconds is not None:
+                        break
+            except subprocess.TimeoutExpired:
+                log.write("\nprobe timed out; child process terminated\n")
+                code = 124
+    finally:
+        if update_thread is not None and not update_thread.is_alive():
+            notice_path = env.get("RECOMP_UPDATE_NOTICE")
+            if notice_path:
+                try:
+                    Path(notice_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
     print(f"exit={code} log={log_path}")
     # -2 and -15 are Ctrl+C and Steam's Exit game, not failures; 124 is a probe's own deadline.
     if gui_errors and code not in (0, RELAUNCH, 124, -2, -15):

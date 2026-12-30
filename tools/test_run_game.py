@@ -17,8 +17,8 @@ from unittest.mock import MagicMock, patch
 from extract_iso import private_pattern, redact_private
 from package_test import build_launchers
 from run_game import (dialog_commands, doaxbv_disc, failure_message, open_launcher, prepare_disc, rebuild_after_update,
-                      run, runner_path, saved_settings, seed_hdd_cache, settings_env, show_error, suit_pack,
-                      swimsuit_env, swimsuits_enabled, sync_pending_doa3_costumes, sync_pending_doa4_extras,
+                      run, runner_path, saved_settings, seed_hdd_cache, settings_env, show_error, start_update_check,
+                      suit_pack, swimsuit_env, swimsuits_enabled, sync_pending_doa3_costumes, sync_pending_doa4_extras,
                       wants_dialog)
 
 
@@ -1251,6 +1251,119 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     patch("game_process.christie_install_lock", signalled_lock), \
                     patch("run_game.subprocess.Popen", side_effect=lambda *_a, **_k: runner(0)) as popen:
                 yield root, attempts, popen
+
+    def test_play_checks_for_an_update_without_waiting_for_the_answer(self):
+        import update
+        asked, answer = threading.Event(), threading.Event()
+
+        def newer(version, timeout):
+            self.assertEqual(version, "0.9.2")
+            self.assertLessEqual(timeout, 5)
+            asked.set()
+            answer.wait(30)
+            return {"tag_name": "v0.9.3", "assets": [{"name": f"DOA2U-0.9.3{update.SUFFIX}.zip"}]}
+
+        with self.play_root() as (root, _, popen), patch("update.newer", newer), patch.dict(os.environ):
+            os.environ.pop("RECOMP_UPDATE_CHECK", None)
+            (root / "VERSION").write_text("0.9.2\n")
+            receipt = root / "private/program/receipt.json"
+            receipt.write_text(json.dumps(dict(json.loads(receipt.read_text()), version="0.9.2")))
+            stale = root / "private/update-notice.txt"
+            stale.write_text("v0.9.1")  # a stale one from an older build
+            before = set(threading.enumerate())
+            try:
+                self.assertEqual(run(None), 0)  # the game starts and ends with the answer still out
+                self.assertTrue(asked.wait(30))
+                env = popen.call_args.kwargs["env"]
+                notice = Path(env["RECOMP_UPDATE_NOTICE"])
+                self.assertEqual(env["RECOMP_VERSION"], "0.9.2")
+                self.assertEqual(notice.parent, root / "private")
+                self.assertNotEqual(notice, stale)
+                self.assertFalse(notice.exists())
+            finally:
+                answer.set()
+                checks = set(threading.enumerate()) - before
+                for thread in checks:
+                    thread.join(30)
+            self.assertTrue(all(thread.daemon for thread in checks))
+            self.assertEqual(notice.read_text(), "v0.9.3")
+            self.assertFalse(notice.with_suffix(".tmp").exists())
+
+    def test_concurrent_update_checks_use_distinct_notice_and_temp_paths(self):
+        import update
+        first_started, release_first = threading.Event(), threading.Event()
+        calls = 0
+        lock = threading.Lock()
+
+        def newer(version, timeout):
+            nonlocal calls
+            with lock:
+                calls += 1
+                mine = calls
+            if mine == 1:
+                first_started.set()
+                release_first.wait(30)
+                tag = "v0.9.3"
+            else:
+                tag = "v0.9.4"
+            return {"tag_name": tag, "assets": [{"name": f"DOA2U-{tag[1:]}{update.SUFFIX}.zip"}]}
+
+        with tempfile.TemporaryDirectory() as folder, patch("run_game.ROOT", Path(folder)), \
+                patch("update.newer", newer):
+            root = Path(folder)
+            (root / "private").mkdir()
+            (root / "VERSION").write_text("0.9.2\n")
+            env1, env2 = {}, {}
+            t1 = start_update_check(env1)
+            try:
+                self.assertTrue(first_started.wait(30))
+                t2 = start_update_check(env2)
+                t2.join(30)
+                notice1 = Path(env1["RECOMP_UPDATE_NOTICE"])
+                notice2 = Path(env2["RECOMP_UPDATE_NOTICE"])
+                self.assertNotEqual(notice1, notice2)
+                self.assertNotEqual(notice1.with_suffix(".tmp"), notice2.with_suffix(".tmp"))
+                self.assertEqual(notice2.read_text(), "v0.9.4")
+                self.assertFalse(notice1.exists())
+                # Starting another session does not delete an already-published notice.
+                env3 = {}
+                with patch("update.newer", return_value=None):
+                    t3 = start_update_check(env3)
+                    t3.join(30)
+                self.assertEqual(notice2.read_text(), "v0.9.4")
+            finally:
+                release_first.set()
+                t1.join(30)
+            self.assertEqual(notice1.read_text(), "v0.9.3")
+            self.assertEqual(notice2.read_text(), "v0.9.4")
+            self.assertEqual(list((root / "private").glob("update-notice*.tmp")), [])
+
+    def test_update_check_is_silent_offline_and_can_be_turned_off(self):
+        with tempfile.TemporaryDirectory() as folder, patch("run_game.ROOT", Path(folder)):
+            root = Path(folder)
+            (root / "private").mkdir()
+            saved = root / "private/launcher.json"
+            with patch("update.newer", side_effect=OSError("offline")) as newer:
+                self.assertIsNone(start_update_check({}))  # a source checkout has no VERSION
+                (root / "VERSION").write_text("0.9.2")
+                off = {"RECOMP_UPDATE_CHECK": "0"}
+                self.assertIsNone(start_update_check(off))
+                self.assertEqual(off, {"RECOMP_UPDATE_CHECK": "0"})
+                saved.write_text('{"checkUpdates": false}')
+                self.assertIsNone(start_update_check({}))
+                newer.assert_not_called()
+                saved.write_text('{"checkUpdates": true}')
+                errors = io.StringIO()
+                with contextlib.redirect_stderr(errors), contextlib.redirect_stdout(errors):
+                    start_update_check({}).join(30)
+                newer.assert_called_once()
+                self.assertEqual(errors.getvalue(), "")
+            for release in (None, {"tag_name": "v1.0", "assets": []}):  # current, or no ZIP for this platform
+                with patch("update.newer", return_value=release):
+                    env = {}
+                    start_update_check(env).join(30)
+                    self.assertFalse(Path(env["RECOMP_UPDATE_NOTICE"]).exists())
+            self.assertEqual(list((root / "private").glob("update-notice*")), [])
 
     def test_run_waits_for_christie_install_lock_before_spawning_runner(self):
         from game_process import christie_install_lock

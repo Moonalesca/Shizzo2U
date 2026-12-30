@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "host_notice.h"
+#include "host_time.h"
 #include "live_chat.h"
 #include "overlay_hud.h"
 #include "overlay_hud_draw.h"
@@ -154,6 +156,28 @@ int main()
     }
     expect("TV chat renders above the watching bar", chat_bottom > 0.0f && chat_bottom < 60.0f + 412.0f * 0.75f);
     recomp_live_chat_reset();
+
+    expect("no notice, no overlay", !recomp_overlay_imgui_has_content(&empty_text));
+    recomp_host_notice_show("Update v9.9.9 is available. Open the Launcher to update; online play needs the same version.",
+        recomp_host_monotonic_ms_u64());
+    expect("a notice alone needs the overlay", recomp_overlay_imgui_has_content(&empty_text));
+    ImDrawData *notice = nullptr;
+    for (int frame = 0; frame < 3; ++frame)
+        notice = recomp_overlay_imgui_render(state, 640u, 480u, 16.0f / 9.0f, &empty_text,
+            stubInvalidateFonts, stubNewFrame, nullptr);
+    float left = 640.0f, right = 0.0f, top = 480.0f, bottom = 0.0f;
+    if (notice != nullptr) {
+        for (const auto *list : notice->CmdLists)
+            for (const auto &v : list->VtxBuffer) {
+                left = std::min(left, v.pos.x);
+                right = std::max(right, v.pos.x);
+                top = std::min(top, v.pos.y);
+                bottom = std::max(bottom, v.pos.y);
+            }
+    }
+    expect("the notice is centered below the life bars and wraps", left > 60.0f && right < 580.0f &&
+        std::abs(left + right - 640.0f) < 4.0f && top > 80.0f && bottom > top + 20.0f && bottom < 240.0f);
+    recomp_host_notice_show("", 0u);
 
     /* Worst-case strings across all 3 pages + top Frame Meter */
     RecompOverlayFrameData fd{};
@@ -537,6 +561,24 @@ int main()
     const int vtx_without_sv = dd_no_sv_modal != nullptr ? dd_no_sv_modal->TotalVtxCount : 0;
     expect("modal text suppresses stage variant pill", vtx_with_sv > 0 && vtx_with_sv == vtx_without_sv);
 
+    /* Modal text (such as the quit prompt) suppresses the host notice so it never covers the title,
+       and the notice returns once the modal panel closes. */
+    recomp_host_notice_show("Update v9.9.9 is available. Open the Launcher to update; online play needs the same version.",
+        recomp_host_monotonic_ms_u64());
+    ImDrawData *dd_notice_modal = nullptr;
+    for (int frame = 0; frame < 3; ++frame)
+        dd_notice_modal = recomp_overlay_imgui_render(state, 1920u, 1080u, 16.0f / 9.0f, &modal_text,
+            stubInvalidateFonts, stubNewFrame, nullptr);
+    const int vtx_notice_modal = dd_notice_modal != nullptr ? dd_notice_modal->TotalVtxCount : 0;
+    expect("modal quit prompt suppresses the host notice", vtx_notice_modal == vtx_without_sv);
+    ImDrawData *dd_notice_after = nullptr;
+    for (int frame = 0; frame < 3; ++frame)
+        dd_notice_after = recomp_overlay_imgui_render(state, 1920u, 1080u, 16.0f / 9.0f, &empty_text,
+            stubInvalidateFonts, stubNewFrame, nullptr);
+    expect("host notice draws again after modal quit prompt closes",
+        dd_notice_after != nullptr && dd_notice_after->TotalVtxCount > 0);
+    recomp_host_notice_show("", 0u);
+
     /* Random hint pill renders inside layout.hud on normal viewports and skips
        drawing rather than overflowing a very narrow HUD window. */
     RecompOverlayRandomHint rh{};
@@ -569,6 +611,26 @@ int main()
         expect("random hint pill skipped when wider than narrow HUD", dd_rh_narrow == nullptr);
     }
     recomp_overlay_hud_publish_random_hint_at(nullptr, 0.0);
+
+    /* The Sparring record pill sits under the Frame Meter when that shows. */
+    RecompOverlaySparringRecord record{true, RECOMP_OVERLAY_SPARRING_PLAYING, "PLAY 1.2s / 3.5s [LOOP]"};
+    recomp_overlay_hud_publish_sparring_record_at(&record, 0.0);
+    {
+        const RecompOverlayHudLayout normal = recomp_overlay_hud_compute_layout(
+            1920.0f, 1080.0f, 16.0f / 9.0f, false, false, false, false);
+        ImDrawData *dd = recomp_overlay_imgui_render(state, 1920u, 1080u, 16.0f / 9.0f,
+            &empty_text, stubInvalidateFonts, stubNewFrame, nullptr);
+        expect("sparring record pill draws", dd != nullptr && dd->TotalVtxCount > 20);
+        bool below_bar = true;
+        for (int i = 0; dd != nullptr && i < dd->CmdListsCount; ++i)
+            for (const auto &v : dd->CmdLists[i]->VtxBuffer)
+                below_bar = below_bar && v.pos.y >= normal.hud.y0 + normal.hud.height() * (79.0f / 480.0f) &&
+                    v.pos.y <= normal.hud.y0 + normal.hud.height() * 0.25f;
+        expect("sparring record pill clears the info bar", below_bar);
+        expect("sparring record pill skipped on a narrow HUD", recomp_overlay_imgui_render(state, 64u, 480u,
+            64.0f / 480.0f, &empty_text, stubInvalidateFonts, stubNewFrame, nullptr) == nullptr);
+    }
+    recomp_overlay_hud_publish_sparring_record_at(nullptr, 0.0);
 
 
     /* Shattered Glass Stage Select (23 stages + variant pills + online countdown) */

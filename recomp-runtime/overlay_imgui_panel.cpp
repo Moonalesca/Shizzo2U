@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "overlay_imgui_panel.h"
+#include "host_notice.h"
 #include "host_time.h"
 #include "overlay_hud.h"
 #include "overlay_hud_draw.h"
@@ -845,6 +846,28 @@ void drawStageVariantPill(ImDrawList *dl, const RecompOverlayImgui &state,
     }
 }
 
+void drawSparringRecordPill(ImDrawList *dl, const RecompOverlayImgui &state,
+    const RecompOverlaySparringRecord &record, const RecompOverlayHudLayout &layout)
+{
+    if (!record.visible || !layout.hud.valid) return;
+    ImFont *font = state.font_body != nullptr ? state.font_body : ImGui::GetFont();
+    if (font == nullptr) return;
+    const float s = layout.hud.height() / kReferenceHeight;
+    const float text_sz = std::clamp(13.0f * s, 8.5f, 44.0f);
+    const float pad_x = 11.0f, pad_y = 5.0f;
+    const float w = font->CalcTextSizeA(text_sz, FLT_MAX, 0.0f, record.label).x + pad_x * 2.0f * s;
+    if (w > layout.hud.width() - 4.0f) return;
+    /* Under Sparring's info bar, or under the Frame Meter that docks there. */
+    const float y = layout.meter.valid ? layout.meter.y1 + 6.0f * s
+                                       : layout.hud.y0 + layout.hud.height() * (80.0f / 480.0f);
+    const ImU32 col = record.state == RECOMP_OVERLAY_SPARRING_RECORDING ? IM_COL32(255, 96, 96, 255)
+        : record.state == RECOMP_OVERLAY_SPARRING_PLAYING ? IM_COL32(120, 230, 140, 255)
+        : IM_COL32(235, 242, 250, 255);
+    recomp_overlay_hud_draw_pill(dl, font, text_sz,
+        ImVec2(std::floor((layout.hud.x0 + layout.hud.x1 - w) * 0.5f), std::floor(y)),
+        record.label, s, kBgCol, col, col, pad_x, pad_y, 7.0f);
+}
+
 void drawRandomHintPill(ImDrawList *dl, const RecompOverlayImgui &state,
     const RecompOverlayRandomHint &rh, const RecompOverlayHudLayout &layout)
 {
@@ -1077,6 +1100,25 @@ void buildChatPanel(float width, float height, float display_aspect)
     ImGui::PopStyleColor();
 }
 
+/* The host notice, centered below the life bars. */
+void buildNotice(float width, float height)
+{
+    char text[RECOMP_HOST_NOTICE_TEXT];
+    float alpha = 0.0f;
+    if (!recomp_host_notice_current(text, sizeof text, &alpha, recomp_host_monotonic_ms_u64())) return;
+    const float wrap_w = std::min(ImGui::CalcTextSize(text).x, width * 0.6f);
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+    ImGui::SetNextWindowPos(ImVec2(width * 0.5f, height * 0.18f), 0, ImVec2(0.5f, 0.0f));
+    ImGui::Begin("recomp-host-notice", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+        ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
+        ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_w + 1.0f);
+    ImGui::TextUnformatted(text);
+    ImGui::PopTextWrapPos();
+    ImGui::End();
+    ImGui::PopStyleVar();
+}
+
 }  // namespace
 
 bool recomp_overlay_imgui_has_content(const RecompOverlayText *text)
@@ -1085,7 +1127,8 @@ bool recomp_overlay_imgui_has_content(const RecompOverlayText *text)
     return recomp_overlay_hud_take_messages(&messages) || (text != nullptr && !recomp_overlay_empty(text)) ||
         recomp_overlay_hud_any_visible() ||
         recomp_overlay_stage_select_visible() ||
-        recomp_live_chat_should_draw(recomp_host_monotonic_ms_u64());
+        recomp_live_chat_should_draw(recomp_host_monotonic_ms_u64()) ||
+        recomp_host_notice_current(nullptr, 0u, nullptr, recomp_host_monotonic_ms_u64());
 }
 
 bool recomp_overlay_imgui_start(RecompOverlayImgui &state, uint32_t height,
@@ -1162,6 +1205,7 @@ ImDrawData *recomp_overlay_imgui_render(RecompOverlayImgui &state, uint32_t widt
         recomp_overlay_hud_draw_netplay(dl, state, hud.netplay, layout);
         drawStageVariantPill(dl, state, hud.stage_variant, layout);
         drawRandomHintPill(dl, state, hud.random_hint, layout);
+        drawSparringRecordPill(dl, state, hud.sparring_record, layout);
     }
 
     if (has_modal_text && width && height && (text->suits[0].visible || text->suits[1].visible)) {
@@ -1171,6 +1215,7 @@ ImDrawData *recomp_overlay_imgui_render(RecompOverlayImgui &state, uint32_t widt
         buildTextPanel(*text, io.DisplaySize.x, io.DisplaySize.y);
     }
     buildChatPanel(io.DisplaySize.x, io.DisplaySize.y, display_aspect);
+    if (!has_modal_text) buildNotice(io.DisplaySize.x, io.DisplaySize.y);
     RecompOverlayMessages messages;
     if (recomp_overlay_hud_take_messages(&messages)) {
         const RecompOverlayHudLayout layout = recomp_overlay_hud_compute_layout(
