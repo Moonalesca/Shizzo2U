@@ -64,6 +64,10 @@ __declspec(noinline) HMODULE findModule(const void *address, char *name, size_t 
 LONG CALLBACK reportUnhandledException(EXCEPTION_POINTERS *info)
 {
     const EXCEPTION_RECORD *record = info->ExceptionRecord;
+    const bool access_violation =
+        record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2u;
+    /* A guest address with no memory is a runtime stop, not a host crash (stop_report.h). */
+    if (access_violation) recomp_stop_at_window_fault(record->ExceptionInformation[1]);
     HMODULE module = nullptr;
     char name[64] = "?";
     // An overflowed stack has no room for the lookup's path buffer and calls.
@@ -74,7 +78,7 @@ LONG CALLBACK reportUnhandledException(EXCEPTION_POINTERS *info)
               reinterpret_cast<ULONG_PTR>(module))
         : 0ull;
     char access[64] = "";
-    if (record->ExceptionCode == EXCEPTION_ACCESS_VIOLATION && record->NumberParameters >= 2u) {
+    if (access_violation) {
         const ULONG_PTR kind = record->ExceptionInformation[0];
         std::snprintf(access, sizeof access, " access=%s target=0x%llx",
             kind == 0u ? "read" : kind == 1u ? "write" : kind == 8u ? "execute" : "unknown",
@@ -88,7 +92,6 @@ LONG CALLBACK reportUnhandledException(EXCEPTION_POINTERS *info)
         static_cast<unsigned long>(record->ExceptionCode), record->ExceptionAddress,
         name, offset, static_cast<unsigned long>(GetCurrentThreadId()), access);
     std::fflush(stderr);
-    if (access[0] != '\0') recomp_stop_at_window_fault(record->ExceptionInformation[1]);
     /* A pad keeps its last rumble after the process dies. Another thread, with a
        bound, so a lock the crash left held cannot hang the exit. */
     if (HANDLE thread = CreateThread(nullptr, 0u, stopVibration, nullptr, 0u, nullptr)) {
