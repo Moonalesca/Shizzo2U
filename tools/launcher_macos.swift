@@ -755,8 +755,9 @@ final class LauncherView: NSView {
         return chosen
     }
 
-    func saveSettings() {
-        guard var latest = readSettings() else { return }
+    // Returns the error, if any.
+    func saveSettings() -> String? {
+        guard var latest = readSettings() else { return "Cannot read private/launcher.json" }
         latest.merge(chosen(over: latest, forPlay: false)) { $1 }
         do {
             try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -764,7 +765,10 @@ final class LauncherView: NSView {
             try data.write(to: settingsURL, options: .atomic)
             if voiceChatEdited || voiceChat.index != savedVoiceChatIndex { savedVoiceChatIndex = voiceChat.index; voiceChatEdited = false }
             if textChatEdited || textChat.index != savedTextChatIndex { savedTextChatIndex = textChat.index; textChatEdited = false }
-        } catch {}
+            return nil
+        } catch {
+            return "Cannot save private/launcher.json: \(error.localizedDescription)"
+        }
     }
 
     // Saves only Hit Voices Off over a fresh read, as an import may have turned it on; returns the error, if any.
@@ -1036,7 +1040,8 @@ final class LauncherView: NSView {
         guard buildProcess == nil, !planningOptional, !supportRunning else { return }
         if installing { notice = "Wait for the update to finish"; return }
         if gameSource.isEmpty { notice = "Choose your Disc 2 ISO first"; return }
-        saveSettings() // the plan and the build read Added Costumes and Christie
+        // The plan and the build read Added Costumes and Christie.
+        if let error = saveSettings() { notice = error; needsDisplay = true; return }
         let disc = gameSource
         optionalPlanToken += 1
         let token = optionalPlanToken
@@ -1157,7 +1162,7 @@ final class LauncherView: NSView {
     }
 
     func startTask(_ executable: String, _ args: [String], kind: TaskKind) {
-        saveSettings()
+        if let error = saveSettings() { notice = error; needsDisplay = true; return }
         let logURL = kind == .discImport ? root.appendingPathComponent("private/import.log") : buildLogURL
         let manager = FileManager.default
         try? manager.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)

@@ -1032,7 +1032,8 @@ class ImportAndCliTests(unittest.TestCase):
         self.assertEqual(optional_discs.missing_assets(self.root, "doa3"), ["ost", "costumes"])
         settings.write_text(json.dumps({"addedCostumes": False}), encoding="utf-8")
         self.assertEqual(optional_discs.missing_assets(self.root, "doa3"), ["ost", "christie"])
-        optional_discs.queue_extras(self.root, doa3)
+        with patch("optional_discs._doa3_supports_christie", return_value=True):
+            optional_discs.queue_extras(self.root, doa3)
 
         settings.write_text(json.dumps({"addedCostumes": False, "christie": False}), encoding="utf-8")
         self.assertEqual(optional_discs.missing_assets(self.root, "doa3"), ["ost"])
@@ -1046,6 +1047,48 @@ class ImportAndCliTests(unittest.TestCase):
         self.assertEqual([Path(call.args[0][1]).name for call in run.call_args_list], ["import_soundtrack.py"])
         with self.assertRaisesRegex(ValueError, "Turn on Added Costumes or Christie"):
             optional_discs.queue_extras(self.root, doa4)
+
+    def test_christie_alone_needs_a_disc_that_has_her(self):
+        us, eu, doa4 = (self.base / name for name in ("us.iso", "eu.iso", "doa4.iso"))
+        make_doa3_iso(us)
+        make_doa3_iso(eu)
+        make_doa4_iso(doa4)
+        settings = self.root / "private/launcher.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(json.dumps({"addedCostumes": False}), encoding="utf-8")
+        queued = self.root / optional_discs.QUEUED_EXTRAS
+        with patch("optional_discs._doa3_supports_christie", side_effect=lambda path: Path(path).name == "eu.iso"):
+            with self.assertRaisesRegex(ValueError, "Japanese or European"):
+                optional_discs.queue_extras(self.root, us)
+            self.assertFalse(queued.exists())
+            # Without her DOA3 disc, DOA4 adds nothing yet, but it stays queued.
+            self.assertIn("also need a Japanese or European DOA3 disc", optional_discs.queue_extras(self.root, doa4))
+            self.assertEqual(optional_discs.queue_extras(self.root, eu), "Restart the game to add Christie.")
+            before = queued.read_bytes()
+            with self.assertRaisesRegex(ValueError, "Japanese or European"):
+                optional_discs.queue_extras(self.root, us)
+            self.assertEqual(queued.read_bytes(), before)
+            self.assertIn("Restart the game to add DOA4 slope throws", optional_discs.queue_extras(self.root, doa4))
+            queued.unlink()
+            optional_discs.remember_discs(self.root, {"doa3": eu})
+            self.assertIn("Restart the game to add DOA4 slope throws", optional_discs.queue_extras(self.root, doa4))
+
+    def test_added_costumes_off_covers_files_inside_an_extracted_disc(self):
+        settings = self.root / "private/launcher.json"
+        settings.parent.mkdir(parents=True, exist_ok=True)
+        settings.write_text(json.dumps({"addedCostumes": False}), encoding="utf-8")
+        inside = self.base / "extracted" / "default.xbe"
+        inside.parent.mkdir()
+        inside.write_bytes(b"XBEH")
+        out, run = io.StringIO(), Mock(return_value=0)
+        for disc_id in ("doa3", "doa4"):
+            with self.subTest(disc_id), \
+                    patch("optional_discs.probe_disc", side_effect=lambda path: disc_id if Path(path) == inside.parent else None), \
+                    patch("optional_discs.retry_doa4_imports") as retry:
+                self.assertEqual(optional_discs.import_costumes(self.root, inside, run=run, output=out), 1)
+                retry.assert_not_called()
+        self.assertEqual(out.getvalue().splitlines(), [optional_discs.COSTUMES_OFF] * 2)
+        run.assert_not_called()
 
     def test_queued_extras_survive_what_stops_them(self):
         doa3, doa4 = self.base / "doa3.iso", self.base / "doa4.iso"

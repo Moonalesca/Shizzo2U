@@ -1300,6 +1300,8 @@ QUEUED_EXTRAS = "private/queued-extras.json"
 FAILED_DOA3_COSTUMES = "private/doa3-costumes-failed.txt"
 EXTRA_ASSETS = {"doa3": ("christie", "costumes"), "doa4": ("christie-slopes", "costumes")}
 EXTRAS_OFF = "Turn on Added Costumes or Christie on the launcher's Gameplay page first."
+COSTUMES_OFF = "Added Costumes is Off. Turn it on on the launcher's Gameplay page first."
+CHRISTIE_REGION = "Christie needs a Japanese or European DOA3 disc."
 
 
 def _asset_on(root, key):
@@ -1445,22 +1447,27 @@ def queue_extras(root, path):
     disc = str(validate_disc(disc_id, path))
     if not any(_asset_on(root, key) for key in EXTRA_ASSETS[disc_id]):
         raise ValueError(EXTRAS_OFF)
+    # Refused before it takes the place of a queued disc that has her.
+    if disc_id == "doa3" and not _asset_on(root, "costumes") and not _doa3_supports_christie(path):
+        raise ValueError(CHRISTIE_REGION)
     with _queue_lock(root):
         _write_queue(root, {**_queued_extras(root), disc_id: disc})
     # Her slope throws are converted from both discs.
     retry_doa4_imports(root, FAILED_DOA4 if disc_id == "doa4" else ("christie-slopes",))
     if disc_id == "doa4":
-        return f"Restart the game to add DOA4 {'costumes' if _asset_on(root, 'costumes') else 'slope throws'}."
+        if _asset_on(root, "costumes"):
+            return "Restart the game to add DOA4 costumes."
+        if any(_saved_christie_doa3(root, discs) for discs in (_queued_extras(root), None)):
+            return "Restart the game to add DOA4 slope throws."
+        return "Christie's DOA4 slope throws also need a Japanese or European DOA3 disc. Choose one too."
     retry_doa3_costumes(root)
     if not _asset_on(root, "christie"):
         return "Restart the game to add DOA3 costumes."
     if not _asset_on(root, "costumes"):
-        if _doa3_supports_christie(path):
-            return "Restart the game to add Christie."
-        return "Christie needs a Japanese or European DOA3 disc."
+        return "Restart the game to add Christie."
     if _doa3_supports_christie(path):
         return "Restart the game to add DOA3 costumes and Christie."
-    return "Restart the game to add DOA3 costumes. Christie needs a Japanese or European DOA3 disc."
+    return f"Restart the game to add DOA3 costumes. {CHRISTIE_REGION}"
 
 
 def import_queued_extras(root, run=subprocess.call):
@@ -1604,10 +1611,10 @@ def import_costumes(root, path, *, run=subprocess.call, output=None):
         return 1
 
     playstation = playstation_costumes(target)
-    if (playstation is not None or probe_disc(target) in ("doa3", "doa4")) and not extras_on(root, "addedCostumes"):
-        print("Added Costumes is Off. Turn it on on the launcher's Gameplay page first.", file=out, flush=True)
-        return 1
     if playstation is not None:
+        if not extras_on(root, "addedCostumes"):
+            print(COSTUMES_OFF, file=out, flush=True)
+            return 1
         return _import_playstation_costumes(root, target.resolve(), *playstation, run, out)
 
     disc_id = probe_disc(target)
@@ -1667,6 +1674,9 @@ def import_costumes(root, path, *, run=subprocess.call, output=None):
         print(f"DOAXBV swimsuits disc set to {resolved.name}.", file=out, flush=True)
         return 0
 
+    if not extras_on(root, "addedCostumes"):
+        print(COSTUMES_OFF, file=out, flush=True)
+        return 1
     # Her slope throws are converted from both discs.
     retry_doa4_imports(root, FAILED_DOA4 if disc_id == "doa4" else ("christie-slopes",))
     disc_dir = _christie_disc_dir(root)

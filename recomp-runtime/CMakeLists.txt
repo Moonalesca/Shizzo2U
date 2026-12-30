@@ -664,7 +664,7 @@ add_executable(recomp_cpu_costume_test cpu_costume.c cpu_costume_test.c)
 add_test(NAME recomp-runtime-cpu-costume COMMAND recomp_cpu_costume_test)
 add_executable(recomp_big_xpr_test big_xpr.c big_xpr_test.c)
 add_test(NAME recomp-runtime-big-xpr COMMAND recomp_big_xpr_test)
-add_executable(recomp_extra_costumes_test extra_costumes.c extra_costumes_test.c)
+add_executable(recomp_extra_costumes_test extra_costumes.c costume_manifest.c extra_costumes_test.c)
 add_test(NAME recomp-runtime-extra-costumes COMMAND recomp_extra_costumes_test)
 add_executable(recomp_multi_cloth_test multi_cloth.c multi_cloth_load.c multi_cloth_test.c)
 if(UNIX)
@@ -767,9 +767,9 @@ endif()
 
 # Mods (mod_loader.c) and the ADX encoder that turns their WAVs, and DOA4's
 # music for tools/import_soundtrack.py, into the game's ADX.
-add_executable(recomp_mod_loader_test mod_loader.c adx_encoder.c adx_decoder.c mod_loader_test.c)
+add_executable(recomp_mod_loader_test mod_loader.c costume_manifest.c adx_encoder.c adx_decoder.c mod_loader_test.c)
 add_test(NAME recomp-runtime-mod-loader COMMAND recomp_mod_loader_test)
-add_executable(recomp_jukebox_test jukebox_test.c user_music.cpp mod_loader.c adx_encoder.c adx_decoder.c)
+add_executable(recomp_jukebox_test jukebox_test.c user_music.cpp mod_loader.c costume_manifest.c adx_encoder.c adx_decoder.c)
 if(WIN32)
     target_link_libraries(recomp_jukebox_test PRIVATE ${RECOMP_MEDIA_FOUNDATION})
 endif()
@@ -1300,7 +1300,7 @@ endif()
         runtime.c stop_report.c guest_heap.c guest_snapshot.c xapi_clock.cpp native_fiber.c
         fiber_model.c fiber_adapter.c xdk5849_config.c
         kernel_config.c kernel_crypto.c kernel_debug.c kernel_device.c
-        kernel_dispatch.c kernel_file.c kernel_interrupt.c kernel_memory.c mod_loader.c adx_encoder.c adx_decoder.c
+        kernel_dispatch.c kernel_file.c kernel_interrupt.c kernel_memory.c mod_loader.c costume_manifest.c adx_encoder.c adx_decoder.c
         kernel_ordinals.c kernel_rtl.c kernel_startup.c kernel_thread.c kernel_video.c
         device_model.c apu_model.c ohci_model.c directory_model.c symbolic_link_model.c
         save_transaction.cpp)

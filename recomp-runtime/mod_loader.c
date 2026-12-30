@@ -7,6 +7,7 @@
 #include "adx_decoder.h"
 #include "atomic_file.h"
 #include "big_xpr.h"
+#include "costume_manifest.h"
 #include "costume_pair.h"
 #include "extra_costumes.h"
 #include "host_spinlock.h"
@@ -485,19 +486,26 @@ static bool disc_has_file(const char *disc_root, const char *key)
     return disc_path(disc_root, key, path, sizeof path) && is_file(path, NULL, NULL);
 }
 
-/* Every costume importer (tools/import_doa*_costumes.py) leaves a ._doa*_manifest.json in costumes/. */
-static void find_manifest(void *context, const char *name, bool directory)
-{
-    if (!directory && strncmp(name, "._doa", 5u) == 0 && ends_with(name, "_manifest.json")) *(bool *)context = true;
-}
-
-/* The launchers' Added Costumes: Off (RECOMP_ADDED_COSTUMES=0) leaves out imported costumes, not the player's own. */
-static bool hidden_costumes(const char *key, const char *path)
+/* The launchers' Added Costumes: Off (RECOMP_ADDED_COSTUMES=0) leaves out the costumes an
+   importer owns, not the player's own, even beside them. path is <mod>/costumes/<cc>/<file>. */
+static bool hidden_costume(const char *key, const char *path)
 {
     const char *setting = getenv("RECOMP_ADDED_COSTUMES");
-    bool imported = false;
-    return setting != NULL && strcmp(setting, "0") == 0 && strcmp(key, "costumes") == 0 &&
-        list_directory(path, find_manifest, &imported) && imported;
+    if (setting == NULL || strcmp(setting, "0") != 0 || strncmp(key, "costumes/", 9u) != 0) return false;
+    const char *file = strchr(key + 9u, '/');
+    const char *extension = strrchr(key, '.');
+    if (file == NULL || strchr(file + 1, '/') != NULL || extension == NULL || extension < file) return false;
+    size_t folder = strlen(path);
+    for (unsigned separators = 0u; folder > 0u && separators < 2u;)
+        if (path[--folder] == '/' || path[folder] == '\\') ++separators;
+    char stem[PATH_SIZE], manifest[PATH_SIZE];
+    snprintf(stem, sizeof stem, "%.*s", (int)(extension - key), key);
+    for (unsigned i = 0u; i < RECOMP_COSTUME_MANIFEST_COUNT; ++i) {
+        const int length = snprintf(manifest, sizeof manifest, "%.*s/%s", (int)folder, path, recomp_costume_manifests[i]);
+        if (length > 0 && (size_t)length < sizeof manifest && recomp_costume_manifest_claims(manifest, stem, NULL, 0u))
+            return true;
+    }
+    return false;
 }
 
 static void walk_entry(void *context, const char *name, bool directory);
@@ -525,7 +533,6 @@ static void walk_entry(void *context, const char *name, bool directory)
     else snprintf(key, sizeof key, "%s/%s", w->relative, lower_name);
     join(path, sizeof path, w->folder, name);
     if (directory) {
-        if (hidden_costumes(key, path)) return;
         /* A folder named after one of the disc's archives holds its entries. */
         if (ends_with(lower_name, ".afs") && disc_has_file(w->disc_root, key)) {
             Walk inner = *w;
@@ -544,7 +551,7 @@ static void walk_entry(void *context, const char *name, bool directory)
         add_change(w->relative, lower_name, path, w->mod_index);
         return;
     }
-    add_change(key, "", path, w->mod_index);
+    if (!hidden_costume(key, path)) add_change(key, "", path, w->mod_index);
 }
 
 typedef struct ModList { char **names; unsigned count; bool failed; } ModList;
