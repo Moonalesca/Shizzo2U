@@ -475,6 +475,12 @@ final class LauncherView: NSView {
                         : "Updates are for the release ZIP; this is a source checkout", ["Check"], 0, section: "Release Updates")
     let checkAtStart = Row("Check at Startup", "Looks for a newer release automatically when the launcher opens", ["Off", "On"],
                            boolSetting("checkUpdates", true) ? 1 : 0, defaultIndex: 1, isToggle: true)
+    let backupAccount = Row("Backup Account", "Saves your online account to a file you keep. Never share it: whoever has it can play as you",
+                            ["Backup"], 0, section: "Support")
+    let restoreAccount = Row("Restore Account", "Makes a backup file your online account again; the current one is kept as live-identity.bin.bak",
+                             ["Restore"], 0)
+    let bugReport = Row("Create Bug Report", "Makes a ZIP of settings and recent logs to attach to an issue; it holds no account, saves or game files",
+                        ["Create"], 0)
     let unlock = Row("Unlocks", "Earn offers only profile-earned items; Everything never overwrites your save",
                      ["Everything", "Earn"], boolSetting("unlockAll", true) ? 0 : 1, defaultIndex: 0)
     let freeCamera = Row("Free Camera", "Press F1 or click the right stick to fly the camera and take screenshots", ["Off", "On"],
@@ -510,7 +516,7 @@ final class LauncherView: NSView {
              rows: [musicFolder], hasDefaults: false),
         Page(name: "Updates", info: updaterAvailable ? "Checks GitHub for a newer release and installs it"
              : "Updates are for the release ZIP; this is a source checkout",
-             rows: [updateRow, checkAtStart], hasDefaults: true),
+             rows: [updateRow, checkAtStart, backupAccount, restoreAccount, bugReport], hasDefaults: true),
     ]
 
     var tab = LauncherView.gamePage, row = isBuilt(for: stringSetting("game", "doa2u") == "doa1u" ? "doa1u" : "doa2u") ? 0 : 2, inPage = true
@@ -538,7 +544,7 @@ final class LauncherView: NSView {
     var buildStart = Date()
     var stopDeadline = Date.distantPast
     var pending: String?
-    var updating = false, installing = false, planningOptional = false
+    var updating = false, installing = false, planningOptional = false, supportRunning = false
     var voiceReceiptBeforeBuild: String?
     var hitVoicesEditedDuringTask = false
     var savedVoiceChatIndex = 0, savedTextChatIndex = 0
@@ -590,6 +596,15 @@ final class LauncherView: NSView {
         super.init(frame: frame)
         importDiscRow.action = { [weak self] in self?.chooseImportDisc() }
         updateRow.action = { [weak self] in self?.update(quiet: false) }
+        backupAccount.action = { [weak self] in self?.chooseAccountBackup() }
+        restoreAccount.action = { [weak self] in self?.chooseAccountRestore() }
+        bugReport.action = { [weak self] in
+            self?.runSupport(["bug-report"]) { path in
+                let report = URL(fileURLWithPath: path)
+                NSWorkspace.shared.activateFileViewerSelecting([report])
+                self?.notice = "Created \(report.lastPathComponent). Attach it to your issue"
+            }
+        }
         playRow.action = { [weak self] in self?.startGame() }
         chooseGame.action = { [weak self] in self?.chooseGameDisc() }
         keyBindingsRow.action = { [weak self] in self?.chooseKeyBindings() }
@@ -647,7 +662,7 @@ final class LauncherView: NSView {
         clampScroll()
     }
     var rows: [Row] { pages[tab].rows.filter { isRowVisible($0) } }
-    var hasTaskBar: Bool { buildProcess != nil || installing || planningOptional }
+    var hasTaskBar: Bool { buildProcess != nil || installing || planningOptional || supportRunning }
     var canCancelTask: Bool { buildProcess != nil || planningOptional }
     var listStartY: CGFloat { tab == LauncherView.gamePage ? LauncherView.gameListTopY : LauncherView.listTopY }
     var listBottom: CGFloat { hasTaskBar ? LauncherView.taskBarY - 6 : LauncherView.footerY - 8 }
@@ -790,7 +805,7 @@ final class LauncherView: NSView {
     }
 
     func chooseGameDisc() {
-        if buildProcess != nil || installing || planningOptional { notice = "Wait for the current task to finish"; return }
+        if hasTaskBar { notice = "Wait for the current task to finish"; return }
         if let path = chooseISO("Choose your Dead or Alive Ultimate Disc 2 image (.iso or .xiso)") { useGame(path) }
     }
 
@@ -811,6 +826,40 @@ final class LauncherView: NSView {
         return panel.runModal() == .OK ? panel.url?.path : nil
     }
 
+    func chooseAccountBackup() {
+        let panel = NSSavePanel()
+        panel.message = "Backup your online account. Never share this file"
+        panel.nameFieldStringValue = "live-identity.bin"
+        if panel.runModal() == .OK, let path = panel.url?.path { runSupport(["backup-identity", "--overwrite", path]) }
+    }
+
+    func chooseAccountRestore() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose a backup of your online account (live-identity.bin)"
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let path = panel.url?.path else { return }
+        let alert = NSAlert()
+        alert.messageText = "Replace the online account on this Mac with this backup?"
+        alert.addButton(withTitle: "Restore")
+        alert.addButton(withTitle: "Cancel")
+        if alert.runModal() == .alertFirstButtonReturn { runSupport(["restore-identity", path]) }
+    }
+
+    // Runs a short tools/support_tools.py command and shows its last line, which success also gets.
+    func runSupport(_ args: [String], success: ((String) -> Void)? = nil) {
+        guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
+        supportRunning = true
+        needsDisplay = true
+        runPythonHelper("tools/support_tools.py", args) { [weak self] status, text in
+            guard let self = self else { return }
+            self.supportRunning = false
+            let last = text.split(whereSeparator: \.isNewline).last.map(String.init)
+            self.notice = last ?? "support_tools.py failed (exit \(status))"
+            if status == 0, let last = last { success?(last) }
+            self.needsDisplay = true
+        }
+    }
+
     func chooseImportDisc() {
         guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
         let panel = NSOpenPanel()
@@ -823,7 +872,7 @@ final class LauncherView: NSView {
     }
 
     func detectAndImportDisc(_ path: String, fallbackToBuild: Bool) {
-        guard buildProcess == nil, !planningOptional else { notice = "Wait for the current task to finish"; return }
+        guard buildProcess == nil, !planningOptional, !supportRunning else { notice = "Wait for the current task to finish"; return }
         guard !installing else { notice = "Wait for the update to finish"; return }
         optionalPlanToken += 1
         let token = optionalPlanToken
@@ -895,7 +944,7 @@ final class LauncherView: NSView {
     }
 
     func useGame(_ path: String) {
-        guard buildProcess == nil, !planningOptional else { notice = "Wait for the current task to finish"; return }
+        guard buildProcess == nil, !planningOptional, !supportRunning else { notice = "Wait for the current task to finish"; return }
         guard !installing else { notice = "Wait for the update to finish"; return }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue,
@@ -977,7 +1026,7 @@ final class LauncherView: NSView {
     }
 
     func startBuild() {
-        guard buildProcess == nil, !planningOptional else { return }
+        guard buildProcess == nil, !planningOptional, !supportRunning else { return }
         if installing { notice = "Wait for the update to finish"; return }
         if gameSource.isEmpty { notice = "Choose your Disc 2 ISO first"; return }
         let disc = gameSource
@@ -1087,7 +1136,7 @@ final class LauncherView: NSView {
     }
 
     func startUpdateBuild() {
-        guard buildProcess == nil, !planningOptional, !installing else { return }
+        guard buildProcess == nil, !planningOptional, !installing, !supportRunning else { return }
         updateBuild = true
         startTask("/bin/bash", [root.appendingPathComponent("build_game.sh").path, "--update"], kind: .build)
         if buildProcess == nil {
@@ -1344,7 +1393,7 @@ final class LauncherView: NSView {
             if !quiet { notice = "Updates are for the release ZIP; this is a source checkout" }
             return
         }
-        if planningOptional {
+        if planningOptional || supportRunning {
             if !quiet { notice = "Wait for the current task to finish" }
             return
         }
@@ -1425,7 +1474,7 @@ final class LauncherView: NSView {
 
     func startGame() {
         if waitForInstall() { return }
-        if buildProcess != nil || planningOptional {
+        if buildProcess != nil || planningOptional || supportRunning {
             tab = LauncherView.gamePage; inPage = true; row = 2; scrollPx = 0
             notice = "Wait for the current task to finish"
             return
@@ -1451,7 +1500,7 @@ final class LauncherView: NSView {
 
     func pressPrimaryCta() {
         if waitForInstall() { return }
-        if buildProcess != nil || planningOptional { notice = "Wait for the current task to finish"; return }
+        if buildProcess != nil || planningOptional || supportRunning { notice = "Wait for the current task to finish"; return }
         if built { startGame(); return }
         tab = LauncherView.gamePage; inPage = true; row = 2; scrollPx = 0
         chooseGameDisc()
@@ -1792,13 +1841,13 @@ final class LauncherView: NSView {
         NSRect(x: 16, y: h - 118, width: railW - 32, height: 1).fill(using: .sourceOver)
         playRect = NSRect(x: 14, y: h - 104, width: railW - 28, height: 42)
         let building = buildProcess != nil || planningOptional
-        let canPlay = built && !needsRebuild && !building && !installing
-        let primaryGold = canPlay || ((!built || needsRebuild) && !building && !installing)
+        let canPlay = built && !needsRebuild && !building && !installing && !supportRunning
+        let primaryGold = canPlay || ((!built || needsRebuild) && !building && !installing && !supportRunning)
         let playPath = NSBezierPath(roundedRect: playRect, xRadius: 8, yRadius: 8)
         (primaryGold ? (hoverPlay ? goldHover : gold) : (hoverPlay ? rgb(255, 255, 255, 28) : rgb(255, 255, 255, 16))).setFill()
         playPath.fill()
         if !primaryGold { rgb(255, 255, 255, 36).setStroke(); playPath.lineWidth = 1; playPath.stroke() }
-        let ctaLabel = (buildProcess != nil && taskKind != .build) ? "Working..."
+        let ctaLabel = ((buildProcess != nil && taskKind != .build) || supportRunning) ? "Working..."
             : (building ? (updateBuild ? "Rebuilding..." : "Building...")
             : (needsRebuild ? "Rebuild" : (built ? "Play" : "Choose ISO")))
         text(ctaLabel, ctaFont, primaryGold ? darkInk : ink, playRect, .center)
