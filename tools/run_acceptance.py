@@ -25,6 +25,7 @@ import sys
 import tempfile
 
 from build_game import ROOT, runner_path
+from extract_iso import redact_private
 
 A, B, X, Y = range(4)         # analog button indices (recomp-runtime/input_pulse_source.h)
 DOWN, LEFT, RIGHT = 2, 4, 8  # digital button masks
@@ -40,6 +41,15 @@ DESYNC = re.compile(r"^recomp netplay: (desync at frame \d+)", re.M)
 # The fight goes on in the game's own lockstep; the other runner reports rollback:peer-ended for it.
 FALLBACK = re.compile(r"^recomp live: session ends \((?!rollback:peer-ended)(\S+)\)", re.M)
 LOG_PATH = re.compile(r"^exit=(-?\d+) log=(.+)$", re.M)
+QUOTED_ABS_PATH = re.compile(r"""(['"])(?:[A-Za-z]:[\\/]|\\\\|/)[^'"]+\1""")
+UNQUOTED_ABS_PATH = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|(?<![:\w/])/)[^\s'\"<>|;:,)]+")
+
+
+def sanitize_error(text):
+    """Strip local filesystem paths so publishable reports keep only a path-free summary."""
+    text = QUOTED_ABS_PATH.sub(lambda m: f"{m.group(1)}<path>{m.group(1)}", text)
+    text = UNQUOTED_ABS_PATH.sub("<path>", text)
+    return redact_private(text)
 
 
 @dataclass(frozen=True)
@@ -236,7 +246,7 @@ def run_scenario(name, seconds=None):
             results = play([(command(scenario, seconds), environment(scenario))])
             status, detail = judge(scenario, *results[0])
     except (OSError, ValueError) as error:
-        return dict(name=name, status="fail", detail=f"could not run: {error}", milestones=[])
+        return dict(name=name, status="fail", detail=f"could not run: {sanitize_error(str(error))}", milestones=[])
     return dict(name=name, status=status, detail=detail,
                 milestones=[[f"{found[0]}:{found[1]} {found[3]}" for found in MILESTONE.findall(log)]
                             for _, log in results])

@@ -298,6 +298,30 @@ class StubRunTests(unittest.TestCase):
         self.assertEqual((result["status"], result["detail"]),
                          ("fail", "could not run: Cannot run game: Runner differs from its build receipt"))
 
+    def test_failure_report_strips_private_paths(self):
+        posix_path = "/".join(("", "home", "example", "checkout", "private", "boot-logs"))
+        win_path = "\\".join(("C:", "Users", "Alice Smith", "Shizzo2U", "private", "boot-logs"))
+        cases = (
+            (f"Cannot run game: [Errno 13] Permission denied: '{posix_path}'",
+             "could not run: Cannot run game: [Errno 13] Permission denied: '<path>'"),
+            (f"Cannot run game: [WinError 5] Access is denied: '{win_path}'",
+             "could not run: Cannot run game: [WinError 5] Access is denied: '<path>'"),
+            (f"Cannot run game: failed at {posix_path}",
+             "could not run: Cannot run game: failed at <path>"),
+        )
+        for message, expected in cases:
+            with tempfile.TemporaryDirectory() as folder:
+                script = Path(folder) / "stub.py"
+                script.write_text(f"raise SystemExit({message!r})", encoding="utf-8")
+                with patch("run_acceptance.command", lambda *_: [sys.executable, str(script)]):
+                    result = run_acceptance.run_scenario("survival")
+            self.assertEqual((result["status"], result["detail"]), ("fail", expected))
+            self.assertNotIn("example", result["detail"])
+            self.assertNotIn("Alice Smith", result["detail"])
+            markdown = render_status(new_report([result]))
+            self.assertNotIn("example", markdown)
+            self.assertNotIn("Alice Smith", markdown)
+
 
 class RenderTests(unittest.TestCase):
     def test_renders_platform_commit_date_and_each_state(self):
