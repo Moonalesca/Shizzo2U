@@ -2688,16 +2688,18 @@ bool uploadRing(
     UINT bind_flags,
     UINT &offset)
 {
-    ID3D11Buffer *const previous = *buffer;
+    const UINT previous = capacity;
     const uint64_t grown = static_cast<uint64_t>(size) * 4u;
     const uint64_t capped = grown > kDynamicBufferMaxBytes ? kDynamicBufferMaxBytes : grown;
     const uint64_t target = (std::max)(static_cast<uint64_t>(size),
         (std::max)(capped, static_cast<uint64_t>(min_bytes)));
     if (target > kDynamicBufferMaxBytes ||
         !ensureDynamicBuffer(presenter, buffer, capacity, static_cast<UINT>(target), bind_flags)) {
+        if (capacity != previous) ++epoch; // a failed growth has released the buffer replay records name
         return false;
     }
-    const bool wrap = *buffer != previous || used + size > capacity;
+    // By capacity: a grown buffer can reuse the released one's address.
+    const bool wrap = capacity != previous || used + size > capacity;
     if (wrap) {
         used = 0u;
         ++epoch;
