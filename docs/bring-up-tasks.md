@@ -223,11 +223,11 @@ that `tag_stage.c` handles:
   if a fighter falls to a two-slot partner stage (`0/3`, `1/26`, `8/33`,
   `12/13`, `15/16`, `21/30`). For Tag and Team Battle on any stage with a
   partner marker (`0x695978[stage] != 0xff`), `0xc5d40` returns a dedicated
-  6 MiB host region at `XBOX_STAGE_SCRATCH_BASE` (`0x08000000`, registered in
-  `runner.cpp` alongside guest RAM without disabling `recomp_fast_ram` in
-  `runtime.c`). `d3d_texture_model.c`, `d3d8_resource_adapter.c` and
-  `d3d8_draw_adapter.c` preserve and bounds-check textures/palettes in that
-  range so banks 8 and 9 render from it directly.
+  6 MiB host region at `XBOX_STAGE_SCRATCH_BASE` (`0x08000000`, right after
+  guest RAM in the runner's fixed host window and registered in `runner.cpp`
+  without disabling `recomp_fast_ram` in `runtime.c`). `d3d_texture_model.c`,
+  `d3d8_resource_adapter.c` and `d3d8_draw_adapter.c` preserve and bounds-check
+  textures/palettes in that range so banks 8 and 9 render from it directly.
 - **Tag-in entry fallback (`0x10bc40`).** The five retail Tag stages
   (`9`, `51`, `54`, `55`, `56`) keep their authored jump-in points in `0x6ad790`.
   Other stages use the game's nearest wall. If no wall is found or its
