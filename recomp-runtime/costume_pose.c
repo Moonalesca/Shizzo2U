@@ -521,13 +521,10 @@ static void skin_part(RecompCostumeAsset *a, RecompCostumePart *p,
     RecompD3dVertexLayout layout;
     if (!recomp_d3d_fvf_layout(p->fvf, &layout)) { p->vertex_count = 0; return; }
     float m[RECOMP_COSTUME_MAX_WORLDS][16];
-    float normal_scale[RECOMP_COSTUME_MAX_WORLDS][3]; /* undoes a stretched bone twice, as normals need */
+    float inverse[RECOMP_COSTUME_MAX_WORLDS][16]; /* its transpose turns normals, also on a stretched bone */
     for (uint32_t w = 0; w < p->world_count; ++w) {
         recomp_costume_mat_mul(p->offsets[w], bank[p->bones[w]], m[w]);
-        for (unsigned r = 0; r < 3; ++r) {
-            const float *row = m[w] + r * 4u, length = row[0] * row[0] + row[1] * row[1] + row[2] * row[2];
-            normal_scale[w][r] = length > 0.0f ? 1.0f / length : 1.0f;
-        }
+        invert_affine(m[w], inverse[w]);
     }
     const uint32_t weights = layout.blend_weight_count < p->world_count ? layout.blend_weight_count : p->world_count - 1u;
     float hang_axis[3] = {0, 0, 0}, hang_angle = 0.0f;
@@ -587,11 +584,10 @@ static void skin_part(RecompCostumeAsset *a, RecompCostumePart *p,
         float *out = p->skinned + (size_t)v * 8u;
         memset(out, 0, 6 * sizeof(float));
         for (uint32_t k = 0; k <= weights; ++k) {
-            const float *mk = m[k], *ns = normal_scale[k];
-            const float n[3] = {nrm[0] * ns[0], nrm[1] * ns[1], nrm[2] * ns[2]};
+            const float *mk = m[k], *ik = inverse[k];
             for (unsigned c = 0; c < 3; ++c) {
                 out[c] += wt[k] * (pos[0] * mk[c] + pos[1] * mk[4 + c] + pos[2] * mk[8 + c] + mk[12 + c]);
-                out[3 + c] += wt[k] * (n[0] * mk[c] + n[1] * mk[4 + c] + n[2] * mk[8 + c]);
+                out[3 + c] += wt[k] * (nrm[0] * ik[c * 4] + nrm[1] * ik[c * 4 + 1] + nrm[2] * ik[c * 4 + 2]);
             }
         }
         if (p->soft && p->world_count > 1u && soft_offset && p->mask[v] > 0.0f) {

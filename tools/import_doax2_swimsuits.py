@@ -211,6 +211,8 @@ def write_pack(path, converted, *, guard_root=None, what="swimsuit"):
 
 def import_doax2(path, out, jobs=4, *, accessories_out, guard_root=None):
     require_numpy()
+    if Path(out).resolve() == Path(accessories_out).resolve():
+        raise ValueError("the swimsuits and the accessories need different output files")
     source = open_source(path)
     try:
         if detect(source) != "doax2":

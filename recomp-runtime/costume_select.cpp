@@ -300,9 +300,9 @@ bool preview(unsigned slot, int offset, bool random, bool entering = false)
         const unsigned itemIndex = p.matches[pos];
         const auto &item = p.items[itemIndex];
         suit = item.kind == ItemKind::Suit;
-        if (item.kind == ItemKind::Accessory) { /* only Accept puts one on */
+        if (item.kind == ItemKind::Accessory) { /* only Accept puts one on, and it cannot replace a failed suit */
             p.position = pos;
-            return true;
+            return p.suitIndex >= 0 || p.previewingCostume;
         }
         if (suit) {
             if (p.suitIndex == item.packIndex && !p.previewingCostume) {

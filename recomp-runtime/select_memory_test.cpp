@@ -1362,6 +1362,15 @@ bool test_browser_accessories()
         "A again takes it off, for this side alone");
     const auto dressed = stepList(0x200).suits[1];
     check(!dressed.browsing && donned[1][RECOMP_ACCESSORY_HEAD] == 2000, "Back keeps what she wears");
+    costume_select::reset();
+    openList(5u);
+    stepList(RT);
+    stepList(RT);
+    brokenLater = chosen[1];
+    const auto lost = stepList(0).suits[1];
+    check(brokenLater == 2 && !lost.active && !lost.browsing && chosen[1] == -1 &&
+        std::strstr(lost.title, "Could not load suit") != nullptr, "a suit that fails behind the accessories ends the browser");
+    brokenLater = -1;
     accessoriesOn = false;
     std::memset(donned, 0, sizeof donned);
     return failures == 0;

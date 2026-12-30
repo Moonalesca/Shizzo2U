@@ -586,7 +586,9 @@ static int test_heels_shorten_the_legs_and_hide_the_bare_feet(void)
 {
     /* One vertex each on the hips, a bent leg's knee end, its ankle end and its foot. */
     static const uint32_t bone[4] = {2u, 6u, 7u, 3u};
-    static const float vertex[4][8] = {{0.0f, 0.1f, 0.0f}, {0.0f, -0.4f, 0.0f, 0.0f, 0.6f, 0.8f},
+    static const float r = 0.70710678f; /* the thigh's vertex is stored turned by 45 degrees */
+    static const float vertex[4][8] = {{0.0f, 0.1f, 0.0f}, {-0.4f * 0.70710678f, -0.4f * 0.70710678f, 0.0f,
+            0.6f * 0.70710678f, 0.6f * 0.70710678f, 0.8f},
         {0.0f, -0.4f, 0.0f}, {0.0f, 0.0f, 0.0f}};
     float skinned[4][8];
     RecompCostumePart parts[4];
@@ -601,6 +603,8 @@ static int test_heels_shorten_the_legs_and_hide_the_bare_feet(void)
         parts[i].bones[0] = bone[i];
         for (unsigned k = 0u; k < 4u; ++k) parts[i].offsets[0][k * 5u] = 1.0f;
     }
+    parts[1].offsets[0][0] = parts[1].offsets[0][1] = parts[1].offsets[0][5] = r;
+    parts[1].offsets[0][4] = -r;
     CHECK(recomp_costume_part_is_foot(&parts[3]) && !recomp_costume_part_is_foot(&parts[2]));
     parts[3].flags = 16u;
     CHECK(!recomp_costume_part_is_foot(&parts[3])); /* a shoe */

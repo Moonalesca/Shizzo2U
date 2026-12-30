@@ -416,6 +416,13 @@ class PackTests(unittest.TestCase):
             self.assertEqual(pack.read_bytes(), b"old-pack")
             self.assertEqual([p.name for p in pack.parent.iterdir()], [pack.name])
 
+    def test_one_file_cannot_hold_both_packs(self):
+        err = io.StringIO()
+        with mock.patch.object(importer, "refuse_if_running", return_value=False), contextlib.redirect_stderr(err):
+            self.assertEqual(importer.main(["disc.iso", "--out", f"private/../{importer.ACCESSORY_PACK_NAME}",
+                                            "--accessories-out", importer.ACCESSORY_PACK_NAME]), 1)
+        self.assertIn("different output files", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
