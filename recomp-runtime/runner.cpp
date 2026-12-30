@@ -301,7 +301,9 @@ static void pcSettingChanged(unsigned setting, unsigned choice, void *)
     case RECOMP_PC_FPS: recomp_d3d_presenter_set_fps(recomp_pc_fps_value(choice)); break;
     case RECOMP_PC_FIGHT_HUD: if (!pcHudLocked) recomp_combo_hud_set_choice(choice); break;
     case RECOMP_PC_JUKEBOX_TOAST: recomp_jukebox_toast_set_enabled(choice == 1u); break;
-    case RECOMP_PC_REMEMBER_PICKS: recomp_select_memory_set_enabled(choice == 1u); break;
+    case RECOMP_PC_REMEMBER_PICKS:
+        recomp_select_memory_set_enabled(!scriptedInputOnly && choice == 1u);
+        break;
     case RECOMP_PC_KEYBOARD_PORT: recomp_input_host_set_keyboard_port(choice); break;
     case RECOMP_PC_FRAME_DATA:
         if (!pcHudLocked) recomp_combo_hud_set_frame_data(hudScopeEnabled(choice, onlineApplied));
@@ -456,7 +458,7 @@ static void installPcSettings(bool online)
     recomp_hold_feedback_set_enabled(hudScopeEnabled(choices[RECOMP_PC_HOLD_FEEDBACK], online));
     recomp_combo_hud_set_choice(choices[RECOMP_PC_FIGHT_HUD]);
     recomp_jukebox_toast_set_enabled(choices[RECOMP_PC_JUKEBOX_TOAST] == 1u);
-    recomp_select_memory_set_enabled(choices[RECOMP_PC_REMEMBER_PICKS] == 1u);
+    recomp_select_memory_set_enabled(!scriptedInputOnly && choices[RECOMP_PC_REMEMBER_PICKS] == 1u);
     recomp_sparring_dummy_set_online(online);
     recomp_sparring_dummy_set_enabled(choices[RECOMP_PC_SPARRING_DUMMY] == 1u);
     recomp_sparring_record_set_loop(choices[RECOMP_PC_DUMMY_PLAYBACK] == 1u);
@@ -1111,7 +1113,8 @@ static void bootGuest()
     recomp_costume_inject_install();
     /* Christie plays once tools/import_christie.py has put her files in private/christie (installMods). */
     recomp_christie_set_enabled(true);
-    recomp_select_memory_install((privateFolder() + "/last-picks.json").c_str(), online);
+    /* Scripted isolated runs leave private/last-picks.json untouched while still reading launcher.json. */
+    recomp_select_memory_install(scriptedInputOnly ? nullptr : (privateFolder() + "/last-picks.json").c_str(), online);
     recomp_language_settings_install(recomp_disc_root_path, online);
     installHitVoices();
     recomp_ko_replay_install(online);

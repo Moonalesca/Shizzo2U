@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* The acceptance milestones on synthetic guest state: what counts as progress,
    what a short flicker or a rewind must not count, and that nothing is written. */
+#include "d3d8_adapter.h"
 #include "game_guest_structs.h"
 #include "game_rollback_config.h"
 #include "milestones.h"
 #include "runtime.h"
+#include "synctest.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -34,6 +36,8 @@ uint32_t *recomp_memory_u32_checked(uint32_t address)
 {
     return (uint32_t *)(void *)recomp_memory(address, 4u);
 }
+
+uint32_t recomp_d3d8_swap_caller(void) { return 0x00282947u; }
 
 static void put8(uint32_t address, uint8_t value) { recomp_fast_ram[address] = value; }
 static void set_life(unsigned side, uint8_t value)
@@ -70,6 +74,7 @@ static void enter_fight(uint8_t mode)
 static void begin(const char *spec)
 {
     memset(recomp_fast_ram, 0, RAM_USED);
+    recomp_synctest_configure(false, 1u, false);
     recomp_milestones_reset();
     CHECK(recomp_milestones_stop_on(spec));
 }
@@ -170,9 +175,68 @@ static void test_synctest(void)
     CHECK(run(100u) == NULL);
     for (unsigned i = 0u; i < 10u; ++i) CHECK(recomp_milestones_synctest_match(swap) == NULL);
     enter_fight(3u);
-    CHECK(run(100u) == NULL);
+    /* A brief transition into FIGHT must not count before the phase has held. */
+    CHECK(run(RECOMP_MILESTONE_HOLD - 1u) == NULL);
+    CHECK(recomp_milestones_synctest_match(swap) == NULL);
+    CHECK(run(1u) == NULL);
     CHECK(recomp_milestones_synctest_match(swap) == NULL && recomp_milestones_synctest_match(swap) == NULL);
+    /* After KO or while paused, current progress is no longer FIGHT even while the held phase lags. */
+    set_life(1u, 0u);
+    CHECK(run(1u) == NULL);
+    CHECK(recomp_milestones_synctest_match(swap) == NULL);
+    set_life(1u, 200u);
+    put8(GUEST_PAUSE_MENU_OPEN, 1u);
+    CHECK(run(1u) == NULL);
+    CHECK(recomp_milestones_synctest_match(swap) == NULL);
+    put8(GUEST_PAUSE_MENU_OPEN, 0u);
+    CHECK(run(1u) == NULL);
     CHECK(is(recomp_milestones_synctest_match(swap), "synctest_fight"));
+}
+
+static uint32_t stub_state;
+static void stub_save(void *out) { memcpy(out, &stub_state, sizeof stub_state); }
+static void stub_restore(const void *in) { memcpy(&stub_state, in, sizeof stub_state); }
+
+/* A SyncTest window longer than RECOMP_MILESTONE_HOLD can commit a round end and
+   enter the next round before rewinding; replaying that window must not count the
+   round end twice, while the next forward round must still advance the count. */
+static void test_synctest_long_replay(void)
+{
+    static const RecompSyncTestModule mod = {"stub", sizeof stub_state, stub_save, stub_restore};
+    enum { WINDOW = RECOMP_MILESTONE_HOLD * 2u + 10u };
+
+    begin("round_end:2");
+    recomp_synctest_set_modules(&mod, 1u);
+    recomp_synctest_set_guest_ram(NULL, 0u, false);
+    enter_fight(3u);
+    CHECK(run(RECOMP_MILESTONE_HOLD) == NULL);
+
+    recomp_synctest_configure(true, WINDOW, true);
+    CHECK(recomp_synctest_frame(++swap) == RECOMP_SYNCTEST_RUNNING); /* baseline */
+    CHECK(!recomp_synctest_replaying());
+
+    /* Forward window: round 1 ends (commits round_end:1), then round 2 starts. */
+    for (unsigned f = 0u; f < WINDOW; ++f) {
+        set_life(1u, f < RECOMP_MILESTONE_HOLD + 5u ? 0u : 200u);
+        CHECK(recomp_milestones_frame(++swap) == NULL);
+        CHECK(recomp_synctest_frame(swap) == RECOMP_SYNCTEST_RUNNING);
+    }
+    CHECK(recomp_synctest_replaying());
+
+    /* Replay of the same window: must not commit round_end:2. */
+    RecompSyncTestResult res = RECOMP_SYNCTEST_RUNNING;
+    for (unsigned f = 0u; f < WINDOW; ++f) {
+        set_life(1u, f < RECOMP_MILESTONE_HOLD + 5u ? 0u : 200u);
+        CHECK(recomp_milestones_frame(++swap) == NULL);
+        res = recomp_synctest_frame(swap);
+        CHECK(res == (f + 1u == WINDOW ? RECOMP_SYNCTEST_MATCH : RECOMP_SYNCTEST_RUNNING));
+    }
+    CHECK(!recomp_synctest_replaying());
+
+    /* Next forward round ends: must now reach round_end:2. */
+    set_life(1u, 0u);
+    CHECK(is(run(RECOMP_MILESTONE_HOLD), "round_end"));
+    recomp_synctest_configure(false, 1u, false);
 }
 
 int main(void)
@@ -186,6 +250,7 @@ int main(void)
     test_short_ko();
     test_pause();
     test_synctest();
+    test_synctest_long_replay();
     if (failures == 0) puts("milestones_test: all checks passed");
     return failures != 0;
 }

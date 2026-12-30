@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import signal
 import socket
 import subprocess
 import sys
@@ -141,18 +142,46 @@ def environment(scenario, **extra):
     return env
 
 
+def stop_tree(child):
+    """Stop a launcher and any game runner it started."""
+    try:
+        if child.poll() is not None:
+            return
+        if os.name == "nt":
+            try:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               check=False)
+            except OSError:
+                pass
+        else:
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        if child.poll() is None:
+            child.kill()
+        child.wait()
+    finally:
+        if child.stdout is not None:
+            child.stdout.close()
+
+
 def play(commands):
     """Run every (command, environment) at once; (exit code, runner log) of each, in order.
     run_game.py ends its runner at --seconds and names the log on its last line."""
     children = []
+    extra = {} if os.name == "nt" else {"start_new_session": True}
     try:
         for words, env in commands:
             children.append(subprocess.Popen(words, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
                                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                             encoding="utf-8", errors="replace"))
+                                             encoding="utf-8", errors="replace", **extra))
+        # Let every launcher finish (each has its own --seconds deadline) before raising,
+        # so an early failure does not strand another launcher's runner.
+        outputs = [child.communicate()[0] for child in children]
         results = []
-        for child in children:
-            output = child.communicate()[0]
+        for output in outputs:
             ended = LOG_PATH.search(output)
             if ended is None:  # it never started the runner
                 raise ValueError(output.strip().splitlines()[-1] if output.strip() else "run_game.py said nothing")
@@ -160,9 +189,7 @@ def play(commands):
         return results
     finally:
         for child in children:
-            if child.poll() is None:
-                child.kill()
-                child.wait()
+            stop_tree(child)
 
 
 def free_port():
@@ -199,7 +226,12 @@ def run_scenario(name, seconds=None):
     try:
         if len(scenario.inputs) > 1:
             results = play_live(scenario, seconds)
-            status, detail = judge_live([log for _, log in results])
+            unexpected = [f"runner {index}: exit {code}" for index, (code, _) in enumerate(results, 1)
+                          if code != TIMEOUT]
+            if unexpected:
+                status, detail = "fail", "; ".join(unexpected)
+            else:
+                status, detail = judge_live([log for _, log in results])
         else:
             results = play([(command(scenario, seconds), environment(scenario))])
             status, detail = judge(scenario, *results[0])

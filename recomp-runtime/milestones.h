@@ -22,8 +22,8 @@ extern "C" {
 
    Everything is read through game_state.c; nothing writes guest RAM. */
 
-/* Swaps a phase must hold before it counts. Longer than a rollback window or a
-   SyncTest replay, so a rewound frame never counts as a new round. */
+/* Swaps a phase must hold before it counts. Longer than a rollback window;
+   SyncTest replays are skipped directly (recomp_synctest_replaying). */
 enum { RECOMP_MILESTONE_HOLD = 20u };
 
 /* "name" or "name:count": reaching that milestone the count-th time ends the

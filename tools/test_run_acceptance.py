@@ -3,9 +3,11 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -143,14 +145,15 @@ class StubRunTests(unittest.TestCase):
 
     def stub(self, folder, logs, code=0):
         """A run_game.py that writes the log of its --probe and reports it as the real one does."""
+        codes = [code] * len(logs) if isinstance(code, int) else list(code)
         script = Path(folder) / "stub.py"
         script.write_text(
             "import os, pathlib, sys\n"
-            f"logs, code = {logs!r}, {code}\n"
+            f"logs, codes = {logs!r}, {codes!r}\n"
             "probe = int(sys.argv[sys.argv.index('--probe') + 1])\n"
             "path = pathlib.Path(__file__).with_name(f'{probe}.log')\n"
             "path.write_text(logs[probe - 1] + os.environ.get('RECOMP_LIVE_IDENTITY', ''))\n"
-            "print(f'exit={code} log={path}')\n", encoding="utf-8")
+            "print(f'exit={codes[probe - 1]} log={path}')\n", encoding="utf-8")
         real = run_acceptance.command
         return patch("run_acceptance.command",
                      lambda *arguments: [sys.executable, str(script), *real(*arguments)[2:]])
@@ -168,6 +171,85 @@ class StubRunTests(unittest.TestCase):
             accounts = {(Path(folder) / f"{probe}.log").read_text().splitlines()[-1] for probe in (1, 2, 3)}
         self.assertEqual(result["status"], "pass", result["detail"])
         self.assertEqual(len(accounts), 3)
+
+    def test_live_rejects_any_exit_code_other_than_timeout(self):
+        match = SESSION + AGREED
+        for codes, expected in (
+            ([124, -11, 124], "runner 2: exit -11"),
+            ([0, 124, 124], "runner 1: exit 0"),
+            ([124, -11, 0], "runner 2: exit -11; runner 3: exit 0"),
+        ):
+            with tempfile.TemporaryDirectory() as folder, self.stub(folder, [match * 2, match, match], codes):
+                result = run_acceptance.run_scenario("live_winner_stays")
+            self.assertEqual((result["status"], result["detail"]), ("fail", expected), codes)
+
+    def test_play_waits_for_every_launcher_before_raising_on_missing_exit_line(self):
+        with tempfile.TemporaryDirectory() as folder:
+            done = Path(folder) / "second.done"
+            log_file = Path(folder) / "2.log"
+            log_file.write_text("", encoding="utf-8")
+            fast_fail = [sys.executable, "-c", "raise SystemExit('import check failed')"]
+            slow_ok = [sys.executable, "-c",
+                       f"import pathlib, time; time.sleep(0.2); pathlib.Path({str(done)!r}).write_text('cleaned');"
+                       f"print('exit=124 log=' + {str(log_file)!r})"]
+            with self.assertRaisesRegex(ValueError, "import check failed"):
+                run_acceptance.play([(fast_fail, os.environ.copy()), (slow_ok, os.environ.copy())])
+            self.assertTrue(done.is_file(), "the second launcher was killed before finishing its cleanup")
+
+    def test_play_stops_runner_process_tree_on_interruption(self):
+        def pid_alive(pid):
+            if os.name == "nt":
+                import ctypes
+                kernel32 = ctypes.windll.kernel32
+                handle = kernel32.OpenProcess(0x1000, False, pid)
+                if not handle:
+                    return False
+                try:
+                    code = ctypes.c_ulong()
+                    return bool(kernel32.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259
+                finally:
+                    kernel32.CloseHandle(handle)
+            try:
+                os.kill(pid, 0)
+                return True
+            except OSError:
+                return False
+
+        with tempfile.TemporaryDirectory() as folder:
+            pid_file = Path(folder) / "grandchild.pid"
+            tmp_file = Path(folder) / "grandchild.pid.tmp"
+            launcher = [sys.executable, "-c",
+                        "import pathlib, subprocess, sys, time\n"
+                        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                        f"tmp = pathlib.Path({str(tmp_file)!r})\n"
+                        "tmp.write_text(str(child.pid), encoding='utf-8')\n"
+                        f"tmp.replace(pathlib.Path({str(pid_file)!r}))\n"
+                        "time.sleep(60)\n"]
+            real_popen = run_acceptance.subprocess.Popen
+
+            def interrupting_popen(*args, **kwargs):
+                proc = real_popen(*args, **kwargs)
+
+                def interrupted_communicate(*_a, **_k):
+                    deadline = time.monotonic() + 5.0
+                    while not pid_file.is_file() and time.monotonic() < deadline:
+                        time.sleep(0.02)
+                    raise KeyboardInterrupt("stop test")
+
+                proc.communicate = interrupted_communicate
+                return proc
+
+            with patch("run_acceptance.subprocess.Popen", side_effect=interrupting_popen):
+                with self.assertRaises(KeyboardInterrupt):
+                    run_acceptance.play([(launcher, os.environ.copy())])
+            self.assertTrue(pid_file.is_file())
+            grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
+            # Wait briefly for the OS to reap the killed grandchild.
+            deadline = time.monotonic() + 3.0
+            while pid_alive(grandchild_pid) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertFalse(pid_alive(grandchild_pid),
+                             f"grandchild process {grandchild_pid} survived interruption cleanup")
 
     def test_a_run_that_never_starts_is_a_failure_with_its_reason(self):
         with tempfile.TemporaryDirectory() as folder:

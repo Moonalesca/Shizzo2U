@@ -70,11 +70,27 @@ static RecompDecompDiff diff;
 static int expect(RecompFunction reference, RecompFunction candidate, const RecompDecompDiffConfig *config,
     RecompDecompDiffResult want, const char *text)
 {
+    const RecompRuntime saved = recomp_runtime;
     recomp_decomp_diff(reference, candidate, config, &diff);
     TEST_CHECK(diff.result == want && strstr(diff.text, text) != NULL,
         "result %d \"%s\", want %d \"%s\"", (int)diff.result, diff.text, (int)want, text);
-    TEST_CHECK(test_regs_are(TEST_FIX_EAX, TEST_FIX_ECX, TEST_FIX_EDX) == false &&
-            recomp_runtime.registers.esp == TEST_FIX_ESP && recomp_runtime.fpu_top == 0u,
+    TEST_CHECK(recomp_runtime.registers.eax == saved.registers.eax &&
+            recomp_runtime.registers.ecx == saved.registers.ecx &&
+            recomp_runtime.registers.edx == saved.registers.edx &&
+            recomp_runtime.registers.ebx == saved.registers.ebx &&
+            recomp_runtime.registers.esi == saved.registers.esi &&
+            recomp_runtime.registers.edi == saved.registers.edi &&
+            recomp_runtime.registers.ebp == saved.registers.ebp &&
+            recomp_runtime.registers.esp == saved.registers.esp &&
+            recomp_runtime.fpu_top == saved.fpu_top &&
+            recomp_runtime.fpu_control_word == saved.fpu_control_word &&
+            recomp_runtime.fpu_status_cc == saved.fpu_status_cc &&
+            recomp_runtime.fpu_compare == saved.fpu_compare &&
+            recomp_runtime.direction_flag == saved.direction_flag &&
+            recomp_runtime.arithmetic_flags == saved.arithmetic_flags &&
+            memcmp(recomp_runtime.xmm, saved.xmm, sizeof saved.xmm) == 0 &&
+            memcmp(recomp_runtime.mmx, saved.mmx, sizeof saved.mmx) == 0 &&
+            memcmp(recomp_runtime.fpu_stack, saved.fpu_stack, sizeof saved.fpu_stack) == 0,
         "the registers were not put back");
     return 1;
 }

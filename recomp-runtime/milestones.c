@@ -2,6 +2,7 @@
 #include "milestones.h"
 
 #include "game_state.h"
+#include "synctest.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -64,6 +65,7 @@ static const char *reach(Milestone milestone, uint32_t swap)
 
 const char *recomp_milestones_frame(uint32_t swap)
 {
+    if (recomp_synctest_replaying()) return NULL;
     const RecompGameProgress now = recomp_game_progress();
     if (now != state.candidate) {
         state.candidate = now;
@@ -98,5 +100,6 @@ const char *recomp_milestones_frame(uint32_t swap)
 
 const char *recomp_milestones_synctest_match(uint32_t swap)
 {
-    return state.phase == RECOMP_GAME_PROGRESS_FIGHT ? reach(SYNCTEST_FIGHT, swap) : NULL;
+    return state.phase == RECOMP_GAME_PROGRESS_FIGHT && recomp_game_progress() == RECOMP_GAME_PROGRESS_FIGHT
+        ? reach(SYNCTEST_FIGHT, swap) : NULL;
 }

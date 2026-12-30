@@ -110,6 +110,11 @@ bool recomp_synctest_loop(void)
     return loop_mode;
 }
 
+bool recomp_synctest_replaying(void)
+{
+    return enabled && phase == PHASE_REPLAY;
+}
+
 void recomp_synctest_configure(bool on, unsigned frames, bool loop)
 {
     if (verbose < 0) verbose = getenv("RECOMP_SYNCTEST_VERBOSE") != NULL;

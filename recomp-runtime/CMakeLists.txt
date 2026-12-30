@@ -1032,7 +1032,8 @@ add_test(NAME recomp-runtime-netplay-session COMMAND recomp_netplay_session_test
 # The Live log's screen read (game_state.c) over a synthetic guest RAM.
 add_executable(recomp_game_state_test game_state.c game_rollback_config.c game_state_test.c)
 add_test(NAME recomp-runtime-game-state COMMAND recomp_game_state_test)
-add_executable(recomp_milestones_test milestones.c game_state.c game_rollback_config.c milestones_test.c)
+add_executable(recomp_milestones_test milestones.c game_state.c game_rollback_config.c
+    synctest.c guest_snapshot.c milestones_test.c)
 add_test(NAME recomp-runtime-milestones COMMAND recomp_milestones_test)
 
 # Discord's IPC frames against a synthetic client on a private pipe.
