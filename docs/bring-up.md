@@ -29,6 +29,18 @@ overwrite PCR. Heap and contiguous allocations grow toward each other and
 reject overlap. The loader checks sections, source digests, stack/TLS bounds
 and reserved ranges before running code.
 
+The runners place guest RAM at one host address (`XBOX_RAM_HOST_BASE` in
+`xbox_memory_layout.h`), so lifted game code reaches it with a 28-bit mask and
+no call or range check. The mask folds the cached and physical aliases onto
+RAM. An address past stage scratch faults, and `host_diagnostics.cpp` turns
+that into the usual `memory:0x...` stop with its high bits cleared; one whose
+low 28 bits land in RAM, such as `0x10001000`, reads RAM instead of stopping.
+A host that already uses the range cannot start the game. Chunks from the
+first one that names a device register (the SDK sections, which follow the
+game's `.text`) keep every check, because only `recomp_memory()` reaches the
+APU and OHCI models. Configure with `-DRECOMP_CHECKED_MEMORY=ON` to check
+every access, for a bad guest pointer or `RECOMP_WATCH=<hex address>`.
+
 Guest RAM is 128 MB, as on a development kit, but the game sees only the
 retail 64 MB: its allocators stop below `0x04000000` and memory statistics
 report 64 MB in total. The upper 64 MB (`XBOX_MOD_RAM_BASE`) belongs to the
