@@ -76,7 +76,6 @@ SDL_AudioDeviceID recordingDevice()
 bool openLocked(CaptureStream &capture)
 {
     const SDL_AudioSpec &desired = capture.spec;
-    closeLocked(capture);
     if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         if (!failure_logged) {
             std::fprintf(stderr, "recomp voice: SDL audio init failed: %s\n", SDL_GetError());
@@ -84,21 +83,26 @@ bool openLocked(CaptureStream &capture)
         }
         return false;
     }
-    capture.sdl_audio_inited = true;
-    capture.stream = SDL_OpenAudioDeviceStream(recordingDevice(), &desired, nullptr, nullptr);
-    if (capture.stream == nullptr) {
+    SDL_AudioStream *next = SDL_OpenAudioDeviceStream(recordingDevice(), &desired, nullptr, nullptr);
+    if (next == nullptr) {
         if (!failure_logged) {
             std::fprintf(stderr, "recomp voice: no microphone available (%s); listening only\n", SDL_GetError());
             failure_logged = true;
         }
-        closeLocked(capture);
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
         return false;
     }
-    if (!SDL_ResumeAudioStreamDevice(capture.stream)) {
+    if (!SDL_ResumeAudioStreamDevice(next)) {
         std::fprintf(stderr, "recomp voice: failed to start microphone (%s)\n", SDL_GetError());
-        closeLocked(capture);
+        SDL_DestroyAudioStream(next);
+        SDL_QuitSubSystem(SDL_INIT_AUDIO);
         return false;
     }
+    /* Replace any previous stream only after the new one is live, so a failed
+       device switch keeps the working microphone open instead of going silent. */
+    closeLocked(capture);
+    capture.sdl_audio_inited = true;
+    capture.stream = next;
     failure_logged = false;
     std::fprintf(stderr, "recomp voice: microphone opened (%d Hz, %d ch, %s)\n", desired.freq, desired.channels,
         desired.format == SDL_AUDIO_S16 ? "16-bit" : "8-bit");
@@ -272,11 +276,20 @@ void recomp_voice_capture_set_muted(bool muted)
 void recomp_voice_capture_set_device(const char *name)
 {
     std::lock_guard<std::mutex> lock(capture_mutex);
-    if (chosen_device == name) return;
-    chosen_device = name;
+    const char *target = name != nullptr ? name : "";
+    if (chosen_device == target) return;
+    const std::string previous = chosen_device;
+    chosen_device = target;
     device_logged = false;
-    for (CaptureStream *capture : {&guest_capture, &host_capture})
-        if (capture->wanted && !capture_muted.load(std::memory_order_relaxed)) openLocked(*capture);
+    bool attempted = false;
+    bool switched = false;
+    for (CaptureStream *capture : {&guest_capture, &host_capture}) {
+        if (capture->wanted && !capture_muted.load(std::memory_order_relaxed)) {
+            attempted = true;
+            if (openLocked(*capture)) switched = true;
+        }
+    }
+    if (attempted && !switched) chosen_device = previous;
 }
 
 void recomp_voice_capture_devices(void (*each)(const char *name, void *context), void *context)

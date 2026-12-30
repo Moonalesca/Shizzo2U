@@ -39,7 +39,7 @@ BUILD_LOGS = ("lift", "configure", "build", "precompile")
 _SEGMENT = r'[^\r\n"<>|*?:]*'
 ABSOLUTE_PATH = re.compile(rf"(?:(?<![A-Za-z])[A-Za-z]:[\\/]|(?<!\\)\\\\(?=\w))(?:{_SEGMENT}[\\/])?"
                            rf"|(?:(?<![\w.~/\\-])|(?<=-[IL]))/(?![\s/])(?:{_SEGMENT}/)")
-IPV4 = re.compile(r"(?<![\w.])(?!10\.|127\.)(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")  # 10.x are Live's virtual addresses
+IPV4 = re.compile(r"(?<![\w.])(?!10\.|127\.)(?:\d{1,3}\.){3}\d{1,3}(?!\w|\.\d)")  # 10.x are Live's virtual addresses
 SOURCE_LINE = re.compile(r"\s*\d*\s+\|")  # the generated C a compiler quotes under an error
 
 
@@ -114,7 +114,8 @@ def restore_identity(source, root=ROOT):
     _write_atomic(target, secret)
     servers = target.with_name(target.name + SERVERS)
     if servers.exists():  # another account's: a listed server never gets this one's registration
-        os.replace(servers, servers.with_name(servers.name + ".bak"))
+        _keep_old(servers)
+        servers.unlink()
     return True
 
 
@@ -129,8 +130,9 @@ def scrub(text):
 
 def _scrub_json(value):
     if isinstance(value, dict):
-        # A microphone is often named after its owner.
-        return {key: "(set)" if key == "voiceMic" and item else _scrub_json(item) for key, item in value.items()}
+        # Microphone names and saved disc paths can carry private names (including root-level ISOs like /foo.iso).
+        return {key: "(set)" if (key == "voiceMic" or key.endswith("_source")) and item else _scrub_json(item)
+                for key, item in value.items()}
     if isinstance(value, list):
         return [_scrub_json(item) for item in value]
     return scrub(value) if isinstance(value, str) else value

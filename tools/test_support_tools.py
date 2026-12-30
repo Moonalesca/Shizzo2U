@@ -91,14 +91,16 @@ class IdentityTest(SupportToolsTest):
 
     def test_restore_never_loses_an_earlier_account(self):
         self.identity.write_bytes(ANN)
-        servers = self.write("private/play-disc/.recomp-storage/live-identity.bin.servers.txt", "mm.example:47700\n")
+        servers = self.write("private/play-disc/.recomp-storage/live-identity.bin.servers.txt", "ann.example:47700\n")
         support_tools.restore_identity(self.write("bob.bin", BOB), self.root)
         self.assertFalse(servers.exists())  # Ann's servers, not Bob's
+        self.write("private/play-disc/.recomp-storage/live-identity.bin.servers.txt", "bob.example:47700\n")
         support_tools.restore_identity(self.write("cal.bin", CAL), self.root)
         kept = {path.name: path.read_bytes() for path in self.storage.iterdir()}
         self.assertEqual((kept["live-identity.bin"], kept["live-identity.bin.bak"], kept["live-identity.bin.bak.1"]),
                          (CAL, BOB, ANN))
-        self.assertEqual(kept["live-identity.bin.servers.txt.bak"], b"mm.example:47700\n")
+        self.assertEqual((kept["live-identity.bin.servers.txt.bak"], kept["live-identity.bin.servers.txt.bak.1"]),
+                         (b"bob.example:47700\n", b"ann.example:47700\n"))
 
     def test_a_failed_write_keeps_the_account(self):
         self.identity.write_bytes(ANN)
@@ -152,6 +154,8 @@ class BugReportTest(SupportToolsTest):
                                ("cc -I/opt/sdk/include x.c", "cc -I~/include x.c"),
                                ("user=ANN.B, joann.box", "user=~, joann.box"),
                                ("peer 203.0.113.7:4770 is 10.1.0.2", "peer <ip>:4770 is 10.1.0.2"),
+                               ("peer is 203.0.113.7.", "peer is <ip>."),
+                               ("oid 1.2.3.4.5", "oid 1.2.3.4.5"),
                                ("https://example.com/a/b P2P/relay 8/24", "https://example.com/a/b P2P/relay 8/24")):
             self.assertEqual(support_tools.scrub(text), expected)
 
@@ -164,8 +168,8 @@ class BugReportTest(SupportToolsTest):
         self.write("mods/readme.txt", "not a mod")
         self.write("VERSION", "0.9.0")
         self.write("private/launcher.json", json.dumps({
-            "height": 1080, "game_source": "D:\\My Games\\doa2.iso", "voiceMic": "Ann's AirPods",
-            "recent": ["/srv/ann/doa3.iso"]}))
+            "height": 1080, "game_source": "/medical-records.iso", "doa3_source": "D:\\My Games\\doa3.iso",
+            "voiceMic": "Ann's AirPods", "recent": ["/srv/ann/doa3.iso"]}))
         for stamp, name, text in (
                 (1, "private/play-logs/launcher-1.log", "old launcher"), (1, "private/play-logs/aa.log", "old game"),
                 (3, "private/play-logs/launcher-2.log", "exit=1"),
@@ -184,11 +188,12 @@ class BugReportTest(SupportToolsTest):
                                       "build-logs/new/build.log", "desync-summary.txt"})
         everything = b"\n".join(files.values())
         for private in (ANN, GAME_MEMORY, GAME_MEMORY.hex().encode(), GAME_MEMORY.hex(" ").encode(), b"My Games",
-                        b"AirPods", b"/srv", b"E:\\", b"sub_0011AFD0", b"r1.xpr", str(self.root).encode()):
+                        b"medical-records", b"AirPods", b"/srv", b"E:\\", b"sub_0011AFD0", b"r1.xpr",
+                        str(self.root).encode()):
             self.assertNotIn(private, everything)
         text = files["summary.txt"].decode()
-        for shown in ("Version: 0.9.0", "System: ", "  Red Kasumi", '"game_source": "~/doa2.iso"',
-                      '"height": 1080', '"voiceMic": "(set)"', '"~/doa3.iso"'):
+        for shown in ("Version: 0.9.0", "System: ", "  Red Kasumi", '"game_source": "(set)"',
+                      '"doa3_source": "(set)"', '"height": 1080', '"voiceMic": "(set)"', '"~/doa3.iso"'):
             self.assertIn(shown, text)
         self.assertNotIn("readme.txt", text)
         log = files["play-logs/bb.log"].decode().splitlines()

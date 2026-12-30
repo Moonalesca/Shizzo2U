@@ -67,11 +67,21 @@ void recomp_live_chat_receive(const uint8_t kid[8], uint64_t xuid, const char *g
 /* A local system notice, seen only here. False while the overlay does not draw
    (no session, hidden, or Text Chat off); the caller may try again. */
 bool recomp_live_chat_notice(const char *text, uint64_t now_ms);
+typedef enum RecompLiveChatSubmitResult {
+    RECOMP_LIVE_CHAT_NOT_SENT = 0,
+    RECOMP_LIVE_CHAT_SENT = 1,
+    RECOMP_LIVE_CHAT_HANDLED_LOCAL = 2,
+} RecompLiveChatSubmitResult;
+
 /* Submits a local chat line; runs the slur filter first and shows a local
    notice when blocked. Returns true when handed to the sender. "/mute NAME"
    and "/unmute NAME" change this PC's mute list (live_mute.h) and are never
    sent; "/mute" alone lists it. */
 bool recomp_live_chat_submit(const char *text, uint64_t now_ms);
+/* Like recomp_live_chat_submit, but distinguishes a local command
+   (RECOMP_LIVE_CHAT_HANDLED_LOCAL) from an unsent line so scripted callers
+   do not retry completed mute commands. */
+RecompLiveChatSubmitResult recomp_live_chat_submit_ex(const char *text, uint64_t now_ms);
 /* Processes hotkeys (T to open chat input, F8 to toggle visibility) and drains
    typed characters while typing. */
 void recomp_live_chat_tick(uint64_t now_ms, bool key_t_down, bool key_f8_down);

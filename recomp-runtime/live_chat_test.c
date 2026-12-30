@@ -82,34 +82,42 @@ static void check_mutes(const uint8_t kid[8])
     recomp_live_chat_set_roster(roster);
     recomp_live_chat_set_session(kid, false);
     recomp_live_chat_receive(kid, 0x9000000000050ull, "Bass", "hi", now);
-    (void)recomp_live_chat_submit("/mute", now);
     check("a bare /mute explains itself",
+        recomp_live_chat_submit_ex("/mute", now) == RECOMP_LIVE_CHAT_HANDLED_LOCAL &&
         last_line_is("Type /mute NAME to hide a player's chat and voice, /unmute NAME to undo it.", now));
-    (void)recomp_live_chat_submit("/MUTE  bass", now);
-    check("a chatter is muted by name", recomp_live_mute_has(0x9000000000050ull) &&
+    check("a chatter is muted by name and reported handled locally",
+        recomp_live_chat_submit_ex("/MUTE  bass", now) == RECOMP_LIVE_CHAT_HANDLED_LOCAL &&
+        recomp_live_mute_has(0x9000000000050ull) &&
         last_line_is("Muted chat and voice from bass.", now) && mutes_are("0009000000000050 bass\n"));
     recomp_live_chat_receive(kid, 0x9000000000050ull, "NewName", "still here", now);
     recomp_live_chat_receive(kid, 0x52u, "Bass", "someone else", now);
     check("the muted player's text is dropped under any name, not another's", last_line_is("someone else", now));
-    (void)recomp_live_chat_submit("/mute LeiFang", now);
-    check("a silent player is muted from the session's list", recomp_live_mute_has(0x51u));
-    (void)recomp_live_chat_submit("/mute nobody", now);
-    check("an unknown name mutes nobody", last_line_is("No player named nobody here.", now) &&
+    check("a silent player is muted from the session's list",
+        recomp_live_chat_submit_ex("/mute LeiFang", now) == RECOMP_LIVE_CHAT_HANDLED_LOCAL &&
+        recomp_live_mute_has(0x51u));
+    check("an unknown name mutes nobody",
+        recomp_live_chat_submit_ex("/mute nobody", now) == RECOMP_LIVE_CHAT_HANDLED_LOCAL &&
+        last_line_is("No player named nobody here.", now) &&
         mutes_are("0009000000000050 bass\n0000000000000051 LeiFang\n"));
-    (void)recomp_live_chat_submit("/mute", now);
-    check("a bare /mute lists who is muted", last_line_is("Muted: bass, LeiFang", now));
+    check("a bare /mute lists who is muted",
+        recomp_live_chat_submit_ex("/mute", now) == RECOMP_LIVE_CHAT_HANDLED_LOCAL &&
+        last_line_is("Muted: bass, LeiFang", now));
 
     recomp_live_mute_load(NULL);
     check("no storage, nobody muted", !recomp_live_mute_has(0x51u));
     recomp_live_mute_load(".");
     check("the list outlives a restart", recomp_live_mute_has(0x51u) && recomp_live_mute_has(0x9000000000050ull));
-    (void)recomp_live_chat_submit("/unmute BASS", now);
+    check("unmuting reports handled locally",
+        recomp_live_chat_submit_ex("/unmute BASS", now) == RECOMP_LIVE_CHAT_HANDLED_LOCAL);
     recomp_live_chat_receive(kid, 0x9000000000050ull, "Bass", "back", now);
     check("unmuting brings the text back", last_line_is("back", now) && mutes_are("0000000000000051 LeiFang\n"));
-    (void)recomp_live_chat_submit("/unmute bass", now);
-    check("unmuting twice says so", last_line_is("bass is not muted.", now));
+    check("unmuting twice says so",
+        recomp_live_chat_submit_ex("/unmute bass", now) == RECOMP_LIVE_CHAT_HANDLED_LOCAL &&
+        last_line_is("bass is not muted.", now));
     check("no mute command was sent", sent_count == sent);
-    check("other slash lines are still chat", recomp_live_chat_submit("/muted lol", now) && sent_count == sent + 1u);
+    check("other slash lines are still chat",
+        recomp_live_chat_submit_ex("/muted lol", now) == RECOMP_LIVE_CHAT_SENT && sent_count == sent + 1u);
+    check("empty submit is not sent", recomp_live_chat_submit_ex("   ", now) == RECOMP_LIVE_CHAT_NOT_SENT);
 
     write_mutes("junk\r\n00000000000000aa Ayane\r\nzzzzzzzzzzzzzzzz Bad\n0000000000000000 Zero\n");
     recomp_live_mute_load(".");

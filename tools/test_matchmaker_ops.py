@@ -58,6 +58,14 @@ class OperatorTest(unittest.TestCase):
                 self.assertEqual(mm.deployed_version(), "unknown")
             Path(folder, "VERSION").write_text("0.9.1\nmore\n", encoding="utf-8")
             self.assertEqual(mm.deployed_version(), "0.9.1")
+            Path(folder, "VERSION").write_text("v0.9.0-3-g1a2b3c4\n", encoding="utf-8")
+            self.assertEqual(mm.deployed_version(), "v0.9.0-3-g1a2b3c4")
+            Path(folder, "VERSION").write_text("v0.9.0-3-g1a2b3d5\n", encoding="utf-8")
+            self.assertEqual(mm.deployed_version(), "v0.9.0-3-g1a2b3d5")
+            Path(folder, "VERSION").write_text("v" + "1" * 80 + "\n", encoding="utf-8")
+            self.assertEqual(mm.deployed_version(), "v" + "1" * 63)
+            Path(folder, "VERSION").write_text("\x07\u2603\n", encoding="utf-8")
+            self.assertEqual(mm.deployed_version(), "unknown")
 
 
 if __name__ == "__main__":

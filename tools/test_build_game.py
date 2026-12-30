@@ -15,8 +15,8 @@ import types
 import unittest
 from unittest.mock import Mock, patch
 
-from build_game import (CAPSTONE, STEPS, build, build_fraction, build_lock, build_jobs, drop_owned_extraction, failure_excerpt,
-                        available_memory, drop_moved_cache, drop_stale_cache, import_disc, linux_compilers,
+from build_game import (CAPSTONE, STEPS, build, build_fraction, build_lock, build_jobs, check_free_space, drop_owned_extraction, failure_excerpt,
+                        available_memory, drop_moved_cache, drop_stale_cache, hardlinks_work, import_disc, linux_compilers,
                         lifter_revision, main, merge_functions, precompile_shaders, program_manifest,
                         reusable_program, runner_path, select_xbe, selected_xbe, use_windows_newlines, write_functions)
 from extract_iso import sha256
@@ -24,6 +24,94 @@ from lift_parallel import _chunks_of
 
 
 class BuildTests(unittest.TestCase):
+    def test_a_first_build_needs_free_disk_space_and_more_without_hard_links(self):
+        def free(gigabytes):
+            return patch("build_game.shutil.disk_usage",
+                         return_value=types.SimpleNamespace(free=int(gigabytes * 1024**3)))
+
+        with tempfile.TemporaryDirectory() as folder, patch("build_game.ROOT", Path(folder)):
+            with free(6.5):
+                with patch("build_game.hardlinks_work", return_value=True):
+                    check_free_space()
+                with patch("build_game.hardlinks_work", return_value=False), \
+                        self.assertRaisesRegex(ValueError, "6.5 GB free and about 10 GB.*FAT32"):
+                    check_free_space()
+            with free(2), patch("build_game.hardlinks_work", return_value=True), \
+                    patch("build_game.import_disc") as imported:
+                with self.assertRaisesRegex(ValueError, "2.0 GB free and about 6 GB.*Free up space"):
+                    check_free_space()
+                imported_disc = Path(folder) / "private/imported-disc"
+                (imported_disc / "disc").mkdir(parents=True)
+                (imported_disc / "receipt.json").write_text("{}")
+                check_free_space()  # already extracted
+                imported.assert_not_called()
+
+    def test_hardlinks_work_probes_os_link(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            probe = root / "probe"
+            probe.touch()
+            try:
+                os.link(probe, root / "probe-link")
+                supported = True
+            except OSError:
+                supported = False
+            self.assertIs(hardlinks_work(root), supported)
+            with patch("build_game.os.link", side_effect=OSError):
+                self.assertFalse(hardlinks_work(root))
+            with patch("build_game.os.link") as link:
+                self.assertTrue(hardlinks_work(root))
+                link.assert_called_once()
+
+    def test_free_space_measures_separate_output_filesystems_and_credits_only_matching_device(self):
+        gib = 1024**3
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            private_dir = root / "private"
+            build_dir = root / "build"
+            unfinished = private_dir / "imported-disc/partial.bin"
+            unfinished.parent.mkdir(parents=True)
+            build_dir.mkdir()
+            unfinished.write_bytes(b"x")
+
+            devs = {root: 1, private_dir: 2, build_dir: 3, unfinished: 2}
+            real_stat = os.stat
+            real_lstat = os.lstat
+
+            def fake_stat(path, *args, **kwargs):
+                p = Path(path)
+                info = real_stat(path, *args, **kwargs)
+                if p in devs:
+                    return types.SimpleNamespace(st_dev=devs[p], st_mode=info.st_mode, st_size=info.st_size)
+                return info
+
+            def fake_lstat(path, *args, **kwargs):
+                p = Path(path)
+                info = real_lstat(path, *args, **kwargs)
+                if p == unfinished:
+                    return types.SimpleNamespace(st_dev=2, st_mode=info.st_mode, st_size=3 * gib)
+                return info
+
+            usages = {root: 1 * gib, private_dir: 20 * gib, build_dir: 20 * gib}
+
+            def fake_usage(path):
+                return types.SimpleNamespace(free=usages[Path(path)])
+
+            with patch("build_game.ROOT", root), \
+                    patch("build_game.hardlinks_work", return_value=True), \
+                    patch("build_game.os.stat", side_effect=fake_stat), \
+                    patch("build_game.os.lstat", side_effect=fake_lstat), \
+                    patch("build_game.shutil.disk_usage", side_effect=fake_usage):
+                # ROOT has only 1 GiB free, but separately mounted private/ and build/ each have 20 GiB.
+                check_free_space()
+                # Unfinished 3 GiB on private/ (dev 2) satisfies private/'s 4 GiB need (2 + 3 = 5 GiB)...
+                usages[private_dir] = 2 * gib
+                check_free_space()
+                # ...but is NOT credited to build/ (dev 3), which fails at 1 GiB < 2 GiB.
+                usages[build_dir] = 1 * gib
+                with self.assertRaisesRegex(ValueError, "1.0 GB free and about 2 GB"):
+                    check_free_space()
+
     def test_linux_build_stops_before_import_in_a_folder_the_shell_misreads(self):
         with patch("build_game.sys.platform", "linux"), patch("build_game.import_disc") as imported:
             for root in ("Downloads/DOA2U-0.1 (1).8-Alpha", "Downloads/DOA2U\nAlpha"):

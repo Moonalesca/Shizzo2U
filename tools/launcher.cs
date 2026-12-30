@@ -193,6 +193,18 @@ static class Game
         }
     }
 
+    // tools/launcher_settings_schema.json, shared by the three launchers; empty when missing or unreadable.
+    public static Dictionary<string, object> LoadSchema()
+    {
+        try
+        {
+            return new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
+                File.ReadAllText(Path.Combine(Root, "tools", "launcher_settings_schema.json"), Encoding.UTF8))
+                ?? new Dictionary<string, object>();
+        }
+        catch (Exception) { return new Dictionary<string, object>(); }
+    }
+
     public static int Int(Dictionary<string, object> s, string key, int fallback)
     {
         object v;
@@ -549,6 +561,12 @@ class LauncherForm : Form
     static readonly string[] DisplayModes = { "windowed", "borderless", "fullscreen" };
     static readonly int[] FpsValues = { 60, 120, 180, 240 };
     static readonly string[] Games = { "doa2u", "doa1u" };
+    // launcher.json's voiceChat and textChat, as recomp-runtime/pc_settings_store.cpp reads them.
+    static readonly string[] VoiceChats = { "muted", "on", "off" };
+    static readonly string[] TextChats = { "left", "stretch", "float", "off" };
+    // DOA1U has no PC SETTINGS page, so only DOA2U shows these.
+    const string PlayHint = "Frame Data, Hold Feedback, Life Bar, Input Delay, Netplay Stats, KO Replay and more: in-game SETTINGS > PC SETTINGS";
+    const string GameplayHint = "Training, HUD and online options are in-game: SETTINGS > PC SETTINGS";
     const int GamePage = 0, VideoPage = 1, AudioPage = 2, GameplayPage = 3, JukeboxPage = 4, UpdatePage = 5;
     const string DiscordUrl = "https://discord.gg/56TGGxZnE3";
     // The Discord mark in a 24-unit box: one outline of cubic Bezier segments, the eyes cut out below.
@@ -568,7 +586,7 @@ class LauncherForm : Form
     const int FooterY = H - 52, FooterH = 52, TaskBarH = 30, TaskBarY = FooterY - TaskBarH - 8;
     const int RowH = 32, RowGap = 2, GameRowH = 42, SectionH = 22, SectionGap = 8;
 
-    readonly Row gameRow, resolution, displayModeRow, msaa, smaa, sharpen, ao, lighting, screen, renderer, vrr, fps, surround, voiceSetting, intro, unlock, cpuCostumes, freeCamera, uiUpscale, mainMenu, swimsuits, startFavorite, dedication, stageSelect, textureDump, keyboardPort, chooseGame, updateRow, checkAtStart, advancedRow;
+    readonly Row gameRow, resolution, displayModeRow, msaa, smaa, sharpen, ao, lighting, screen, renderer, vrr, fps, surround, voiceSetting, voiceChat, textChat, intro, unlock, cpuCostumes, freeCamera, uiUpscale, mainMenu, swimsuits, startFavorite, dedication, stageSelect, textureDump, keyboardPort, chooseGame, updateRow, checkAtStart, advancedRow;
     readonly Page[] pages;
     // The menu cursor picks a page, the row cursor a visible row on it; focus is on that row, or on the nav rail when not inPage.
     int menu, row, scroll;
@@ -587,6 +605,8 @@ class LauncherForm : Form
     string importedDiscsSummary;
     int savedScreenIndex;
     string savedShape;
+    int savedVoiceChatIndex, savedTextChatIndex;
+    bool voiceChatEdited, textChatEdited;
     bool built, needsRebuild, discMissingDoa1u;
     bool updateBuild;
     Process build, detectProcess;
@@ -745,6 +765,118 @@ class LauncherForm : Form
         return new Row { Label = label, Info = info, Names = names, Index = second ? 1 : 0, Default = fallback, IsToggle = isToggle, Section = section, Advanced = advanced };
     }
 
+    static bool ChoiceMatches(Dictionary<string, object> choice, object expectedValue, Dictionary<string, object> expectedAlso)
+    {
+        object value;
+        if (!choice.TryGetValue("value", out value) || !Equals(value, expectedValue)) return false;
+        object rawAlso;
+        bool hasAlso = choice.TryGetValue("also", out rawAlso) && rawAlso != null;
+        if (expectedAlso == null)
+        {
+            if (!hasAlso) return true;
+            var empty = rawAlso as Dictionary<string, object>;
+            return empty != null && empty.Count == 0;
+        }
+        var also = rawAlso as Dictionary<string, object>;
+        if (also == null || also.Count != expectedAlso.Count) return false;
+        foreach (var kv in expectedAlso)
+        {
+            object actual;
+            if (!also.TryGetValue(kv.Key, out actual) || !Equals(actual, kv.Value)) return false;
+        }
+        return true;
+    }
+
+    static bool SchemaChoicesMatch(string key, Dictionary<string, object>[] choices)
+    {
+        object[] expectedValues;
+        switch (key)
+        {
+            case "game": expectedValues = Games.Cast<object>().ToArray(); break;
+            case "height": expectedValues = Heights.Cast<object>().ToArray(); break;
+            case "displayMode": expectedValues = DisplayModes.Cast<object>().ToArray(); break;
+            case "screen": expectedValues = Screens.Cast<object>().ToArray(); break;
+            case "fps": expectedValues = FpsValues.Cast<object>().ToArray(); break;
+            case "msaa": expectedValues = Samples.Cast<object>().ToArray(); break;
+            case "sharpen": expectedValues = Sharpens.Cast<object>().ToArray(); break;
+            case "lighting": expectedValues = new object[] { "original", "per-pixel" }; break;
+            case "vulkan": expectedValues = new object[] { false, true, true }; break;
+            case "hitVoiceVolume": expectedValues = new object[] { null, "quiet", "normal", "loud" }; break;
+            case "voiceChat": expectedValues = VoiceChats.Cast<object>().ToArray(); break;
+            case "textChat": expectedValues = TextChats.Cast<object>().ToArray(); break;
+            case "textureDump": expectedValues = Dumps.Cast<object>().ToArray(); break;
+            case "keyboardPort": expectedValues = new object[] { 0, 1, 2, 3 }; break;
+            case "menuCategories":
+            case "unlockAll":
+            case "dedicationCard":
+                expectedValues = new object[] { true, false }; break;
+            case "smaa":
+            case "ambientOcclusion":
+            case "uiUpscale":
+            case "vrr":
+            case "surround":
+            case "skipIntro":
+            case "randomCpuCostumes":
+            case "classicStageSelect":
+            case "freeCamera":
+            case "swimsuits":
+            case "swimsuit_start_favorite":
+            case "checkUpdates":
+                expectedValues = new object[] { false, true }; break;
+            default: return false;
+        }
+        if (choices.Length != expectedValues.Length) return false;
+        for (int i = 0; i < choices.Length; i++)
+        {
+            Dictionary<string, object> also = null;
+            if (key == "screen") also = new Dictionary<string, object> { { "widescreen", i != 0 } };
+            else if (key == "vulkan") also = new Dictionary<string, object> { { "d3d12", i == 2 } };
+            else if (key == "hitVoiceVolume") also = new Dictionary<string, object> { { "hitVoices", i != 0 } };
+            if (!ChoiceMatches(choices[i], expectedValues[i], also)) return false;
+        }
+        return true;
+    }
+
+    // Text and defaults from the shared schema; a missing or mismatched entry keeps the built-in ones.
+    static void ApplySchema(Dictionary<string, object> schema, string key, Row row, Dictionary<string, object> saved)
+    {
+        object value;
+        var entry = schema.TryGetValue(key, out value) ? value as Dictionary<string, object> : null;
+        if (entry == null) return;
+        if (row.Action != null)
+        {
+            if (entry.ContainsKey("choices")) return;
+            row.Label = Game.Str(entry, "label", row.Label);
+            row.Section = Game.Str(entry, "section", row.Section);
+            return;
+        }
+        if (row.Names == null) return;
+        Dictionary<string, object>[] choices = null;
+        if (entry.TryGetValue("choices", out value))
+        {
+            var list = value as System.Collections.IList;
+            if (list == null || list.Count != row.Names.Length) return;
+            choices = list.OfType<Dictionary<string, object>>().ToArray();
+            if (choices.Length != row.Names.Length || !SchemaChoicesMatch(key, choices)) return;
+        }
+        row.Label = Game.Str(entry, "label", row.Label);
+        row.Info = Game.Str(entry, "description", row.Info);
+        row.Section = Game.Str(entry, "section", row.Section);
+        if (choices == null) return;
+        row.Names = choices.Select((c, i) => {
+            string label = Game.Str(c, "label", "");
+            return string.IsNullOrWhiteSpace(label) ? row.Names[i] : label;
+        }).ToArray();
+        object fallback;
+        if (!entry.TryGetValue("default", out fallback) || fallback == null) return;
+        int index = Array.FindIndex(choices, c => c.ContainsKey("value") && Equals(c["value"], fallback));
+        if (index < 0) return;
+        row.Default = index;
+        var others = choices.Where(c => c.ContainsKey("also") && c["also"] is Dictionary<string, object>)
+            .SelectMany(c => ((Dictionary<string, object>)c["also"]).Keys);
+        if (!saved.ContainsKey(key) && !others.Any(saved.ContainsKey)) row.Index = index;
+    }
+
     public LauncherForm(string disc)
     {
         var settings = Game.LoadSettings();
@@ -785,6 +917,12 @@ class LauncherForm : Form
         voiceSetting = new Row { Label = "Hit Voices", Section = "DOA4 Hit Voices", Info = "Imported DOA4 hit grunts and KO voices in offline fights (import your DOA4 disc on the Game page)",
             Names = new[] { "Off", "Quiet", "Normal", "Loud" }, Default = 2,
             Index = HitVoicesIndex(settings) };
+        voiceChat = new Row { Label = "Voice Chat", Section = "Online Chat", Info = "Muted starts your mic muted (F7 unmutes); Off disables voice chat and the microphone",
+            Names = new[] { "Muted", "On", "Off" }, Default = 0,
+            Index = Math.Max(0, Array.IndexOf(VoiceChats, Game.Str(settings, "voiceChat", "muted"))) };
+        textChat = new Row { Label = "Text Chat", Info = "Where Live text chat shows: left corner, stretched or floating along the bottom, or off",
+            Names = new[] { "Left", "Stretch", "Float", "Off" }, Default = 0,
+            Index = Math.Max(0, Array.IndexOf(TextChats, Game.Str(settings, "textChat", "left"))) };
 
         intro = Choice("Intro Movies", "Skip jumps straight to the title screen at boot", new[] { "Play", "Skip" }, Game.Bool(settings, "skipIntro", false), 0, false, "Experience");
         mainMenu = Choice("Main Menu", "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row", new[] { "Grouped", "Original" }, !Game.Bool(settings, "menuCategories", true), 0);
@@ -819,10 +957,11 @@ class LauncherForm : Form
                 gameRow, chooseGame, importRow } },
             new Page { Name = "Video", HasDefaults = true, Info = "Display, frame rate, anti-aliasing, post-processing, and graphics backend settings",
                 Rows = new[] { resolution, displayModeRow, screen, fps, msaa, smaa, sharpen, ao, lighting, uiUpscale, advancedRow, renderer, vrr } },
-            new Page { Name = "Audio", HasDefaults = true, Info = "Surround output, DOA4 hit voice volume, and voice clip customization",
+            new Page { Name = "Audio", HasDefaults = true, Info = "Surround output, DOA4 hit voices, voice clips and online chat",
                 Rows = new[] { surround, voiceSetting,
-                    new Row { Label = "Voice Editor", Info = "Pick each fighter's hit and KO clips and tune how often they play", Action = "voice-editor" } } },
-            new Page { Name = "Gameplay", HasDefaults = true, Info = "Boot behavior, unlocks, costumes, swimsuits, free camera, texture dumping, and keyboard controls",
+                    new Row { Label = "Voice Editor", Info = "Pick each fighter's hit and KO clips and tune how often they play", Action = "voice-editor" },
+                    voiceChat, textChat } },
+            new Page { Name = "Gameplay", HasDefaults = true, Info = GameplayHint,
                 Rows = new[] { intro, mainMenu, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort,
                     new Row { Label = "Key Bindings", Info = "View and change the keyboard keys bound to each controller button", Action = "key-bindings" } } },
             new Page { Name = "Jukebox", Info = JukeboxStatus(), Rows = new[] {
@@ -833,6 +972,19 @@ class LauncherForm : Form
                 new Row { Label = "Restore Account", Info = "Makes a backup file your online account again; the current one is kept as live-identity.bin.bak", Action = "restore-account" },
                 new Row { Label = "Create Bug Report", Info = "Makes a ZIP of settings and recent logs to attach to an issue; it holds no account, saves or game files", Action = "bug-report" } } },
         };
+        var schema = Game.LoadSchema();
+        foreach (var pair in new Dictionary<string, Row> {
+            { "game", gameRow }, { "game_source", chooseGame }, { "height", resolution }, { "displayMode", displayModeRow }, { "screen", screen }, { "fps", fps },
+            { "msaa", msaa }, { "smaa", smaa }, { "sharpen", sharpen }, { "ambientOcclusion", ao }, { "lighting", lighting },
+            { "uiUpscale", uiUpscale }, { "vulkan", renderer }, { "vrr", vrr }, { "surround", surround },
+            { "hitVoiceVolume", voiceSetting }, { "voiceChat", voiceChat }, { "textChat", textChat },
+            { "skipIntro", intro }, { "menuCategories", mainMenu }, { "unlockAll", unlock },
+            { "randomCpuCostumes", cpuCostumes }, { "dedicationCard", dedication }, { "classicStageSelect", stageSelect },
+            { "freeCamera", freeCamera }, { "swimsuits", swimsuits }, { "swimsuit_start_favorite", startFavorite },
+            { "textureDump", textureDump }, { "keyboardPort", keyboardPort }, { "checkUpdates", checkAtStart } })
+            ApplySchema(schema, pair.Key, pair.Value, settings);
+        savedVoiceChatIndex = voiceChat.Index;
+        savedTextChatIndex = textChat.Index;
         RefreshGameState();
         row = built ? 0 : 2;
         // The exe's own icon, when the build embedded private\launcher-icon.ico, also marks the window and taskbar.
@@ -910,7 +1062,7 @@ class LauncherForm : Form
     bool IsRowVisibleForTitle(Row r)
     {
         if (!Doa1uSelected || r == null) return true;
-        if (r == displayModeRow || r == voiceSetting || r == intro || r == mainMenu || r == unlock || r == cpuCostumes
+        if (r == voiceSetting || r == intro || r == mainMenu || r == unlock || r == cpuCostumes
             || r == dedication || r == stageSelect || r == freeCamera || r == swimsuits || r == startFavorite
             || r == textureDump || r == importRow)
             return false;
@@ -922,11 +1074,13 @@ class LauncherForm : Form
         return pages[pageIndex].HasDefaults && pages[pageIndex].Rows.Any(r => IsRowVisibleForTitle(r) && r.Names != null);
     }
 
+    string RowInfo(Row r) { return r.Action == "play" && !Doa1uSelected ? PlayHint : r.Info; }
+
     string PageSubtitle(int pageIndex)
     {
         if (Doa1uSelected)
         {
-            if (pageIndex == AudioPage) return "Surround output";
+            if (pageIndex == AudioPage) return "Surround output and online chat";
             if (pageIndex == GameplayPage) return "Keyboard controls";
         }
         return pages[pageIndex].Info;
@@ -1072,10 +1226,15 @@ class LauncherForm : Form
         Invalidate();
     }
 
+    static int DecodeHitVoiceVolume(string volume, int fallback)
+    {
+        return volume == "quiet" ? 1 : volume == "normal" ? 2 : volume == "loud" ? 3 : fallback;
+    }
+
     static int HitVoicesIndex(Dictionary<string, object> settings)
     {
         string volume = Game.Str(settings, "hitVoiceVolume", "normal");
-        return !Game.Bool(settings, "hitVoices", true) ? 0 : volume == "quiet" ? 1 : volume == "loud" ? 3 : 2;
+        return !Game.Bool(settings, "hitVoices", true) ? 0 : DecodeHitVoiceVolume(volume, 2);
     }
 
     // The game can update shared settings while this window is open.
@@ -1121,6 +1280,15 @@ class LauncherForm : Form
         merged["classicStageSelect"] = stageSelect.Index == 1;
         merged["textureDump"] = Dumps[textureDump.Index];
         merged["keyboardPort"] = keyboardPort.Index;
+        // Keep newer in-game chat settings unless this launcher row was edited or missing on disk.
+        if (voiceChatEdited || voiceChat.Index != savedVoiceChatIndex || !merged.ContainsKey("voiceChat"))
+        {
+            merged["voiceChat"] = VoiceChats[voiceChat.Index];
+        }
+        if (textChatEdited || textChat.Index != savedTextChatIndex || !merged.ContainsKey("textChat"))
+        {
+            merged["textChat"] = TextChats[textChat.Index];
+        }
         merged["checkUpdates"] = checkAtStart.Index == 1;
         if (!string.IsNullOrEmpty(gameSource)) merged["game_source"] = gameSource;
         merged["hitVoices"] = voiceSetting.Index != 0;
@@ -1140,6 +1308,8 @@ class LauncherForm : Form
             Game.SaveSettings(merged);
             if (screen.Index != savedScreenIndex) savedShape = Game.ScreenShape(merged);
             savedScreenIndex = screen.Index;
+            if (voiceChatEdited || voiceChat.Index != savedVoiceChatIndex) { savedVoiceChatIndex = voiceChat.Index; voiceChatEdited = false; }
+            if (textChatEdited || textChat.Index != savedTextChatIndex) { savedTextChatIndex = textChat.Index; textChatEdited = false; }
             return true;
         }
         catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
@@ -1431,11 +1601,7 @@ class LauncherForm : Form
 
                     // Bottom-left hero status + compact current config summary.
                     string heroTitle = discMissingDoa1u ? "DOA1U Unavailable" : (built ? "Ready to Fight" : "Build Required");
-                    string configSummary = Doa1uSelected
-                        ? string.Format("{0}  \u00B7  {1}  \u00B7  {2}  \u00B7  {3}",
-                            resolution.Names[resolution.Index], screen.Names[screen.Index],
-                            renderer.Names[renderer.Index], surround.Names[surround.Index])
-                        : string.Format("{0}  \u00B7  {1}  \u00B7  {2}  \u00B7  {3}",
+                    string configSummary = string.Format("{0}  \u00B7  {1}  \u00B7  {2}  \u00B7  {3}",
                             resolution.Names[resolution.Index], displayModeRow.Names[displayModeRow.Index],
                             renderer.Names[renderer.Index], surround.Names[surround.Index]);
                     string heroSub = built ? configSummary
@@ -1565,7 +1731,10 @@ class LauncherForm : Form
                     float tw = 42, th = 22;
                     var track = new RectangleF(rr.Right - tw - 10, rr.Y + (rr.Height - th) / 2f, tw, th);
                     newSegRects[i] = new[] { track };
-                    g.DrawString(on ? "On" : "Off", metaFont, on ? goldBrush : mutedBrush, new RectangleF(track.X - 46, rr.Y, 38, rr.Height), far);
+                    string state = r.Names != null && r.Index >= 0 && r.Index < r.Names.Length ? r.Names[r.Index] : (on ? "On" : "Off");
+                    float maxStateW = Math.Max(38f, track.X - 8f - (rr.X + 226f));
+                    float stateW = Math.Min(maxStateW, Math.Max(38f, g.MeasureString(state, metaFont).Width + 4f));
+                    g.DrawString(state, metaFont, on ? goldBrush : mutedBrush, new RectangleF(track.X - stateW - 8f, rr.Y, stateW, rr.Height), far);
                     using (var tp = Pill(track.X, track.Y, track.Width, track.Height))
                     using (var tb = new SolidBrush(on ? gold : Rgb(255, 255, 255, 20)))
                     using (var tpen = new Pen(on ? gold : Rgb(255, 255, 255, 42)))
@@ -1676,7 +1845,7 @@ class LauncherForm : Form
             g.DrawLine(hairline, RailW + 1, FooterY, W, FooterY);
 
             int infoRow = hoverRow >= 0 && hoverRow < rows.Length ? hoverRow : row;
-            string info = notice ?? (inPage && infoRow >= 0 && infoRow < rows.Length ? rows[infoRow].Info : PageSubtitle(menu));
+            string info = notice ?? (inPage && infoRow >= 0 && infoRow < rows.Length ? RowInfo(rows[infoRow]) : PageSubtitle(menu));
             string hint = CanCancelTask
                 ? (gamepadMode
                     ? (playstationPad ? "L1/R1 Tab  \u00B7  D-Pad Adjust  \u00B7  Square Cancel" : "LB/RB Tab  \u00B7  D-Pad Adjust  \u00B7  X Cancel")
@@ -2158,8 +2327,9 @@ class LauncherForm : Form
                 {
                     if (!hitVoicesEditedDuringTask)
                     {
-                        string vol = Game.Str(latest, "hitVoiceVolume", "normal");
-                        voiceSetting.Index = vol == "quiet" ? 1 : vol == "loud" ? 3 : voiceSetting.Default;
+                        object rawVol;
+                        string vol = latest.TryGetValue("hitVoiceVolume", out rawVol) ? rawVol as string : null;
+                        voiceSetting.Index = DecodeHitVoiceVolume(vol, voiceSetting.Default);
                     }
                     else
                     {
@@ -2253,6 +2423,8 @@ class LauncherForm : Form
             {
                 each.Index = each.Default;
                 if (each == voiceSetting && build != null) hitVoicesEditedDuringTask = true;
+                if (each == voiceChat) voiceChatEdited = true;
+                if (each == textChat) textChatEdited = true;
             }
             RefreshGameState();
             resetArmedPage = -1;
@@ -2282,6 +2454,8 @@ class LauncherForm : Form
         {
             r.Index = Wrap(r.Index + delta, r.Names.Length);
             if (r == voiceSetting && build != null) hitVoicesEditedDuringTask = true;
+            if (r == voiceChat) voiceChatEdited = true;
+            if (r == textChat) textChatEdited = true;
             if (r == gameRow || r == renderer) RefreshGameState();
             return true;
         }
@@ -2799,6 +2973,8 @@ class LauncherForm : Form
         {
             r.Index = seg;
             if (r == voiceSetting && build != null) hitVoicesEditedDuringTask = true;
+            if (r == voiceChat) voiceChatEdited = true;
+            if (r == textChat) textChatEdited = true;
             if (r == gameRow || r == renderer) RefreshGameState();
         }
         else ChangeValue(1);

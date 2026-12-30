@@ -24,6 +24,12 @@ let dumps = ["off", "png", "dds"]
 let displayModes = ["windowed", "borderless", "fullscreen"]
 let fpsValues = [60, 120, 180, 240]
 let games = ["doa2u", "doa1u"]
+// launcher.json's voiceChat and textChat, as recomp-runtime/pc_settings_store.cpp reads them.
+let voiceChats = ["muted", "on", "off"]
+let textChats = ["left", "stretch", "float", "off"]
+// DOA1U has no PC SETTINGS page, so only DOA2U shows these.
+let playHint = "Frame Data, Hold Feedback, Life Bar, Input Delay, Netplay Stats, KO Replay and more: in-game SETTINGS > PC SETTINGS"
+let gameplayHint = "Training, HUD and online options are in-game: SETTINGS > PC SETTINGS"
 let doaxbvPathURL = root.appendingPathComponent("private/doaxbv-path.txt")
 
 // Merge into the current file on save. The game can update it while the launcher is open.
@@ -166,10 +172,12 @@ func boolSetting(_ key: String, _ fallback: Bool) -> Bool {
 func stringSetting(_ key: String, _ fallback: String) -> String {
     settings[key] as? String ?? fallback
 }
+func decodeHitVoiceVolume(_ volume: String?, fallback: Int) -> Int {
+    volume == "quiet" ? 1 : volume == "normal" ? 2 : volume == "loud" ? 3 : fallback
+}
 func hitVoicesIndex(_ saved: [String: Any]) -> Int {
     guard (saved["hitVoices"] as? NSNumber)?.boolValue ?? true else { return 0 }
-    let volume = saved["hitVoiceVolume"] as? String
-    return volume == "quiet" ? 1 : volume == "loud" ? 3 : 2
+    return decodeHitVoiceVolume(saved["hitVoiceVolume"] as? String, fallback: 2)
 }
 func screenSetting() -> String {
     settings["screen"] as? String ?? (boolSetting("widescreen", true) ? "16:9" : "4:3")
@@ -195,13 +203,82 @@ func rgb(_ r: Int, _ g: Int, _ b: Int, _ a: Int = 255) -> NSColor {
 }
 func font(_ name: String, _ size: CGFloat) -> NSFont { NSFont(name: name, size: size) ?? .boldSystemFont(ofSize: size) }
 
+// tools/launcher_settings_schema.json, shared by the three launchers; empty when missing or unreadable.
+let schema: [String: Any] = (try? Data(contentsOf: root.appendingPathComponent("tools/launcher_settings_schema.json")))
+    .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+
+enum SchemaValue {
+    case null, bool(Bool), int(Int), string(String)
+    func matches(_ raw: Any?) -> Bool {
+        guard let raw = raw else { return false }
+        switch self {
+        case .null:
+            return raw is NSNull
+        case .bool(let expected):
+            guard let num = raw as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() else { return false }
+            return num.boolValue == expected
+        case .int(let expected):
+            guard let num = raw as? NSNumber,
+                  CFGetTypeID(num) != CFBooleanGetTypeID(),
+                  !CFNumberIsFloatType(num) else { return false }
+            return num.intValue == expected
+        case .string(let expected):
+            return (raw as? String) == expected
+        }
+    }
+}
+
+func expectedSchemaChoices(_ key: String) -> [(SchemaValue, [String: SchemaValue])]? {
+    switch key {
+    case "game": return games.map { (.string($0), [:]) }
+    case "height": return heights.map { (.int($0), [:]) }
+    case "displayMode": return displayModes.map { (.string($0), [:]) }
+    case "screen": return screens.enumerated().map { (.string($0.element), ["widescreen": .bool($0.offset != 0)]) }
+    case "fps": return fpsValues.map { (.int($0), [:]) }
+    case "msaa": return samples.map { (.int($0), [:]) }
+    case "sharpen": return sharpens.map { (.string($0), [:]) }
+    case "lighting": return [(.string("original"), [:]), (.string("per-pixel"), [:])]
+    case "hitVoiceVolume": return [(.null, ["hitVoices": .bool(false)]), (.string("quiet"), ["hitVoices": .bool(true)]),
+                                   (.string("normal"), ["hitVoices": .bool(true)]), (.string("loud"), ["hitVoices": .bool(true)])]
+    case "voiceChat": return voiceChats.map { (.string($0), [:]) }
+    case "textChat": return textChats.map { (.string($0), [:]) }
+    case "textureDump": return dumps.map { (.string($0), [:]) }
+    case "keyboardPort": return (0...3).map { (.int($0), [:]) }
+    case "menuCategories", "unlockAll", "dedicationCard":
+        return [(.bool(true), [:]), (.bool(false), [:])]
+    case "smaa", "ambientOcclusion", "uiUpscale", "vrr", "surround", "skipIntro",
+         "randomCpuCostumes", "classicStageSelect", "freeCamera", "swimsuits",
+         "swimsuit_start_favorite", "checkUpdates":
+        return [(.bool(false), [:]), (.bool(true), [:])]
+    default: return nil
+    }
+}
+
+func schemaChoicesMatch(_ expected: [(SchemaValue, [String: SchemaValue])], _ choices: [[String: Any]]) -> Bool {
+    guard choices.count == expected.count else { return false }
+    for (choice, spec) in zip(choices, expected) {
+        guard spec.0.matches(choice["value"]) else { return false }
+        if spec.1.isEmpty {
+            if let rawAlso = choice["also"], !(rawAlso is NSNull) {
+                guard let also = rawAlso as? [String: Any], also.isEmpty else { return false }
+            }
+        } else {
+            guard let also = choice["also"] as? [String: Any], also.count == spec.1.count else { return false }
+            for (alsoKey, alsoExpected) in spec.1 {
+                guard alsoExpected.matches(also[alsoKey]) else { return false }
+            }
+        }
+    }
+    return true
+}
+
 // A setting with its choices, or an action row when action != nil.
 final class Row {
-    let label: String
+    var label: String
     var info: String
     var names: [String]
     var index: Int
-    let defaultIndex: Int
+    var defaultIndex: Int
     var section: String?
     var isToggle: Bool
     var action: (() -> Void)?
@@ -210,6 +287,42 @@ final class Row {
         self.label = label; self.info = info; self.names = names
         self.index = max(0, index); self.defaultIndex = max(0, defaultIndex)
         self.isToggle = isToggle; self.section = section
+    }
+    // Text and defaults from the shared schema; a missing or mismatched entry keeps the built-in ones.
+    func applySchema(_ key: String) {
+        guard let entry = schema[key] as? [String: Any] else { return }
+        if action != nil {
+            if entry["choices"] != nil { return }
+            label = entry["label"] as? String ?? label
+            section = entry["section"] as? String ?? section
+            return
+        }
+        var validatedChoices: [[String: Any]]?
+        var validatedSpec: [(SchemaValue, [String: SchemaValue])]?
+        if let rawChoices = entry["choices"] {
+            guard let choices = rawChoices as? [[String: Any]],
+                  choices.count == names.count,
+                  let expected = expectedSchemaChoices(key),
+                  schemaChoicesMatch(expected, choices) else { return }
+            validatedChoices = choices
+            validatedSpec = expected
+        }
+        label = entry["label"] as? String ?? label
+        info = entry["description"] as? String ?? info
+        section = entry["section"] as? String ?? section
+        guard let choices = validatedChoices, let expected = validatedSpec else { return }
+        let builtIn = names
+        names = choices.enumerated().map { idx, choice in
+            if let text = choice["label"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return text
+            }
+            return builtIn[idx]
+        }
+        guard let fallback = entry["default"], !(fallback is NSNull),
+              let found = expected.firstIndex(where: { $0.0.matches(fallback) }) else { return }
+        defaultIndex = found
+        let keys = [key] + expected.flatMap { Array($0.1.keys) }
+        if keys.allSatisfy({ settings[$0] == nil }) { index = found }
     }
 }
 
@@ -341,6 +454,11 @@ final class LauncherView: NSView {
     let hitVoices = Row("Hit Voices", "Imported DOA4 hit grunts and KO voices in offline fights (import your DOA4 disc on the Game page)",
                         ["Off", "Quiet", "Normal", "Loud"], hitVoicesIndex(settings), defaultIndex: 2,
                         section: "DOA4 Hit Voices")
+    let voiceChat = Row("Voice Chat", "Muted starts your mic muted (F7 unmutes); Off disables voice chat and the microphone",
+                        ["Muted", "On", "Off"], voiceChats.firstIndex(of: stringSetting("voiceChat", "muted")) ?? 0,
+                        section: "Online Chat")
+    let textChat = Row("Text Chat", "Where Live text chat shows: left corner, stretched or floating along the bottom, or off",
+                       ["Left", "Stretch", "Float", "Off"], textChats.firstIndex(of: stringSetting("textChat", "left")) ?? 0)
     let musicFolder = Row("Music Folder", "Open the user_music folder for your own MP3, WAV and FLAC songs; they appear in the Jukebox as USER",
                           ["Open"], 0, section: "Custom Music")
     let intro = Row("Intro Movies", "Skip jumps straight to the title screen at boot", ["Play", "Skip"],
@@ -390,9 +508,9 @@ final class LauncherView: NSView {
              rows: [playRow, gameRow, chooseGame, importDiscRow], hasDefaults: false),
         Page(name: "Video", info: "Display, frame rate, anti-aliasing, post-processing, and aspect ratio settings",
              rows: [resolution, displayMode, screen, fps, msaa, smaa, sharpen, ao, lighting, uiUpscale, vrr], hasDefaults: true),
-        Page(name: "Audio", info: "Surround output and DOA4 hit voice volume",
-             rows: [surround, hitVoices], hasDefaults: true),
-        Page(name: "Gameplay", info: "Boot behavior, unlocks, costumes, swimsuits, free camera, texture dumping, and keyboard port",
+        Page(name: "Audio", info: "Surround output, DOA4 hit voice volume and online chat",
+             rows: [surround, hitVoices, voiceChat, textChat], hasDefaults: true),
+        Page(name: "Gameplay", info: gameplayHint,
              rows: [intro, mainMenu, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort, keyBindingsRow], hasDefaults: true),
         Page(name: "Jukebox", info: jukeboxStatus(),
              rows: [musicFolder], hasDefaults: false),
@@ -426,9 +544,11 @@ final class LauncherView: NSView {
     var buildStart = Date()
     var stopDeadline = Date.distantPast
     var pending: String?
-    var updating = false, installing = false, planningOptional = false
+    var updating = false, installing = false, planningOptional = false, supportRunning = false
     var voiceReceiptBeforeBuild: String?
     var hitVoicesEditedDuringTask = false
+    var savedVoiceChatIndex = 0, savedTextChatIndex = 0
+    var voiceChatEdited = false, textChatEdited = false
     let voiceReceiptURL = root.appendingPathComponent("private/doa4-voice-all/.import-complete")
 
     func readVoiceReceiptStamp() -> String? {
@@ -494,7 +614,21 @@ final class LauncherView: NSView {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             NSWorkspace.shared.open(folder)
         }
-        showGame()
+        let schemaRows: [String: Row] = [
+            "game": gameRow, "game_source": chooseGame, "height": resolution, "displayMode": displayMode, "screen": screen, "fps": fps,
+            "msaa": msaa, "smaa": smaa, "sharpen": sharpen, "ambientOcclusion": ao, "lighting": lighting,
+            "uiUpscale": uiUpscale, "vrr": vrr, "surround": surround, "hitVoiceVolume": hitVoices,
+            "voiceChat": voiceChat, "textChat": textChat,
+            "skipIntro": intro, "menuCategories": mainMenu, "unlockAll": unlock, "randomCpuCostumes": cpuCostumes,
+            "dedicationCard": dedication, "classicStageSelect": stageSelect, "freeCamera": freeCamera,
+            "swimsuits": swimsuits, "swimsuit_start_favorite": startFavorite, "textureDump": textureDump,
+            "keyboardPort": keyboardPort, "checkUpdates": checkAtStart,
+        ]
+        for (key, schemaRow) in schemaRows { schemaRow.applySchema(key) }
+        savedVoiceChatIndex = voiceChat.index
+        savedTextChatIndex = textChat.index
+        refreshGameState()
+        row = built ? 0 : 2
         registerForDraggedTypes([.fileURL])
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
         padTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.pollGamepads() }
@@ -507,13 +641,13 @@ final class LauncherView: NSView {
         !(doa1uSelected && m == LauncherView.jukeboxPage)
     }
     // Settings only DOA2U honours (runner.cpp) stay hidden while DOA1U is selected.
-    lazy var doa2uOnlyRows: [Row] = [displayMode, hitVoices, intro, mainMenu, unlock, cpuCostumes, dedication,
+    lazy var doa2uOnlyRows: [Row] = [hitVoices, intro, mainMenu, unlock, cpuCostumes, dedication,
                                      stageSelect, freeCamera, swimsuits, startFavorite, textureDump, importDiscRow]
     func isRowVisible(_ r: Row) -> Bool {
         !doa1uSelected || !doa2uOnlyRows.contains { $0 === r }
     }
     func pageSubtitle(_ m: Int) -> String {
-        if doa1uSelected && m == LauncherView.audioPage { return "Surround output" }
+        if doa1uSelected && m == LauncherView.audioPage { return "Surround output and online chat" }
         if doa1uSelected && m == LauncherView.gameplayPage { return "Keyboard controls" }
         return pages[m].info
     }
@@ -528,7 +662,7 @@ final class LauncherView: NSView {
         clampScroll()
     }
     var rows: [Row] { pages[tab].rows.filter { isRowVisible($0) } }
-    var hasTaskBar: Bool { buildProcess != nil || installing || planningOptional }
+    var hasTaskBar: Bool { buildProcess != nil || installing || planningOptional || supportRunning }
     var canCancelTask: Bool { buildProcess != nil || planningOptional }
     var listStartY: CGFloat { tab == LauncherView.gamePage ? LauncherView.gameListTopY : LauncherView.listTopY }
     var listBottom: CGFloat { hasTaskBar ? LauncherView.taskBarY - 6 : LauncherView.footerY - 8 }
@@ -592,6 +726,13 @@ final class LauncherView: NSView {
             "textureDump": dumps[textureDump.index],
             "keyboardPort": keyboardPort.index,
         ]
+        // Keep newer in-game chat settings unless this launcher row was edited or missing on disk.
+        if voiceChatEdited || voiceChat.index != savedVoiceChatIndex || latest["voiceChat"] == nil {
+            chosen["voiceChat"] = voiceChats[voiceChat.index]
+        }
+        if textChatEdited || textChat.index != savedTextChatIndex || latest["textChat"] == nil {
+            chosen["textChat"] = textChats[textChat.index]
+        }
         // Keep both aspect keys from the game unless the launcher row changed.
         let resize = forPlay && screen.index == 3 && (latest["screen"] as? String) == screenSetting()
         let firstSave = latest["screen"] == nil && latest["widescreen"] == nil
@@ -610,8 +751,13 @@ final class LauncherView: NSView {
     func saveSettings() {
         guard var latest = readSettings() else { return }
         latest.merge(chosen(over: latest, forPlay: false)) { $1 }
-        try? FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONSerialization.data(withJSONObject: latest, options: [.prettyPrinted, .sortedKeys]).write(to: settingsURL, options: .atomic)
+        do {
+            try FileManager.default.createDirectory(at: settingsURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let data = try JSONSerialization.data(withJSONObject: latest, options: [.prettyPrinted, .sortedKeys])
+            try data.write(to: settingsURL, options: .atomic)
+            if voiceChatEdited || voiceChat.index != savedVoiceChatIndex { savedVoiceChatIndex = voiceChat.index; voiceChatEdited = false }
+            if textChatEdited || textChat.index != savedTextChatIndex { savedTextChatIndex = textChat.index; textChatEdited = false }
+        } catch {}
     }
 
     // Saves only Hit Voices Off over a fresh read, as an import may have turned it on; returns the error, if any.
@@ -659,7 +805,7 @@ final class LauncherView: NSView {
     }
 
     func chooseGameDisc() {
-        if buildProcess != nil || installing || planningOptional { notice = "Wait for the current task to finish"; return }
+        if hasTaskBar { notice = "Wait for the current task to finish"; return }
         if let path = chooseISO("Choose your Dead or Alive Ultimate Disc 2 image (.iso or .xiso)") { useGame(path) }
     }
 
@@ -702,8 +848,11 @@ final class LauncherView: NSView {
     // Runs a short tools/support_tools.py command and shows its last line, which success also gets.
     func runSupport(_ args: [String], success: ((String) -> Void)? = nil) {
         guard !hasTaskBar else { notice = "Wait for the current task to finish"; return }
+        supportRunning = true
+        needsDisplay = true
         runPythonHelper("tools/support_tools.py", args) { [weak self] status, text in
             guard let self = self else { return }
+            self.supportRunning = false
             let last = text.split(whereSeparator: \.isNewline).last.map(String.init)
             self.notice = last ?? "support_tools.py failed (exit \(status))"
             if status == 0, let last = last { success?(last) }
@@ -723,7 +872,7 @@ final class LauncherView: NSView {
     }
 
     func detectAndImportDisc(_ path: String, fallbackToBuild: Bool) {
-        guard buildProcess == nil, !planningOptional else { notice = "Wait for the current task to finish"; return }
+        guard buildProcess == nil, !planningOptional, !supportRunning else { notice = "Wait for the current task to finish"; return }
         guard !installing else { notice = "Wait for the update to finish"; return }
         optionalPlanToken += 1
         let token = optionalPlanToken
@@ -795,7 +944,7 @@ final class LauncherView: NSView {
     }
 
     func useGame(_ path: String) {
-        guard buildProcess == nil, !planningOptional else { notice = "Wait for the current task to finish"; return }
+        guard buildProcess == nil, !planningOptional, !supportRunning else { notice = "Wait for the current task to finish"; return }
         guard !installing else { notice = "Wait for the update to finish"; return }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory), !isDirectory.boolValue,
@@ -877,7 +1026,7 @@ final class LauncherView: NSView {
     }
 
     func startBuild() {
-        guard buildProcess == nil, !planningOptional else { return }
+        guard buildProcess == nil, !planningOptional, !supportRunning else { return }
         if installing { notice = "Wait for the update to finish"; return }
         if gameSource.isEmpty { notice = "Choose your Disc 2 ISO first"; return }
         let disc = gameSource
@@ -987,7 +1136,7 @@ final class LauncherView: NSView {
     }
 
     func startUpdateBuild() {
-        guard buildProcess == nil, !planningOptional, !installing else { return }
+        guard buildProcess == nil, !planningOptional, !installing, !supportRunning else { return }
         updateBuild = true
         startTask("/bin/bash", [root.appendingPathComponent("build_game.sh").path, "--update"], kind: .build)
         if buildProcess == nil {
@@ -1188,8 +1337,7 @@ final class LauncherView: NSView {
                     hitVoices.index == 0,
                     (latest["hitVoices"] as? Bool) == true {
                     if !hitVoicesEditedDuringTask {
-                        let vol = latest["hitVoiceVolume"] as? String ?? "normal"
-                        hitVoices.index = vol == "quiet" ? 1 : vol == "loud" ? 3 : hitVoices.defaultIndex
+                        hitVoices.index = decodeHitVoiceVolume(latest["hitVoiceVolume"] as? String, fallback: hitVoices.defaultIndex)
                     } else if let error = saveHitVoicesOff() {
                         saveError = error
                     }
@@ -1245,7 +1393,7 @@ final class LauncherView: NSView {
             if !quiet { notice = "Updates are for the release ZIP; this is a source checkout" }
             return
         }
-        if planningOptional {
+        if planningOptional || supportRunning {
             if !quiet { notice = "Wait for the current task to finish" }
             return
         }
@@ -1289,6 +1437,8 @@ final class LauncherView: NSView {
             for r in rows where r.action == nil {
                 r.index = r.defaultIndex
                 if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
+                if r === voiceChat { voiceChatEdited = true }
+                if r === textChat { textChatEdited = true }
             }
             resetArmedPage = -1
             notice = "Defaults restored on \(pages[tab].name)"
@@ -1305,6 +1455,8 @@ final class LauncherView: NSView {
         guard r.action == nil else { return false }
         r.index = wrapIndex(r.index + delta, r.names.count)
         if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
+        if r === voiceChat { voiceChatEdited = true }
+        if r === textChat { textChatEdited = true }
         if r === gameRow { refreshGameState() }
         return true
     }
@@ -1322,7 +1474,7 @@ final class LauncherView: NSView {
 
     func startGame() {
         if waitForInstall() { return }
-        if buildProcess != nil || planningOptional {
+        if buildProcess != nil || planningOptional || supportRunning {
             tab = LauncherView.gamePage; inPage = true; row = 2; scrollPx = 0
             notice = "Wait for the current task to finish"
             return
@@ -1348,7 +1500,7 @@ final class LauncherView: NSView {
 
     func pressPrimaryCta() {
         if waitForInstall() { return }
-        if buildProcess != nil || planningOptional { notice = "Wait for the current task to finish"; return }
+        if buildProcess != nil || planningOptional || supportRunning { notice = "Wait for the current task to finish"; return }
         if built { startGame(); return }
         tab = LauncherView.gamePage; inPage = true; row = 2; scrollPx = 0
         chooseGameDisc()
@@ -1576,6 +1728,8 @@ final class LauncherView: NSView {
             if seg >= 0 && seg < r.names.count {
                 r.index = seg
                 if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
+                if r === voiceChat { voiceChatEdited = true }
+                if r === textChat { textChatEdited = true }
                 if r === gameRow { refreshGameState() }
             }
             else { change(1) }
@@ -1687,13 +1841,13 @@ final class LauncherView: NSView {
         NSRect(x: 16, y: h - 118, width: railW - 32, height: 1).fill(using: .sourceOver)
         playRect = NSRect(x: 14, y: h - 104, width: railW - 28, height: 42)
         let building = buildProcess != nil || planningOptional
-        let canPlay = built && !needsRebuild && !building && !installing
-        let primaryGold = canPlay || ((!built || needsRebuild) && !building && !installing)
+        let canPlay = built && !needsRebuild && !building && !installing && !supportRunning
+        let primaryGold = canPlay || ((!built || needsRebuild) && !building && !installing && !supportRunning)
         let playPath = NSBezierPath(roundedRect: playRect, xRadius: 8, yRadius: 8)
         (primaryGold ? (hoverPlay ? goldHover : gold) : (hoverPlay ? rgb(255, 255, 255, 28) : rgb(255, 255, 255, 16))).setFill()
         playPath.fill()
         if !primaryGold { rgb(255, 255, 255, 36).setStroke(); playPath.lineWidth = 1; playPath.stroke() }
-        let ctaLabel = (buildProcess != nil && taskKind != .build) ? "Working..."
+        let ctaLabel = ((buildProcess != nil && taskKind != .build) || supportRunning) ? "Working..."
             : (building ? (updateBuild ? "Rebuilding..." : "Building...")
             : (needsRebuild ? "Rebuild" : (built ? "Play" : "Choose ISO")))
         text(ctaLabel, ctaFont, primaryGold ? darkInk : ink, playRect, .center)
@@ -1731,9 +1885,7 @@ final class LauncherView: NSView {
             text("DEAD OR ALIVE", logoFont, chrome, NSRect(x: hero.minX, y: hero.minY + 28, width: logoRight - hero.minX - two - 6, height: 36), .right, shadow: true, oblique: 0.2)
             text("ULTIMATE", ultimateFont, chrome, NSRect(x: hero.minX, y: hero.minY + 66, width: logoRight - hero.minX - 4, height: 24), .right, shadow: true)
             let heroTitle = discMissingDoa1u ? "DOA1U Unavailable" : (built ? "Ready to Fight" : "Build Required")
-            let summary = doa1uSelected
-                ? "\(resolution.names[resolution.index])  \u{00B7}  \(screen.names[screen.index])  \u{00B7}  \(surround.names[surround.index])"
-                : "\(resolution.names[resolution.index])  \u{00B7}  \(displayMode.names[displayMode.index])  \u{00B7}  \(screen.names[screen.index])  \u{00B7}  \(surround.names[surround.index])"
+            let summary = "\(resolution.names[resolution.index])  \u{00B7}  \(displayMode.names[displayMode.index])  \u{00B7}  \(screen.names[screen.index])  \u{00B7}  \(surround.names[surround.index])"
             let heroSub = built ? summary
                 : discMissingDoa1u ? "No Doa1.xbe found on the imported disc"
                 : doa1uSelected ? "DOA1 Ultimate is not built yet. Choose or drop your Disc 2 ISO"
@@ -1820,7 +1972,10 @@ final class LauncherView: NSView {
                 let on = r.index == 1
                 let track = NSRect(x: rr.maxX - 52, y: rr.minY + (rr.height - 22) / 2, width: 42, height: 22)
                 segRects[i] = [track]
-                text(on ? "On" : "Off", metaFont, on ? gold : muted, NSRect(x: track.minX - 46, y: rr.minY, width: 38, height: rr.height), .right)
+                let state = r.names.indices.contains(r.index) ? r.names[r.index] : (on ? "On" : "Off")
+                let maxStateW = max(38, track.minX - 8 - (rr.minX + 226))
+                let stateW = min(maxStateW, max(38, width(state, metaFont) + 4))
+                text(state, metaFont, on ? gold : muted, NSRect(x: track.minX - stateW - 8, y: rr.minY, width: stateW, height: rr.height), .right)
                 let tp = NSBezierPath(roundedRect: track, xRadius: 11, yRadius: 11)
                 (on ? gold : rgb(255, 255, 255, 20)).setFill(); tp.fill()
                 (on ? gold : rgb(255, 255, 255, 42)).setStroke(); tp.lineWidth = 1; tp.stroke()
@@ -1893,7 +2048,8 @@ final class LauncherView: NSView {
         NSRect(x: railW + 1, y: footerY, width: w - railW - 1, height: 1).fill(using: .sourceOver)
 
         let infoRow = hoverRow >= 0 && hoverRow < rows.count ? hoverRow : row
-        let info = notice ?? (inPage && infoRow >= 0 && infoRow < rows.count ? rows[infoRow].info : pageSubtitle(tab))
+        let info = notice ?? (inPage && infoRow >= 0 && infoRow < rows.count
+            ? (rows[infoRow] === playRow && !doa1uSelected ? playHint : rows[infoRow].info) : pageSubtitle(tab))
         let hint = canCancelTask
             ? (gamepadMode
                 ? (playstationPad ? "L1/R1 Tab  \u{00B7}  D-Pad Adjust  \u{00B7}  Square Cancel" : "LB/RB Tab  \u{00B7}  D-Pad Adjust  \u{00B7}  X Cancel")
@@ -2580,6 +2736,20 @@ final class Launcher: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
 let app = NSApplication.shared
 app.setActivationPolicy(.regular)
+// run_game.py shows a failed game here: the launcher has exited by the time the game runs.
+if CommandLine.arguments.count > 1 && CommandLine.arguments[1] == "--error-dialog" {
+    guard CommandLine.arguments.count == 4 else {
+        FileHandle.standardError.write("launcher: --error-dialog needs a title and message\n".data(using: .utf8)!)
+        exit(2)
+    }
+    let alert = NSAlert()
+    alert.alertStyle = .critical
+    alert.messageText = CommandLine.arguments[2]
+    alert.informativeText = CommandLine.arguments[3]
+    app.activate(ignoringOtherApps: true)
+    alert.runModal()
+    exit(0)
+}
 let launcher = Launcher()
 app.delegate = launcher
 app.run()

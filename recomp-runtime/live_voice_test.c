@@ -242,6 +242,11 @@ static void check_xhv(void)
     put32(0x00f24cbcu, 1u);
     pump_frames(1u);
     check("xhv: no preview takes over the game's", !recomp_live_voice_preview_active());
+    recomp_live_voice_set_volume(0u);
+    check("xhv: volume gain still updates for native XHV output", recomp_live_voice_gain() == 0.0f);
+    recomp_live_voice_set_volume(150u);
+    check("xhv: volume gain reports 150%", recomp_live_voice_gain() > 1.49f && recomp_live_voice_gain() < 1.51f);
+    recomp_live_voice_set_volume(100u);
 }
 
 /* PC SETTINGS' Voice Chat Volume, without RECOMP_VOICE_VOLUME: the preview of

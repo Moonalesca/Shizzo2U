@@ -136,6 +136,11 @@ void recomp_live_voice_set_volume(unsigned percent)
     voice.gain = volume_gain();
 }
 
+float recomp_live_voice_gain(void)
+{
+    return volume_gain();
+}
+
 static bool voice_init(void)
 {
     if (voice.initialized) return voice.enabled;

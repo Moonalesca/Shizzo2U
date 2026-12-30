@@ -225,15 +225,16 @@ static bool run_command(const char *line, uint64_t now_ms)
     return true;
 }
 
-bool recomp_live_chat_submit(const char *text, uint64_t now_ms)
+RecompLiveChatSubmitResult recomp_live_chat_submit_ex(const char *text, uint64_t now_ms)
 {
     char clean[RECOMP_LIVE_CHAT_TEXT_MAX + 1];
-    if (sanitize_line(text, clean) == 0u || run_command(clean, now_ms)) return false;
+    if (sanitize_line(text, clean) == 0u) return RECOMP_LIVE_CHAT_NOT_SENT;
+    if (run_command(clean, now_ms)) return RECOMP_LIVE_CHAT_HANDLED_LOCAL;
     if (recomp_netplay_chat_banned(clean)) {
         lock();
         if (chat.active) push_message_locked(0u, "CHAT", "Message blocked by chat filter.", now_ms);
         unlock();
-        return false;
+        return RECOMP_LIVE_CHAT_NOT_SENT;
     }
     uint8_t kid[8];
     RecompLiveChatSender sender = NULL;
@@ -245,7 +246,12 @@ bool recomp_live_chat_submit(const char *text, uint64_t now_ms)
         can_send = true;
     }
     unlock();
-    return can_send && sender(kid, clean);
+    return can_send && sender(kid, clean) ? RECOMP_LIVE_CHAT_SENT : RECOMP_LIVE_CHAT_NOT_SENT;
+}
+
+bool recomp_live_chat_submit(const char *text, uint64_t now_ms)
+{
+    return recomp_live_chat_submit_ex(text, now_ms) == RECOMP_LIVE_CHAT_SENT;
 }
 
 void recomp_live_chat_tick(uint64_t now_ms, bool key_t_down, bool key_f8_down)

@@ -44,6 +44,9 @@ void recomp_live_voice_pump(uint64_t now_ms);
 void recomp_live_voice_reset(void);
 bool recomp_live_voice_preview_active(void);
 void recomp_live_voice_set_volume(unsigned percent);
+/* Effective voice-chat gain (0.0..2.0, default 1.0): RECOMP_VOICE_VOLUME when
+   set, else PC SETTINGS' Voice Chat Volume. Shared by Opus and native XHV. */
+float recomp_live_voice_gain(void);
 /* Whether everyone at this virtual address is silenced, someone by this PC's
    mute list: the transport then drops the game's own voice from it too. */
 bool recomp_live_voice_muted_from(uint32_t ina);
