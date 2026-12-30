@@ -322,7 +322,10 @@ Every woman DOA2U shares with _Dead or Alive Xtreme Beach Volleyball_ (Kasumi,
 Tina, Helena, Lei Fang, Ayane and Hitomi, plus Christie when present) can wear
 all 328 DOAXBV swimsuits (including every character-exclusive suit refitted
 onto her own body), built on the fly from your own DOAXBV Xbox
-disc (an `.iso` or its extracted `datahdd.afs` / `datadvd.afs`). Each keeps
+disc (an `.iso` or its extracted `datahdd.afs` / `datadvd.afs`). Swimsuits from
+your own _Dead or Alive Xtreme 2_ (Xbox 360) disc can be imported for all seven
+fighters as well (with every exclusive suit refitted onto each fighter's body)
+and appear in their own **DOAX2** browser group. Each keeps
 DOA2U's animated head, face and hair physics; Tina, Lei Fang and Christie keep
 its live animated hands, while Kasumi, Helena, Ayane and Hitomi use the suit's
 own morph-driven bare hands so stock gloves, hand armor and wrist bands do not
@@ -335,8 +338,10 @@ show.
   without the DOAXBV suits. On the **DOAXBV** row, press **A** again to
   confirm, **X** to reopen the list, **Y** for a random suit or **LT / RT**
   for another of Kasumi's or Lei Fang's hairstyles.
-- **Online.** **L3** on Character Select or in the fight dresses your own
-  fighter. Everyone in the room with a DOAXBV disc sees it.
+- **Online.** **L3** on Character Select dresses your own fighter (disabled for
+  active fighters during online fights so an accidental stick click cannot
+  interrupt a match). Everyone in the room with a DOAXBV disc sees DOAXBV suits,
+  and everyone with an imported DOAX2 pack sees DOAX2 suits.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
   netplay and SyncTest, on Direct3D 11 and SDL_GPU.
@@ -347,7 +352,7 @@ show.
   Camera, **D-Pad Left** selects the next fighter and **LB + D-Pad Left/Right**
   browses that selected fighter's suit.
 - **Setup.** **Game > Import Disc** in the Windows, macOS, and Linux
-  launchers (also imports DOA3/DOA4/DOAXBV/Dimensions soundtracks, costumes,
+  launchers (also imports DOA3/DOA4/DOAXBV/Dimensions soundtracks, costumes, DOAX2 swimsuits,
   Christie, DOA4 hit voices, and the PlayStation costumes below); or put a DOAXBV ISO in
   `private/` or its path in `private/doaxbv-path.txt`. `--swimsuits` /
   `--no-swimsuits` on `tools/run_game.py`; `swimsuits` and
@@ -570,8 +575,9 @@ update rebuilds from `private/play-disc` automatically). After setup,
 saved `private/launcher.json` settings.
 
 - **All platforms:** **Game** (Start Game, Title, Disc 2 ISO, Import Disc; choosing or
-  dropping Disc 2 starts the build, and choosing or dropping a DOA3, DOA4,
-  DOAXBV, or Dimensions disc imports its soundtrack and supported extras), **Video**
+  dropping Disc 2 starts the build, choosing or dropping a DOA3, DOA4, DOAXBV,
+  or Dimensions disc imports its soundtrack and supported extras, and choosing
+  or dropping a DOAX2 disc imports its swimsuits), **Video**
   (Resolution, Display Mode, Aspect Ratio, Frame Rate, MSAA, SMAA, Sharpening,
   Ambient Occlusion, Lighting, UI Upscaling, VRR), **Audio** (Output, Hit Voices,
   Voice Chat, Text Chat), **Gameplay**
@@ -633,7 +639,7 @@ profile).
 | | Remember Picks | Off, On | Immediately offline (after DOA ONLINE if online) |
 | | Stage Select | Wide Hero, Original | Immediately |
 | | Versus CPU | Options, Level 1–Level 8 | Immediately offline (after DOA ONLINE if online) |
-| | Costumes & Christie | Import Disc: pick your DOA3 or DOA4 disc image (Christie needs a Japanese or European DOA3 disc) | Next launch, which imports them first |
+| | Costumes & Christie | Import Disc: pick your DOA3, DOA4 or DOAX2 disc image (Christie needs a Japanese or European DOA3 disc) | Next launch, which imports them first |
 | **HUD** | Life Bar | Default, 16 colours, Custom | Immediately |
 | | Fight HUD | Original, Damage, Stun Meter, Both | Immediately |
 | | Netplay Stats | Off, On | Immediately |
@@ -714,6 +720,7 @@ python tools/import_doa3_costumes.py --doa3 <DOA3 ISO or folder>
 python tools/import_doa4_costumes.py <DOA4 ISO or folder>
 python tools/import_doa2_costumes.py <DOA2: Hardcore ISO>
 python tools/import_doa1ps1_costumes.py <PlayStation Dead or Alive .cue>
+python tools/import_doax2_swimsuits.py <DOAX2 ISO or folder>
 ```
 
 Run any of these with `--help` for more options. If you have an older flat

@@ -19,7 +19,7 @@ from package_test import build_launchers
 from run_game import (dialog_commands, doaxbv_disc, failure_message, open_launcher, prepare_disc, rebuild_after_update,
                       run, runner_path, saved_settings, seed_hdd_cache, settings_env, show_error, start_update_check,
                       suit_pack, swimsuit_env, swimsuits_enabled, sync_pending_doa3_costumes, sync_pending_doa4_extras,
-                      wants_dialog)
+                      sync_pending_doax2_swimsuits, wants_dialog)
 
 
 def runner(code, output=()):
@@ -801,6 +801,13 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     self.assertEqual(swimsuit_env(), expected)
                     (root / "private/launcher.json").write_text(json.dumps({"swimsuit_start_favorite": True}))
                     self.assertEqual(swimsuit_env(), {**expected, "RECOMP_COSTUME_START_FAVORITE": "1"})
+                    (root / "private/launcher.json").unlink()
+                    doax2 = root / "private/doax2-suits.pack"
+                    doax2.touch()
+                    self.assertEqual(swimsuit_env(), {**expected, "RECOMP_DOAX2_PACK": str(doax2)})
+                with patch("run_game.ROOT", root), patch("run_game.doaxbv_disc", return_value=None):
+                    self.assertEqual(swimsuit_env(), {"RECOMP_DOAX2_PACK": str(doax2)})
+                    doax2.unlink()
                 os.environ["RECOMP_COSTUME_PACK"] = "custom.pack"
                 with patch("run_game.ROOT", root), patch("run_game.doaxbv_disc", return_value=Path("xbv.iso")), \
                         patch("run_game.suit_pack") as unpack:
@@ -819,7 +826,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 self.assertTrue(swimsuits_enabled())
 
     def test_settings_env_applies_swimsuits_by_override_then_saved_choice(self):
-        suits = {"RECOMP_DOAXBV_DISC": "xbv.iso", "RECOMP_COSTUME_PACK": "pack"}
+        suits = {"RECOMP_DOAXBV_DISC": "xbv.iso", "RECOMP_COSTUME_PACK": "pack", "RECOMP_DOAX2_PACK": "doax2"}
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "private").mkdir()
@@ -845,11 +852,11 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 self.assertEqual(settings_env({"X": "1"}, {}, True, True), {"X": "1", **suits})
                 self.assertEqual(
                     settings_env({"RECOMP_COSTUME_PACK": "custom.pack"}, {}, True, True),
-                    {"RECOMP_DOAXBV_DISC": "xbv.iso", "RECOMP_COSTUME_PACK": "custom.pack"},
+                    {**suits, "RECOMP_COSTUME_PACK": "custom.pack"},
                 )
                 self.assertEqual(
                     settings_env({"RECOMP_DOAXBV_DISC": "custom.iso"}, {}, True, True),
-                    {"RECOMP_DOAXBV_DISC": "custom.iso", "RECOMP_COSTUME_PACK": "pack"},
+                    {**suits, "RECOMP_DOAXBV_DISC": "custom.iso"},
                 )
 
     def test_settings_env_turns_added_costumes_and_christie_off(self):
@@ -1258,6 +1265,55 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 # So does a success.
                 optional_discs._note_doa4_import(root, "costumes", other, 0)
                 self.assertEqual(start()[0], ["import_doa4_costumes"])
+
+    def test_sync_pending_doax2_swimsuits_refreshes_outdated_pack(self):
+        import optional_discs
+        from test_optional_discs import make_doax2_pack, make_xdvdfs
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "tools").mkdir(parents=True)
+            (root / "tools" / "import_doax2_swimsuits.py").write_text("# stub\n", encoding="utf-8")
+            pack = root / optional_discs.DOAX2_PACK
+            pack.parent.mkdir(parents=True, exist_ok=True)
+            pack.write_bytes(make_doax2_pack(girls=5))  # older 5-girl pack
+
+            # Without a remembered disc, warn and keep the older pack intact.
+            with patch("run_game.ROOT", root), patch("run_game.subprocess.call") as call, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                sync_pending_doax2_swimsuits()
+            call.assert_not_called()
+            self.assertIn("older import", err.getvalue())
+
+            # With a remembered disc, a terminal failure is not retried on every boot,
+            # while retryable exits stay pending and an explicit retry clears the failure.
+            disc = root / "xtreme2.iso"
+            make_xdvdfs(disc, {name: b"AFS\0" for name in ("chr.afs", "werone.afs", "wertwo.afs")})
+            optional_discs.remember_discs(root, {"doax2": disc})
+
+            with patch("run_game.ROOT", root), patch("game_process.game_running", return_value=False), \
+                    patch("optional_discs.time.sleep"), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                with patch("run_game.subprocess.call", return_value=optional_discs.RUNNING_EXIT) as call:
+                    sync_pending_doax2_swimsuits()
+                    sync_pending_doax2_swimsuits()
+                self.assertEqual(call.call_count, 2)
+
+                with patch("run_game.subprocess.call", return_value=1) as call:
+                    sync_pending_doax2_swimsuits()
+                    sync_pending_doax2_swimsuits()
+                self.assertEqual(call.call_count, 1)
+
+                optional_discs.retry_doax2_swimsuits(root)
+
+                def fake_import(cmd):
+                    self.assertEqual(Path(cmd[1]).name, "import_doax2_swimsuits.py")
+                    pack.write_bytes(make_doax2_pack(girls=7))
+                    return 0
+
+                with patch("run_game.subprocess.call", side_effect=fake_import) as call:
+                    sync_pending_doax2_swimsuits()
+                    sync_pending_doax2_swimsuits()
+                self.assertEqual(call.call_count, 1)
 
     @contextlib.contextmanager
     def play_root(self):

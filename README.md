@@ -47,8 +47,8 @@ at 60 fps, but at up to 4K, in widescreen, and with a few extras.
 - **Everything unlocked** from the start, or earn it yourself if you prefer.
 - **Playable Christie**, imported from your own Japanese or European DOA3 disc.
 - **Imported costumes** from DOA1, DOA1 Ultimate, DOA2: Hardcore, DOA3 and
-  DOA4, plus **DOAXBV swimsuits**, all built from your own discs. See
-  [DOAXBV swimsuits](docs/doaxbv-swimsuits.md).
+  DOA4, plus **DOAXBV and Xtreme 2 swimsuits**, all built from your own discs.
+  See [DOAXBV swimsuits](docs/doaxbv-swimsuits.md).
 - **Jukebox** with the game's music, plus the soundtracks of the series' third and
   fourth games from your own discs, and the option to swap any track in the game.
 - **Hit voices** from your own copy of the series' fourth game, since this

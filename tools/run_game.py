@@ -223,16 +223,19 @@ def suit_pack():
 
 def swimsuit_env():
     """Variables for the swimsuit switch: every DOA2U woman can wear her DOAXBV
-    swimsuits, built from the player's own DOAXBV disc."""
+    swimsuits, built from the player's own DOAXBV disc, and the DOAX2 ones
+    tools/import_doax2_swimsuits.py converted."""
+    env = {}
     disc = doaxbv_disc()
-    if disc is None:
-        return {}
-    named_pack = os.environ.get("RECOMP_COSTUME_PACK")
-    pack = Path(named_pack) if named_pack else suit_pack()
-    if pack is None:
-        return {}
-    env = {"RECOMP_DOAXBV_DISC": str(disc), "RECOMP_COSTUME_PACK": str(pack)}
-    if _launcher_json().get("swimsuit_start_favorite"):
+    if disc is not None:
+        named_pack = os.environ.get("RECOMP_COSTUME_PACK")
+        pack = Path(named_pack) if named_pack else suit_pack()
+        if pack is not None:
+            env = {"RECOMP_DOAXBV_DISC": str(disc), "RECOMP_COSTUME_PACK": str(pack)}
+    doax2 = ROOT / "private" / "doax2-suits.pack"
+    if doax2.is_file():
+        env["RECOMP_DOAX2_PACK"] = str(doax2)
+    if env and _launcher_json().get("swimsuit_start_favorite"):
         env["RECOMP_COSTUME_START_FAVORITE"] = "1"
     return env
 
@@ -274,12 +277,12 @@ def settings_env(env, cli, saved, swimsuits=None):
             env[name] = "0"
     use_swimsuits = swimsuits if swimsuits is not None else (saved and swimsuits_enabled())
     if swimsuits is False or (saved and not use_swimsuits):
-        for key in ("RECOMP_DOAXBV_DISC", "RECOMP_COSTUME_PACK", "RECOMP_COSTUME_START_FAVORITE"):
+        for key in ("RECOMP_DOAXBV_DISC", "RECOMP_COSTUME_PACK", "RECOMP_DOAX2_PACK", "RECOMP_COSTUME_START_FAVORITE"):
             env.pop(key, None)
     elif use_swimsuits:
         env.pop("RECOMP_COSTUME_START_FAVORITE", None)
         for key, value in swimsuit_env().items():
-            if key in ("RECOMP_DOAXBV_DISC", "RECOMP_COSTUME_PACK") and env.get(key):
+            if key in ("RECOMP_DOAXBV_DISC", "RECOMP_COSTUME_PACK", "RECOMP_DOAX2_PACK") and env.get(key):
                 continue
             env[key] = value
     return env
@@ -438,6 +441,30 @@ def _doa4_import_pending(key, label, saved):
     print(f"{label} skipped: the last import from {saved.name} failed. To try again, choose your DOA4 disc "
           "with Import Disc in the launcher or the game's Jukebox.", file=sys.stderr, flush=True)
     return False
+
+
+def sync_pending_doax2_swimsuits():
+    """Refresh an outdated DOAX2 swimsuit pack from a remembered DOAX2 disc before boot."""
+    if optional_discs._has_doax2_swimsuits(ROOT):
+        return
+    saved = optional_discs.remembered_discs(ROOT, needed=("doax2",)).get("doax2")
+    if saved is None:
+        if (ROOT / optional_discs.DOAX2_PACK).is_file():
+            print("DOAX2 swimsuit pack is from an older import; re-import your DOAX2 disc to include all seven "
+                  "fighters and every exclusive suit.", file=sys.stderr, flush=True)
+        return
+    if optional_discs.doax2_swimsuits_failed(ROOT, saved):
+        return
+    if not _can_write_pending_mods("DOAX2 swimsuits"):
+        return
+    print(f"Importing DOAX2 swimsuits from {saved.name}...", flush=True)
+    try:
+        code = optional_discs._import_doax2_swimsuits(ROOT, saved, subprocess.call)
+    except OSError as error:
+        print(f"DOAX2 swimsuits skipped: {error}", file=sys.stderr, flush=True)
+        return
+    if code:
+        print(f"DOAX2 swimsuits import exited with {code}; the game still plays.", file=sys.stderr, flush=True)
 
 
 def sync_pending_doa4_extras(disc):
@@ -746,6 +773,7 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
                                 optional_discs.import_queued_extras(ROOT)
                                 sync_pending_doa3_costumes(disc)
                                 sync_pending_doa4_extras(disc)
+                                sync_pending_doax2_swimsuits()
                         lock_error = lock_error or _take_install_lock(launch_lock)
                         if lock_error is not None:
                             import game_process

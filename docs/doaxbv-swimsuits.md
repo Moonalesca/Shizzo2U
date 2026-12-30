@@ -21,6 +21,9 @@ at load time every girl's character-exclusive swimsuits are refitted onto every
 other supported fighter's body so all 328 DOAXBV swimsuits are available to each
 fighter.
 
+Swimsuits from _Dead or Alive Xtreme 2_ (Xbox 360) can be added too, with or
+without a DOAXBV disc: see [DOAX2 swimsuits](#doax2-swimsuits).
+
 ## Getting the swimsuits
 
 You need DOA2U built and playing, and your own _Dead or Alive Xtreme Beach
@@ -55,6 +58,27 @@ disc the game is unchanged. If nothing happens on L3, the game log in
 `private/play-logs/` should show a `recomp costume inject: DOAXBV disc ...`
 line; "not usable" or "unset" there means the disc was not found.
 
+### DOAX2 swimsuits
+
+Choose or drop your DOAX2 `.iso` on **Game** > **Import Disc** in the launcher.
+In the game, **PC SETTINGS** > **Gameplay** > **Costumes & Christie** adds it at
+the next start. The import takes a minute or two and writes
+`private/doax2-suits.pack` (about 220 MB); the game no longer needs the disc
+after that. From a terminal:
+
+```
+python tools/import_doax2_swimsuits.py <DOAX2 ISO or folder>
+```
+
+Every DOA2U woman (Kasumi, Ayane, Hitomi, Lei Fang, Helena, Tina and Christie)
+gets her own DOAX2 suits, each other's, Lisa's and Kokoro's, in every colour on
+the disc. Character-exclusive DOAX2 suits are refitted onto every other
+fighter's body at load time, so all seven fighters share the full DOAX2 catalog.
+They share the **DOAXBV** row, with a **DOAX2** group of their own in the
+browser, and everything below works the same for them. One see-through style is
+left out. Suits are named by the disc's own code, their colour's number and
+their owner, such as _SP-E 1 Tina (DOAX2)_.
+
 The launcher saves two choices in `private/launcher.json`:
 
 | Key | Default | Effect |
@@ -68,7 +92,7 @@ Press **Down** from the last unlocked costume or **Up** from the first
 to open the costume browser: pages of 12 small pictures, one group at a time.
 The groups are **Favorites**, **DOA2U**, **DOA1/DOA1U**, **DOA2 Hardcore**,
 **DOA3**, **DOA4**, **Other**, then the swimsuits by the DOAXBV character who owns them
-(**Kasumi's suits** and so on). Groups with nothing in them are skipped. The
+(**Kasumi's suits** and so on) and **DOAX2**. Groups with nothing in them are skipped. The
 first visit starts on the fighter's first favorite, or the first suit if there
 are no favorites. Later visits start on the last suit confirmed for that
 fighter and side during this session.
@@ -153,13 +177,17 @@ sessions.
 
 ### Online
 
-On DOA ONLINE, **L3** opens the same menu on Character Select and in the fight,
-and **LB / LT**, **RB / RT** or **1** dress your own fighter, whichever side you
-are on. She keeps the suit for the next fights until you leave DOA ONLINE.
+On DOA ONLINE, **L3** opens the same menu on Character Select, and **LB / LT**,
+**RB / RT** or **1** dress your own fighter, whichever side you are on. For the
+active fighters, **L3** is disabled during online fights (and closes
+automatically when a fight starts) so an accidental stick click cannot interrupt
+a match; spectators can still open it read-only. She keeps the suit for the next
+fights until you leave DOA ONLINE.
 
 Everyone in the room who has a DOAXBV disc set sees it, spectators too: the
 games tell each other which suit is worn, never its files, and each draws it
-from its own disc. A player without a disc sees the costume under it.
+from its own disc. A player without a disc sees the costume under it. The same
+goes for DOAX2 suits and an imported DOAX2 disc.
 DOA TV viewers do not see the fighters' suits.
 
 ### In Free Camera
@@ -213,6 +241,12 @@ browsing does not stall: the fighter keeps what she wears until the new suit is
 ready, and only the latest pick is built. A fight that starts first builds the
 suit on the spot.
 
+DOAX2 uses the same skeleton and draws a suit over a complete body: multi-body
+suits hold a copy for each body shape, while single-shape character exclusives
+are refitted onto the other fighters' bodies at load time via `suit_refit.c`.
+`tools/costume_doax2.py` turns a body and a suit into the same `DXC1` image, and
+the pack holds those images whole, storing shared pieces once.
+
 The fighter's own head, hair and eyes stay DOA2U's, so the overlay joins them
 to the DOAXBV body at the neck. Tina, Lei Fang and Christie use DOA2U's live
 animated hands, re-seated onto the DOAXBV wrist in bone-local space
@@ -235,6 +269,9 @@ from.
   draw rigid pieces at their nodes keep their rest shape.
 - Past about 30 degrees the neck can crease slightly at the throat.
 - Cloth highlights are a little strong under some stages' lights.
+- DOAX2 suits keep their rest shape: no moving ribbons, skirts or chest. Their
+  normal and highlight maps are not used, and the glasses, hats and jewellery
+  DOAX2 sells separately are not imported.
 
 ## Runtime options
 
@@ -242,6 +279,7 @@ from.
 |---|---|
 | `RECOMP_DOAXBV_DISC` | The DOAXBV disc: an `.iso` or a folder with `datahdd.afs` and `datadvd.afs`. |
 | `RECOMP_COSTUME_PACK` | The unpacked recipe pack. `tools/run_game.py` unpacks `recipes/doaxbv-suits.pack.gz` into `private/`. |
+| `RECOMP_DOAX2_PACK` | The imported DOAX2 suits (`private/doax2-suits.pack`). |
 | `RECOMP_COSTUME_FAVORITES` | The favorites file. Default: `suit-favorites.txt` beside the recipe pack. |
 | `RECOMP_COSTUME_START_FAVORITE=1` | Each fighter starts in her first favorite (the launcher's **Start In Favorite**). |
 | `RECOMP_COSTUME_NATIVE_HANDS=0` | Uses DOAXBV's hands for every fighter. |

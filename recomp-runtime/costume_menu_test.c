@@ -61,14 +61,31 @@ RecompSuitDisc *recomp_suit_disc_open(const char *directory)
     return (directory != NULL && *directory != '\0') ? &stub_disc : NULL;
 }
 
+static const char *opened_pack;
+static const char *appended;
+
 RecompSuitPack *recomp_suit_pack_open(const char *path)
 {
-    return (path != NULL && *path != '\0') ? &stub_pack : NULL;
+    if (path == NULL || *path == '\0') return NULL;
+    opened_pack = path;
+    return &stub_pack;
+}
+
+bool recomp_suit_pack_append(RecompSuitPack *pack, const char *path)
+{
+    (void)pack;
+    appended = path;
+    return true;
 }
 
 void recomp_suit_pack_close(RecompSuitPack *pack)
 {
     (void)pack;
+}
+
+void recomp_suit_disc_close(RecompSuitDisc *disc)
+{
+    (void)disc;
 }
 
 uint32_t recomp_suit_pack_suit_count(const RecompSuitPack *pack)
@@ -89,11 +106,6 @@ const RecompSuitPackGirl *recomp_suit_pack_girl(const RecompSuitPack *pack, uint
 int recomp_suit_origin(uint32_t suit_id)
 {
     return suit_id < 100u ? 0 : 1;
-}
-
-void recomp_suit_disc_close(RecompSuitDisc *disc)
-{
-    (void)disc;
 }
 
 bool recomp_costume_asset_load(RecompSuitPack *pack, uint32_t pack_index,
@@ -191,6 +203,36 @@ int main(void)
     set_env("RECOMP_COSTUME_PACK", "stub-pack");
     set_env("RECOMP_COSTUME_FAVORITES", fav_path);
     set_env("RECOMP_TEST_FOCUSED", "1");
+
+    /* Seed suit-favorites.txt with an unavailable catalog's favorite (tina 1005)
+       before enabling the menu to verify it survives saving a new favorite. */
+    {
+        FILE *seed = fopen(fav_path, "w");
+        CHECK(seed != NULL);
+        fprintf(seed, "tina 1005\n");
+        fclose(seed);
+    }
+
+    /* The DOAX2 pack follows the DOAXBV recipes, or stands alone without their disc. */
+    RecompSuitPack *pack;
+    RecompSuitDisc *disc;
+    opened_pack = NULL;
+    CHECK(recomp_costume_menu_open_source(&pack, &disc) && disc == &stub_disc && !appended &&
+        opened_pack && strcmp(opened_pack, "stub-pack") == 0);
+    set_env("RECOMP_DOAX2_PACK", "stub-doax2");
+    opened_pack = NULL;
+    CHECK(recomp_costume_menu_open_source(&pack, &disc) && disc == &stub_disc &&
+        opened_pack && strcmp(opened_pack, "stub-pack") == 0 &&
+        appended && strcmp(appended, "stub-doax2") == 0);
+    appended = NULL;
+    opened_pack = NULL;
+    set_env("RECOMP_DOAXBV_DISC", "");
+    CHECK(recomp_costume_menu_open_source(&pack, &disc) && pack == &stub_pack && !disc && !appended &&
+        opened_pack && strcmp(opened_pack, "stub-doax2") == 0);
+    opened_pack = NULL;
+    set_env("RECOMP_DOAX2_PACK", "");
+    CHECK(!recomp_costume_menu_open_source(&pack, &disc) && !pack && !disc && !opened_pack);
+    set_env("RECOMP_DOAXBV_DISC", "stub-disc");
 
     CHECK(SDL_Init(SDL_INIT_GAMEPAD));
     CHECK(recomp_costume_menu_enabled());
@@ -370,6 +412,15 @@ int main(void)
     recomp_costume_menu_poll(present++);
     CHECK(!recomp_costume_inject_menu_open());
     CHECK(recomp_costume_inject_describe(1u, line, sizeof line) && strstr(line, "*") != NULL);
+    /* Saving Ayane's favorite must preserve the unavailable catalog entry seeded earlier. */
+    {
+        FILE *saved = fopen(fav_path, "r");
+        CHECK(saved != NULL);
+        char contents[256] = {0};
+        const size_t n = fread(contents, 1u, sizeof contents - 1u, saved);
+        fclose(saved);
+        CHECK(n > 0u && strstr(contents, "ayane 158\n") != NULL && strstr(contents, "tina 1005\n") != NULL);
+    }
     recomp_input_keyboard_reset();
 
     /* 5. Online: the keys dress one team, and the other's suits come by number. */
@@ -410,6 +461,62 @@ int main(void)
     recomp_costume_menu_poll(present++);
     CHECK(!recomp_costume_inject_pending(0u) && !recomp_costume_inject_pending(1u));
     recomp_input_keyboard_reset();
+
+    /* Online L3 stick click: works on Character Select, auto-closes and stays
+       disabled for fighters during online fights (never swallowing buttons),
+       still opens for online spectators and offline fights. */
+    SDL_JoystickID online_pad_id = 0;
+    SDL_Joystick *online_pad = attach_pad("Online Pad", 0x045e, 0x028e, &online_pad_id);
+    CHECK(online_pad != NULL);
+    CHECK(recomp_input_host_sample(0u, &pad) && recomp_input_host_pad_connected(0u));
+    recomp_costume_menu_set_editable(0);
+    in_fight = false;
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
+    CHECK(recomp_input_host_sample(0u, &pad) && recomp_costume_inject_menu_open());
+    CHECK(pad.analog_buttons[RECOMP_INPUT_ANALOG_A] == 0u);
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, false);
+    CHECK(recomp_input_host_sample(0u, &pad) && recomp_costume_inject_menu_open());
+    recomp_costume_menu_poll(present++);
+    /* Entering an online fight auto-closes the open menu and restores gameplay buttons. */
+    in_fight = true;
+    CHECK(!recomp_costume_inject_menu_open());
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(pad.analog_buttons[RECOMP_INPUT_ANALOG_A] == 0xffu);
+    recomp_costume_menu_poll(present++);
+    /* Clicking L3 during an online fight must not open the menu or eat gameplay input. */
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
+    CHECK(recomp_input_host_sample(0u, &pad) && !recomp_costume_inject_menu_open());
+    CHECK(pad.analog_buttons[RECOMP_INPUT_ANALOG_A] == 0xffu);
+    /* Holding L3 across fight end must not spuriously trigger back in menus. */
+    in_fight = false;
+    CHECK(recomp_input_host_sample(0u, &pad) && !recomp_costume_inject_menu_open());
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, false);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    /* Spectators during an online fight can still open the read-only L3 overlay. */
+    recomp_costume_menu_set_editable(RECOMP_COSTUME_TEAMS);
+    in_fight = true;
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
+    CHECK(recomp_input_host_sample(0u, &pad) && recomp_costume_inject_menu_open());
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, false);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    /* Becoming an active fighter mid-fight closes the menu immediately. */
+    recomp_costume_menu_set_editable(1);
+    CHECK(!recomp_costume_inject_menu_open());
+    /* Offline fights keep L3 enabled. */
+    recomp_costume_menu_set_editable(-1);
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
+    CHECK(recomp_input_host_sample(0u, &pad) && recomp_costume_inject_menu_open());
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, false);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
+    CHECK(recomp_input_host_sample(0u, &pad) && !recomp_costume_inject_menu_open());
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, false);
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    SDL_CloseJoystick(online_pad);
+    CHECK(SDL_DetachVirtualJoystick(online_pad_id));
+    CHECK(recomp_input_host_sample(0u, &pad) && !recomp_input_host_pad_connected(0u));
+    in_fight = false;
     recomp_costume_menu_set_editable(-1);
 
     /* 6. Suits not built yet load in the background. */

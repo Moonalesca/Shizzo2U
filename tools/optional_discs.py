@@ -230,6 +230,10 @@ def _has_doa3_costumes(root):
     return False
 
 
+DOAX2_PACK = "private/doax2-suits.pack"
+# import_doax2_swimsuits.py's PACK_HEAD + 7-girl count: older 5-girl packs or a new layout import again.
+DOAX2_PACK_HEAD = struct.pack("<4s2I", b"DXP1", 2, 7)
+FAILED_DOAX2_SWIMSUITS = "private/doax2-swimsuits-failed.txt"
 DOA4_COSTUMES_RECEIPT = ".doa4-costumes.json"
 DOA4_COSTUMES_LAYOUT = 6
 
@@ -580,6 +584,101 @@ def _import_doa4_costumes_locked(root, disc_path, run, disc_dir):
     return code
 
 
+def doax2_swimsuits_failed(root, disc_path):
+    """True when DOAX2 swimsuit conversion from disc_path failed and the player has not chosen a disc since."""
+    try:
+        failed = (Path(root) / FAILED_DOAX2_SWIMSUITS).read_text(encoding="utf-8").strip()
+    except (OSError, ValueError):
+        return False
+    return failed == str(Path(disc_path).resolve())
+
+
+def retry_doax2_swimsuits(root):
+    """Let the next start import DOAX2 swimsuits from the saved disc again."""
+    try:
+        (Path(root) / FAILED_DOAX2_SWIMSUITS).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _note_doax2_import(root, disc_path, code):
+    """Record how DOAX2 swimsuit conversion ended, for doax2_swimsuits_failed."""
+    if code == 0:
+        retry_doax2_swimsuits(root)
+    elif isinstance(code, int) and code not in _UNFINISHED_EXITS and code >= 0:
+        time.sleep(1)
+        try:
+            path = Path(root) / FAILED_DOAX2_SWIMSUITS
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{Path(disc_path).resolve()}\n", encoding="utf-8", newline="\n")
+        except OSError:
+            pass
+
+
+def _has_doax2_swimsuits(root):
+    if not (Path(root) / "tools" / "import_doax2_swimsuits.py").is_file():
+        return True
+    pack_path = Path(root) / DOAX2_PACK
+    try:
+        file_size = pack_path.stat().st_size
+        if file_size < 24:
+            return False
+        with open(pack_path, "rb") as pack:
+            head = pack.read(24)
+            if len(head) != 24 or head[:len(DOAX2_PACK_HEAD)] != DOAX2_PACK_HEAD:
+                return False
+            _magic, _ver, girls, suits, chunks, refs = struct.unpack("<4s5I", head)
+            if suits == 0 or chunks == 0 or refs == 0 or suits > 65536 or chunks > (1 << 24) or refs > (1 << 24):
+                return False
+            suits_offset = 24 + 24 * girls
+            refs_offset = suits_offset + 64 * suits
+            places_offset = refs_offset + 4 * refs
+            data_offset = places_offset + 8 * chunks
+            if file_size < data_offset:
+                return False
+            blob_size = file_size - data_offset
+            pack.seek(suits_offset)
+            suit_bytes = pack.read(64 * suits)
+            if len(suit_bytes) != 64 * suits:
+                return False
+            for girl, _number, _name, first, count in struct.iter_unpack("<2I48s2I", suit_bytes):
+                if girl >= girls or count == 0 or first + count > refs:
+                    return False
+            remaining_refs = refs
+            while remaining_refs > 0:
+                batch = min(remaining_refs, 65536)
+                ref_bytes = pack.read(4 * batch)
+                if len(ref_bytes) != 4 * batch:
+                    return False
+                for (chunk_idx,) in struct.iter_unpack("<I", ref_bytes):
+                    if chunk_idx >= chunks:
+                        return False
+                remaining_refs -= batch
+            remaining_chunks = chunks
+            while remaining_chunks > 0:
+                batch = min(remaining_chunks, 32768)
+                place_bytes = pack.read(8 * batch)
+                if len(place_bytes) != 8 * batch:
+                    return False
+                for offset, length in struct.iter_unpack("<2I", place_bytes):
+                    if offset + length > blob_size:
+                        return False
+                remaining_chunks -= batch
+            return True
+    except OSError:
+        return False
+
+
+def _import_doax2_swimsuits(root, disc_path, run, _all_discs=None):
+    code = _publish_costumes(root, _has_doax2_swimsuits, lambda: run_costume_import(root, run, [
+        str(Path(root) / "tools" / "import_doax2_swimsuits.py"), str(disc_path),
+        "--out", str(Path(root) / DOAX2_PACK)]))
+    if code == 0 and not _has_doax2_swimsuits(root):
+        code = 1
+    _note_doax2_import(root, disc_path, code)
+    return code
+
+
 def _disc_summary(root, spec):
     christie = _christie_available(root)
     doa3_costumes = _doa3_costumes_available(root)
@@ -636,6 +735,13 @@ OPTIONAL_DISCS = (
         "summary": "DOAX soundtrack for the Jukebox",
         "settings_key": "doaxbv_source",
         "assets": (_soundtrack("doaxbv", "DOAX soundtrack"),),
+    },
+    {
+        "id": "doax2",
+        "title": "Dead or Alive Xtreme 2",
+        "summary": "DOAX2 swimsuits for Kasumi, Ayane, Hitomi, Lei Fang, Helena, Tina and Christie",
+        "settings_key": "doax2_source",
+        "assets": (("swimsuits", "DOAX2 swimsuits", _has_doax2_swimsuits, _import_doax2_swimsuits),),
     },
     {
         "id": "doad",
@@ -1047,7 +1153,8 @@ def discover_discs(root, reference_iso=None, needed=None, *, max_dirs=400, steam
 
         # Quick check: does this directory itself look like an extracted disc?
         if ("bgm.afs" in file_names_lower or "snd.afs" in file_names_lower
-                or ("doad" in remaining and any(e.name.lower() == "sound" for e in sub_entries))):
+                or ("doad" in remaining and any(e.name.lower() == "sound" for e in sub_entries))
+                or ("doax2" in remaining and {"chr.afs", "werone.afs", "wertwo.afs"} <= file_names_lower)):
             kind = probe_disc(directory)
             rejected = kind in remaining and not accepts(kind, directory)
             if kind in remaining and not rejected:
@@ -1298,13 +1405,15 @@ def import_optional_assets(root, discs, *, run=subprocess.call, output=None, ena
 QUEUED_EXTRAS = "private/queued-extras.json"
 # The DOA3 disc whose queued costumes failed, so the next starts do not each try it again.
 FAILED_DOA3_COSTUMES = "private/doa3-costumes-failed.txt"
-EXTRA_ASSETS = {"doa3": ("christie", "costumes"), "doa4": ("christie-slopes", "costumes")}
+EXTRA_ASSETS = {"doa3": ("christie", "costumes"), "doa4": ("christie-slopes", "costumes"), "doax2": ("swimsuits",)}
 EXTRAS_OFF = "Turn on Added Costumes or Christie on the launcher's Gameplay page first."
 COSTUMES_OFF = "Added Costumes is Off. Turn it on on the launcher's Gameplay page first."
 CHRISTIE_REGION = "Christie needs a Japanese or European DOA3 disc."
 
 
 def _asset_on(root, key):
+    if key == "swimsuits":
+        return True
     return extras_on(root, "christie" if key.startswith("christie") else "addedCostumes")
 
 
@@ -1443,7 +1552,7 @@ def queue_extras(root, path):
     The running game has read mods/ and private/christie, so neither may change under it."""
     disc_id = probe_disc(path)
     if disc_id not in EXTRA_ASSETS:
-        raise ValueError("Choose a Dead or Alive 3 or Dead or Alive 4 disc image")
+        raise ValueError("Choose a Dead or Alive 3, Dead or Alive 4 or Dead or Alive Xtreme 2 disc image")
     disc = str(validate_disc(disc_id, path))
     if not any(_asset_on(root, key) for key in EXTRA_ASSETS[disc_id]):
         raise ValueError(EXTRAS_OFF)
@@ -1452,6 +1561,9 @@ def queue_extras(root, path):
         raise ValueError(CHRISTIE_REGION)
     with _queue_lock(root):
         _write_queue(root, {**_queued_extras(root), disc_id: disc})
+    if disc_id == "doax2":
+        retry_doax2_swimsuits(root)
+        return "Restart the game to add DOAX2 swimsuits."
     # Her slope throws are converted from both discs.
     retry_doa4_imports(root, FAILED_DOA4 if disc_id == "doa4" else ("christie-slopes",))
     if disc_id == "doa4":
@@ -1538,6 +1650,8 @@ def import_queued_extras(root, run=subprocess.call):
                         (Path(root) / FAILED_DOA3_COSTUMES).write_text(f"{source}\n", encoding="utf-8", newline="\n")
                     except OSError:
                         pass
+                elif disc_id == "doax2" and not isinstance(code, int):
+                    _note_doax2_import(root, source, 1)
         if disc_id in discs:
             remember_discs(root, {disc_id: discs[disc_id]})
             _unqueue(root, disc_id, queued[disc_id])
@@ -1602,7 +1716,7 @@ def _import_playstation_costumes(root, path, title, script, run, out):
 
 
 def import_costumes(root, path, *, run=subprocess.call, output=None):
-    """Import DOA3, DOA4 or PlayStation DOA costumes, or save a DOAXBV disc for swimsuits."""
+    """Import DOA3, DOA4, DOAX2 or PlayStation DOA costumes, or save a DOAXBV disc for swimsuits."""
     root = Path(root)
     out = sys.stdout if output is None else output
     target = Path(path)
@@ -1627,16 +1741,17 @@ def import_costumes(root, path, *, run=subprocess.call, output=None):
             target = parent
         else:
             parent_id = probe_disc(parent)
-            if parent_id in ("doa3", "doa4", "doaxbv"):
+            if parent_id in ("doa3", "doa4", "doaxbv", "doax2"):
                 disc_id = parent_id
                 target = parent
-    elif target.is_file() and target.suffix.lower() not in IMAGE_EXTENSIONS and disc_id in ("doa3", "doa4", "doaxbv"):
+    elif target.is_file() and target.suffix.lower() not in IMAGE_EXTENSIONS and disc_id in (
+            "doa3", "doa4", "doaxbv", "doax2"):
         target = target.parent
 
-    if disc_id not in ("doa3", "doa4", "doaxbv"):
+    if disc_id not in ("doa3", "doa4", "doaxbv", "doax2"):
         print(
             "Choose a Dead or Alive (PlayStation), Dead or Alive 2: Hardcore, Dead or Alive 3, Dead or Alive 4, "
-            "or Dead or Alive Xtreme Beach Volleyball disc.",
+            "Dead or Alive Xtreme Beach Volleyball, or Dead or Alive Xtreme 2 disc.",
             file=out,
             flush=True,
         )
@@ -1673,6 +1788,16 @@ def import_costumes(root, path, *, run=subprocess.call, output=None):
             remember_discs(root, {"doaxbv": resolved})
         print(f"DOAXBV swimsuits disc set to {resolved.name}.", file=out, flush=True)
         return 0
+
+    if disc_id == "doax2":
+        retry_doax2_swimsuits(root)
+        print(f"Importing DOAX2 swimsuits from {resolved.name}...", file=out, flush=True)
+        code = _import_doax2_swimsuits(root, resolved, run)
+        if code == 0:
+            remember_discs(root, {"doax2": resolved})
+            # The launchers show a line with this ending.
+            print("DOAX2 costumes imported. Open Character Select to wear them.", file=out, flush=True)
+        return code
 
     if not extras_on(root, "addedCostumes"):
         print(COSTUMES_OFF, file=out, flush=True)
@@ -1711,9 +1836,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Inspect or validate optional game images and folders.")
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--plan", action="store_true", help="Report imported, auto-found, and missing optional discs")
-    group.add_argument("--check", nargs=2, metavar=("DISC_ID", "PATH"), help="Validate PATH as DISC_ID (doa3, doa4, doaxbv or doad)")
+    group.add_argument("--check", nargs=2, metavar=("DISC_ID", "PATH"), help="Validate PATH as DISC_ID (doa3, doa4, doaxbv, doax2 or doad)")
     group.add_argument("--queue-extras", metavar="PATH", help="Import PATH's costumes and Christie when the game next starts")
-    group.add_argument("--import-costumes", metavar="PATH", help="Import DOA3, DOA4 or PlayStation DOA costumes or set a DOAXBV disc for swimsuits")
+    group.add_argument("--import-costumes", metavar="PATH", help="Import DOA3, DOA4, DOAX2 or PlayStation DOA costumes or set a DOAXBV disc for swimsuits")
     parser.add_argument("--iso", type=Path, help="Reference Disc 2 ISO to search beside")
     fmt = parser.add_mutually_exclusive_group()
     fmt.add_argument("--json", action="store_true", help="Print plan as JSON")

@@ -4,8 +4,10 @@
    skin clearance preservation, multi-bone offset rebinding, chain/skirt/collider
    warping, exact-fit identity shortcut, warp cache reuse, and live posing. */
 #include "suit_refit.h"
+#include "costume_asset.h"
 #include "costume_pose.h"
 #include "d3d_draw_model.h"
+#include "suit_recipe.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -15,12 +17,137 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
 
+typedef struct Vtx1 {
+    float x, y, z;
+    float nx, ny, nz;
+    float u, v;
+} Vtx1;
+
 typedef struct Vtx2 {
     float x, y, z;
     float w0;
     float nx, ny, nz;
     float u, v;
 } Vtx2;
+
+static RecompCostumePart make_rigid_part(float rx, float rz, float y0, float y1,
+    uint32_t bone, int32_t tex, uint32_t flags, float clearance, const float offset_t[3])
+{
+    enum { NU = 9, NV = 5 };
+    RecompCostumePart p;
+    memset(&p, 0, sizeof p);
+    p.stride = sizeof(Vtx1);
+    p.fvf = 0x112u; /* XYZ | NORMAL | TEX1 */
+    p.primitive = RECOMP_D3D_PT_TRIANGLELIST;
+    p.vertex_count = NU * NV;
+    p.index_count = (NU - 1) * (NV - 1) * 6;
+    p.texture = tex;
+    p.flags = flags;
+    p.world_count = 1u;
+    p.bones[0] = bone;
+    p.offsets[0][0] = p.offsets[0][5] = p.offsets[0][10] = p.offsets[0][15] = 1.0f;
+    if (offset_t) { p.offsets[0][12] = offset_t[0]; p.offsets[0][13] = offset_t[1]; p.offsets[0][14] = offset_t[2]; }
+    p.has_material = true;
+    p.material[0] = p.material[1] = p.material[2] = p.material[3] = 1.0f;
+    p.material[4] = p.material[5] = p.material[6] = p.material[7] = 1.0f;
+
+    Vtx1 *verts = calloc(p.vertex_count, sizeof *verts);
+    uint16_t *idx = calloc(p.index_count, sizeof *idx);
+    p.vertices = (uint8_t *)verts;
+    p.indices = idx;
+    p.skinned = calloc((size_t)p.vertex_count * 8u, sizeof(float));
+
+    const float pi = 3.14159265f;
+    for (int iv = 0; iv < NV; ++iv) {
+        const float tv = (float)iv / (float)(NV - 1);
+        const float y = y0 + tv * (y1 - y0);
+        for (int iu = 0; iu < NU; ++iu) {
+            const float tu = (float)iu / (float)(NU - 1);
+            const float ang = -0.45f * pi + tu * 0.90f * pi;
+            const float sn = sinf(ang), cs = cosf(ang);
+            float nx = sn / rx, nz = cs / rz;
+            const float nl = sqrtf(nx * nx + nz * nz);
+            nx /= nl; nz /= nl;
+            Vtx1 *v = &verts[iv * NU + iu];
+            v->x = rx * sn + clearance * nx;
+            v->y = y;
+            v->z = rz * cs + clearance * nz;
+            v->nx = nx; v->ny = 0.0f; v->nz = nz;
+            v->u = 0.1f + 0.8f * tu;
+            v->v = 0.1f + 0.8f * tv;
+        }
+    }
+    uint32_t at = 0u;
+    for (int iv = 0; iv < NV - 1; ++iv) {
+        for (int iu = 0; iu < NU - 1; ++iu) {
+            const uint16_t a = (uint16_t)(iv * NU + iu);
+            const uint16_t b = (uint16_t)(a + 1u);
+            const uint16_t c = (uint16_t)(a + NU);
+            const uint16_t d = (uint16_t)(c + 1u);
+            idx[at++] = a; idx[at++] = b; idx[at++] = d;
+            idx[at++] = a; idx[at++] = d; idx[at++] = c;
+        }
+    }
+    return p;
+}
+
+typedef struct OutBuf { uint8_t *p; size_t n, cap; } OutBuf;
+static void buf_put(OutBuf *b, const void *d, size_t n)
+{
+    if (b->n + n > b->cap) { b->cap = (b->n + n) * 2u + 64u; b->p = realloc(b->p, b->cap); }
+    memcpy(b->p + b->n, d, n); b->n += n;
+}
+static void buf_u32(OutBuf *b, uint32_t v) { buf_put(b, &v, 4u); }
+static void buf_f32(OutBuf *b, float v) { buf_put(b, &v, 4u); }
+
+static OutBuf serialize_dxc1(const RecompCostumeAsset *a)
+{
+    OutBuf b = {0};
+    buf_put(&b, "DXC1", 4u);
+    buf_u32(&b, 7u);
+    buf_u32(&b, a->relative_count);
+    buf_u32(&b, a->texture_count);
+    buf_u32(&b, a->part_count);
+    for (uint32_t i = 0; i < a->relative_count; ++i) {
+        buf_u32(&b, a->relative_bone[i]);
+        buf_u32(&b, a->relative_parent[i]);
+        buf_put(&b, a->relative[i], 64u);
+    }
+    buf_u32(&b, a->hierarchy_count);
+    for (uint32_t i = 0; i < a->hierarchy_count; ++i) {
+        buf_u32(&b, a->hierarchy_bone[i]);
+        buf_u32(&b, a->hierarchy_parent[i]);
+        buf_put(&b, a->hierarchy_offset[i], 12u);
+    }
+    for (uint32_t i = 0; i < a->texture_count; ++i) {
+        const RecompCostumeTexture *t = &a->textures[i];
+        uint32_t h[9] = {t->desc.format_byte, t->desc.width, t->desc.height, t->desc.mip_levels,
+            t->desc.bits_per_pixel, t->desc.linear ? 1u : 0u, t->desc.pitch, t->byte_count, t->palette_count};
+        buf_put(&b, h, sizeof h);
+        buf_put(&b, t->bytes, t->byte_count);
+        if (t->palette_count) buf_put(&b, t->palette, t->palette_count);
+    }
+    for (uint32_t i = 0; i < a->part_count; ++i) {
+        const RecompCostumePart *p = &a->parts[i];
+        uint32_t h[8] = {p->stride, p->fvf, p->primitive, p->vertex_count, p->index_count,
+            (uint32_t)p->texture, p->flags & ~4u, p->world_count};
+        buf_put(&b, h, sizeof h);
+        for (uint32_t w = 0; w < p->world_count; ++w) {
+            buf_u32(&b, p->bones[w]);
+            buf_put(&b, p->offsets[w], 64u);
+        }
+        buf_u32(&b, p->has_material ? 1u : 0u);
+        buf_put(&b, p->material, sizeof p->material);
+        uint32_t alpha[3] = {p->alpha_test ? 1u : 0u, p->alpha_func, p->alpha_ref};
+        buf_put(&b, alpha, sizeof alpha);
+        buf_put(&b, p->vertices, (size_t)p->vertex_count * p->stride);
+        buf_put(&b, p->indices, (size_t)p->index_count * 2u);
+    }
+    /* Empty v7 tail: 0 joints, 0 hands, 2 unfitted legs, 0 leg parts. */
+    uint8_t tail[8 + 2 * 68 + 4] = {0};
+    buf_put(&b, tail, sizeof tail);
+    return b;
+}
 
 static void set_trans(float m[16], float x, float y, float z)
 {
@@ -381,6 +508,120 @@ int main(void)
             if (sv[v].z < av[v].z - 0.005f) back_suit_pushed = true;
     }
     CHECK(back_suit_pushed);
+
+    /* 5. Upper-arm helper bones (30 aliased from 8, 31 aliased from 14) warp onto
+       the target girl's arms using 1-bone rigid FVF, while single-bone head pieces
+       (bone 1, including non-identity offsets) preserve rigid head-local coords. */
+    {
+        recomp_suit_refit_clear_cache();
+        RecompCostumeAsset *armA = make_girl_asset(rxA, rzA, y0A, y1A, b0A, b23A, nA, 0.07f, false);
+        RecompCostumeAsset *armB = make_girl_asset(rxB, rzB, y0B, y1B, b0B, b23B, nB, 0.05f, false);
+        const float shA[3] = {0.15f, 0.42f, -0.02f}, shB[3] = {0.12f, 0.36f, -0.01f};
+        armA->hierarchy_bone[3] = 8u;  armA->hierarchy_parent[3] = 0u;
+        armA->hierarchy_offset[3][0] =  shA[0]; armA->hierarchy_offset[3][1] = shA[1] - b0A; armA->hierarchy_offset[3][2] = shA[2];
+        armA->hierarchy_bone[4] = 14u; armA->hierarchy_parent[4] = 0u;
+        armA->hierarchy_offset[4][0] = -shA[0]; armA->hierarchy_offset[4][1] = shA[1] - b0A; armA->hierarchy_offset[4][2] = shA[2];
+        armA->hierarchy_bone[5] = 1u;  armA->hierarchy_parent[5] = 19u; armA->hierarchy_offset[5][1] = 0.06f;
+        armA->hierarchy_count = 6u;
+        armB->hierarchy_bone[3] = 8u;  armB->hierarchy_parent[3] = 0u;
+        armB->hierarchy_offset[3][0] =  shB[0]; armB->hierarchy_offset[3][1] = shB[1] - b0B; armB->hierarchy_offset[3][2] = shB[2];
+        armB->hierarchy_bone[4] = 14u; armB->hierarchy_parent[4] = 0u;
+        armB->hierarchy_offset[4][0] = -shB[0]; armB->hierarchy_offset[4][1] = shB[1] - b0B; armB->hierarchy_offset[4][2] = shB[2];
+        armB->hierarchy_bone[5] = 1u;  armB->hierarchy_parent[5] = 19u; armB->hierarchy_offset[5][1] = 0.05f;
+        armB->hierarchy_count = 6u;
+
+        /* Append right/left upper-arm skin on bones 30/31 to both girls, plus sleeves and non-identity head ears to armA. */
+        armA->parts = realloc(armA->parts, 7u * sizeof *armA->parts);
+        armB->parts = realloc(armB->parts, 4u * sizeof *armB->parts);
+        const float rArmA = 0.045f, rArmB = 0.036f;
+        const float ears_shift[3] = {0.0f, 0.02f, -0.01f};
+        armA->parts[2] = make_rigid_part(rArmA, rArmA, -0.02f, 0.02f, 30u, 0, 0x02u, 0.0f, NULL);
+        armA->parts[3] = make_rigid_part(rArmA, rArmA, -0.02f, 0.02f, 31u, 0, 0x02u, 0.0f, NULL);
+        armA->parts[4] = make_rigid_part(rArmA, rArmA, -0.02f, 0.02f, 30u, 0, 0x12u, 0.002f, NULL);
+        armA->parts[5] = make_rigid_part(rArmA, rArmA, -0.02f, 0.02f, 31u, 0, 0x12u, 0.002f, NULL);
+        armA->parts[6] = make_rigid_part(0.03f, 0.03f, 0.08f, 0.14f, 1u, 0, 0x12u, 0.0f, ears_shift);
+        for (uint32_t i = 2u; i < 7u; ++i) armA->parts[i].file_index = i;
+        armA->part_count = 7u;
+        armB->parts[2] = make_rigid_part(rArmB, rArmB, -0.02f, 0.02f, 30u, 0, 0x02u, 0.0f, NULL);
+        armB->parts[3] = make_rigid_part(rArmB, rArmB, -0.02f, 0.02f, 31u, 0, 0x02u, 0.0f, NULL);
+        armB->parts[2].file_index = 2u; armB->parts[3].file_index = 3u;
+        armB->part_count = 4u;
+
+        RecompCostumeAsset *armOut = calloc(1, sizeof *armOut);
+        CHECK(recomp_suit_refit_compose(armB, armA, 0u, armOut));
+        bool saw_r = false, saw_l = false, saw_ears = false;
+        for (uint32_t i = 0; i < armOut->part_count; ++i) {
+            const RecompCostumePart *p = &armOut->parts[i];
+            if ((p->flags & 16u) == 0u) continue;
+            if (p->bones[0] == 30u || p->bones[0] == 31u) {
+                if (p->bones[0] == 30u) saw_r = true; else saw_l = true;
+                const Vtx1 *vs = (const Vtx1 *)p->vertices;
+                for (uint32_t v = 0; v < p->vertex_count; ++v) {
+                    const float r = sqrtf(vs[v].x * vs[v].x + vs[v].z * vs[v].z);
+                    CHECK(r >= rArmB * 0.99f && r <= rArmB + 0.010f);
+                }
+            } else if (p->bones[0] == 1u) {
+                saw_ears = true;
+                /* Non-identity offset baked cleanly into rigid bone-1 local coords; offset becomes identity. */
+                CHECK(fabsf(p->offsets[0][13]) < 1e-6f && fabsf(p->offsets[0][14]) < 1e-6f);
+                const Vtx1 *src_v = (const Vtx1 *)armA->parts[6].vertices;
+                const Vtx1 *dst_v = (const Vtx1 *)p->vertices;
+                for (uint32_t v = 0; v < p->vertex_count; ++v) {
+                    CHECK(fabsf(dst_v[v].x - (src_v[v].x + ears_shift[0])) < 1e-5f);
+                    CHECK(fabsf(dst_v[v].y - (src_v[v].y + ears_shift[1])) < 1e-5f);
+                    CHECK(fabsf(dst_v[v].z - (src_v[v].z + ears_shift[2])) < 1e-5f);
+                }
+            }
+        }
+        CHECK(saw_r && saw_l && saw_ears);
+        recomp_costume_asset_free(armOut);
+        recomp_costume_asset_free(armA);
+        recomp_costume_asset_free(armB);
+    }
+
+    /* 6. End-to-end version 2 (DOAX2) pack: exclusive suit refits onto another girl
+       through recomp_suit_pack_open() + recomp_costume_asset_load(..., disc=NULL). */
+    {
+        recomp_suit_refit_clear_cache();
+        RecompCostumeAsset *girlB_suit = make_girl_asset(rxB, rzB, y0B, y1B, b0B, b23B, nB, 0.05f, true);
+        OutBuf imgA = serialize_dxc1(girlA);
+        OutBuf imgB = serialize_dxc1(girlB_suit);
+        OutBuf pk = {0};
+        /* 2 girls (kasumi, tina), 2 raw suits: kasumi has 1000 (excl), tina has 1001 (excl). */
+        buf_put(&pk, "DXP1", 4u);
+        buf_u32(&pk, 2u); buf_u32(&pk, 2u); buf_u32(&pk, 2u); buf_u32(&pk, 2u); buf_u32(&pk, 2u);
+        char g0[16] = "kasumi", g1[16] = "tina";
+        buf_put(&pk, g0, 16u); buf_f32(&pk, 6.75f); buf_f32(&pk, 1.75f);
+        buf_put(&pk, g1, 16u); buf_f32(&pk, 7.5f);  buf_f32(&pk, 1.5f);
+        char s0[48] = "CS-A 1 Kasumi (DOAX2)", s1[48] = "CS-E 1 Tina (DOAX2)";
+        buf_u32(&pk, 0u); buf_u32(&pk, 1000u); buf_put(&pk, s0, 48u); buf_u32(&pk, 0u); buf_u32(&pk, 1u);
+        buf_u32(&pk, 1u); buf_u32(&pk, 1001u); buf_put(&pk, s1, 48u); buf_u32(&pk, 1u); buf_u32(&pk, 1u);
+        buf_u32(&pk, 0u); buf_u32(&pk, 1u);
+        buf_u32(&pk, 0u); buf_u32(&pk, (uint32_t)imgA.n);
+        buf_u32(&pk, (uint32_t)imgA.n); buf_u32(&pk, (uint32_t)imgB.n);
+        buf_put(&pk, imgA.p, imgA.n);
+        buf_put(&pk, imgB.p, imgB.n);
+        const char *pack_path = "suit_refit_test_v2.pack";
+        FILE *f = fopen(pack_path, "wb");
+        CHECK(f != NULL);
+        if (f) { fwrite(pk.p, 1u, pk.n, f); fclose(f); }
+        RecompSuitPack *pack = recomp_suit_pack_open(pack_path);
+        CHECK(pack != NULL && recomp_suit_pack_suit_count(pack) == 4u);
+        if (pack) {
+            /* Index 2 is Tina wearing Kasumi's exclusive 1000 via refit, with disc == NULL. */
+            uint32_t bsrc = 0u, ssrc = 0u;
+            CHECK(recomp_suit_pack_suit(pack, 2u)->girl == 1u && recomp_suit_pack_suit(pack, 2u)->suit == 1000u);
+            CHECK(recomp_suit_pack_refit_sources(pack, 2u, &bsrc, &ssrc));
+            RecompCostumeAsset *loaded = calloc(1, sizeof *loaded);
+            CHECK(recomp_costume_asset_load(pack, 2u, 1u, NULL, loaded));
+            CHECK(loaded->part_count == 4u && loaded->texture_count == 3u);
+            recomp_costume_asset_free(loaded);
+            recomp_suit_pack_close(pack);
+        }
+        remove(pack_path);
+        free(pk.p); free(imgA.p); free(imgB.p);
+        recomp_costume_asset_free(girlB_suit);
+    }
 
     recomp_costume_asset_free(out);
     recomp_costume_asset_free(out2);
