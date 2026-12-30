@@ -10,6 +10,7 @@ Requires numpy (`pip install numpy`).
 """
 import argparse
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 import hashlib
 import os
 from pathlib import Path
@@ -21,7 +22,7 @@ import tempfile
 import costume_doax2 as doax2
 from costume_format import AfsReader, require_numpy
 from disc_source import detect, open_source
-from game_process import PACKAGES_EXIT, RUNNING_EXIT, refuse_if_running
+from game_process import PACKAGES_EXIT, RUNNING_EXIT, RUNNING_MESSAGE, costume_publish_guard, refuse_if_running
 
 ROOT = Path(__file__).resolve().parents[1]
 PACK_NAME = "doax2-suits.pack"
@@ -55,18 +56,35 @@ def list_suits(source):
     return suits
 
 
+class _GameRunningError(RuntimeError):
+    """Raised if the game starts before a staged pack is published."""
+
+
 def _start_worker(path):
-    """Each worker reads the disc itself and keeps the bodies it dresses."""
-    source = open_source(path)
-    with AfsReader.open_disc(source, "chr.afs") as afs:
-        morphs = afs.read_named("hand_vacance.bin")
-        bodies = {code: doax2.body(code, afs.read_named(f"{code}1.tpr"), afs.read_named(f"{code}1.cat"), morphs)
-                  for code in doax2.GIRLS}
+    """Record the disc path so body loading happens inside _convert where errors propagate cleanly."""
+    _worker.clear()
+    _worker["path"] = path
+
+
+def _ensure_worker():
+    """Lazily open the disc and load all DOAX2 bodies for this worker."""
+    if "bodies" in _worker:
+        return
+    source = open_source(_worker["path"])
+    try:
+        with AfsReader.open_disc(source, "chr.afs") as afs:
+            morphs = afs.read_named("hand_vacance.bin")
+            bodies = {code: doax2.body(code, afs.read_named(f"{code}1.tpr"), afs.read_named(f"{code}1.cat"), morphs)
+                      for code in doax2.GIRLS}
+    except BaseException:
+        source.close()
+        raise
     _worker.update(source=source, bodies=bodies)
 
 
 def _convert(suit):
     """(suit, {girl: chunks}, errors)."""
+    _ensure_worker()
     _number, archive, entry, name = suit
     dressed, errors, fitted = {}, [], {}
     with AfsReader.open_disc(_worker["source"], archive) as afs:
@@ -84,7 +102,7 @@ def _convert(suit):
     return suit, dressed, errors
 
 
-def write_pack(path, converted):
+def write_pack(path, converted, *, guard_root=None):
     """Write (suit, {girl: chunks}, errors) results as a pack, storing equal chunks once. Returns its suit count."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -131,14 +149,21 @@ def write_pack(path, converted):
             with os.fdopen(fd, "wb") as out:
                 out.write(b"".join(head))
                 shutil.copyfileobj(data, out, 1 << 20)
-            staging.replace(path)
+            if guard_root is not None:
+                with costume_publish_guard(guard_root) as game_closed:
+                    if not game_closed:
+                        print(RUNNING_MESSAGE, file=sys.stderr, flush=True)
+                        raise _GameRunningError()
+                    staging.replace(path)
+            else:
+                staging.replace(path)
         except BaseException:
             staging.unlink(missing_ok=True)
             raise
     return len(suits)
 
 
-def import_doax2(path, out, jobs=4):
+def import_doax2(path, out, jobs=4, *, guard_root=None):
     require_numpy()
     source = open_source(path)
     try:
@@ -149,7 +174,7 @@ def import_doax2(path, out, jobs=4):
         source.close()
     print(f"Converting {len(suits)} DOAX2 swimsuits...", flush=True)
     with ProcessPoolExecutor(max_workers=max(1, jobs), initializer=_start_worker, initargs=(str(path),)) as pool:
-        count = write_pack(out, pool.map(_convert, suits))
+        count = write_pack(out, pool.map(_convert, suits), guard_root=guard_root)
     print(f"{count} fitted DOAX2 swimsuits written to {Path(out).name}.", flush=True)
     return 0
 
@@ -163,8 +188,10 @@ def main(argv=None):
     if refuse_if_running(ROOT):  # the game keeps the pack open
         return RUNNING_EXIT
     try:
-        return import_doax2(args.source, args.out, args.jobs)
-    except (OSError, ValueError, KeyError, ImportError) as error:
+        return import_doax2(args.source, args.out, args.jobs, guard_root=ROOT)
+    except _GameRunningError:
+        return RUNNING_EXIT
+    except (OSError, ValueError, KeyError, ImportError, struct.error, BrokenProcessPool) as error:
         print(f"DOAX2 swimsuit import failed: {error}", file=sys.stderr)
         return PACKAGES_EXIT if isinstance(error, ImportError) else 1
 

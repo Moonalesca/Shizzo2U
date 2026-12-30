@@ -630,18 +630,40 @@ def _has_doax2_swimsuits(root):
             _magic, _ver, girls, suits, chunks, refs = struct.unpack("<4s5I", head)
             if suits == 0 or chunks == 0 or refs == 0 or suits > 65536 or chunks > (1 << 24) or refs > (1 << 24):
                 return False
-            places_offset = 24 + 24 * girls + 64 * suits + 4 * refs
+            suits_offset = 24 + 24 * girls
+            refs_offset = suits_offset + 64 * suits
+            places_offset = refs_offset + 4 * refs
             data_offset = places_offset + 8 * chunks
             if file_size < data_offset:
                 return False
             blob_size = file_size - data_offset
-            pack.seek(places_offset)
-            places = pack.read(8 * chunks)
-            if len(places) != 8 * chunks:
+            pack.seek(suits_offset)
+            suit_bytes = pack.read(64 * suits)
+            if len(suit_bytes) != 64 * suits:
                 return False
-            for offset, length in struct.iter_unpack("<2I", places):
-                if offset + length > blob_size:
+            for girl, _number, _name, first, count in struct.iter_unpack("<2I48s2I", suit_bytes):
+                if girl >= girls or count == 0 or first + count > refs:
                     return False
+            remaining_refs = refs
+            while remaining_refs > 0:
+                batch = min(remaining_refs, 65536)
+                ref_bytes = pack.read(4 * batch)
+                if len(ref_bytes) != 4 * batch:
+                    return False
+                for (chunk_idx,) in struct.iter_unpack("<I", ref_bytes):
+                    if chunk_idx >= chunks:
+                        return False
+                remaining_refs -= batch
+            remaining_chunks = chunks
+            while remaining_chunks > 0:
+                batch = min(remaining_chunks, 32768)
+                place_bytes = pack.read(8 * batch)
+                if len(place_bytes) != 8 * batch:
+                    return False
+                for offset, length in struct.iter_unpack("<2I", place_bytes):
+                    if offset + length > blob_size:
+                        return False
+                remaining_chunks -= batch
             return True
     except OSError:
         return False

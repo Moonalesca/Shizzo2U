@@ -108,11 +108,6 @@ int recomp_suit_origin(uint32_t suit_id)
     return suit_id < 100u ? 0 : 1;
 }
 
-void recomp_suit_disc_close(RecompSuitDisc *disc)
-{
-    (void)disc;
-}
-
 bool recomp_costume_asset_load(RecompSuitPack *pack, uint32_t pack_index,
     unsigned slot, RecompSuitDisc *disc, RecompCostumeAsset *out)
 {

@@ -19,12 +19,12 @@ import optional_discs
 from test_import_soundtrack import ctr_image
 
 
-def make_doax2_pack(girls=7):
+def make_doax2_pack(girls=7, *, girl=0, first=0, count=1, ref=0):
     """Minimal structurally valid DXP1 v2 pack accepted by _has_doax2_swimsuits()."""
     head = struct.pack("<4s5I", b"DXP1", 2, girls, 1, 1, 1)
     girl_recs = b"".join(struct.pack("<16s2f", f"g{i}".encode(), 0.0, 0.0) for i in range(girls))
-    suit_rec = struct.pack("<2I48s2I", 0, 1000, b"Suit", 0, 1)
-    refs = struct.pack("<I", 0)
+    suit_rec = struct.pack("<2I48s2I", girl, 1000, b"Suit", first, count)
+    refs = struct.pack("<I", ref)
     places = struct.pack("<2I", 0, 4)
     return head + girl_recs + suit_rec + refs + places + b"DXC1"
 
@@ -396,6 +396,14 @@ class PlanAndPromptTests(unittest.TestCase):
         self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
         pack.write_bytes(make_doax2_pack(girls=7)[:-1])  # truncated chunk blob
         self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
+        for bad in (
+            make_doax2_pack(girl=7),   # girl index out of range
+            make_doax2_pack(count=0),  # empty ref span
+            make_doax2_pack(first=1),  # first + count > refs
+            make_doax2_pack(ref=1),    # chunk ref out of range
+        ):
+            pack.write_bytes(bad)
+            self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
 
         def run(command):
             self.assertEqual([Path(part).name for part in command[1:]],

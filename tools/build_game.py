@@ -34,6 +34,7 @@ from optional_discs import (
     prompt_missing_discs,
     remember_discs,
     remembered_discs,
+    retry_doax2_swimsuits,
     run_costume_import,
     saved_game_source,
     skipped_discs,
@@ -1239,6 +1240,8 @@ def main():
     # A lift-only run builds no recomp_adx_encode, so its soundtrack steps would only half work.
     if not args.lift_only:
         if optional_selected:
+            if "doax2" in optional_selected:
+                retry_doax2_swimsuits(ROOT)
             import_optional_assets(
                 ROOT,
                 optional_selected,

@@ -1012,6 +1012,28 @@ class OptionalDiscBuildTests(unittest.TestCase):
                          {"height": 720, "doa3_source": "doa3.iso",
                           **{f"{disc_id}_skipped": True for disc_id in ("doa3", "doa4", "doaxbv", "doax2", "doad")}})
 
+    def test_explicit_doax2_build_clears_stale_failure_record(self):
+        from optional_discs import FAILED_DOAX2_SWIMSUITS
+        from test_optional_discs import make_xdvdfs
+        (self.root / "tools").mkdir(exist_ok=True)
+        (self.root / "tools/import_doax2_swimsuits.py").touch()
+        doax2 = self.root / "doax2.iso"
+        make_xdvdfs(doax2, {name: b"AFS\0" for name in ("chr.afs", "werone.afs", "wertwo.afs")})
+        failed = self.root / FAILED_DOAX2_SWIMSUITS
+        failed.write_text(f"{doax2.resolve()}\n", encoding="utf-8")
+        seen = []
+
+        def fake_import(root, selected, **_kwargs):
+            seen.append((selected, failed.exists()))
+
+        with patch("build_game.ROOT", self.root), patch("build_game.build"), \
+                patch("build_game.import_optional_assets", side_effect=fake_import), \
+                patch("build_game.sys.argv", ["build_game.py", "--build-only", "--no-optional-discs", "--doax2", str(doax2)]), \
+                patch("build_game.subprocess.call", return_value=0), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(main(), 0)
+        self.assertEqual(seen, [({"doax2": doax2.resolve()}, False)])
+
     def test_a_build_that_did_not_ask_marks_no_disc_skipped(self):
         iso = self.root / "disc2.iso"
         iso.write_bytes(b"synthetic")

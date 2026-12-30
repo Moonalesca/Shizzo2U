@@ -69,8 +69,12 @@ class ConverterTests(unittest.TestCase):
         self.assertEqual(doax2._triangles(strip).tolist(), [0, 1, 2, 2, 1, 3, 4, 5, 6])
 
     def test_packed_normals(self):
-        words = np.array([1023, 1023 << 11, 511 << 22, 0x401], ">u4")
-        np.testing.assert_allclose(doax2._hend3n(words), [[1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, 0, 0]], atol=1e-6)
+        words = np.array([1023, 1023 << 11, 511 << 22, 0x401, 0x400, 0x400 << 11, 0x200 << 22], ">u4")
+        np.testing.assert_allclose(
+            doax2._hend3n(words),
+            [[1, 0, 0], [0, 1, 0], [0, 0, 1], [-1, 0, 0], [-1, 0, 0], [0, -1, 0], [0, 0, -1]],
+            atol=1e-6,
+        )
 
     def test_vertices_normalize_weights_and_refuse_bad_ones(self):
         elements = [(0, 0, "f3", "pos", 0), (0, 12, "f2", "weight", 0), (0, 20, "hend3n", "nrm", 0),
@@ -128,6 +132,45 @@ class ConverterTests(unittest.TestCase):
             self.assertEqual(vertices.call_args.args[-1], len(palette) == 3)
             count, = struct.unpack_from("<I", model.parts[0], 28)
             self.assertEqual([struct.unpack_from("<I", model.parts[0], 32 + 68 * i)[0] for i in range(count)], want)
+
+    def test_object_rejects_oversized_bone_palette_and_index_budget_before_allocating(self):
+        data = bytearray(512)
+        struct.pack_into(">3I", data, 0x34, 11, 0, 1_000_000)
+        model = doax2.Model.__new__(doax2.Model)
+        model.xpr, model.cloth, model.hands, model.parts, model.covered_bones = mock.Mock(d=bytes(data)), False, {}, [], set()
+        model.geometry, model.info = mock.Mock(offs={11: 0}), mock.Mock(offs={11: 0})
+        with mock.patch.object(doax2, "Chunk", return_value=mock.Mock(offs=[])):
+            with self.assertRaisesRegex(ValueError, "1000000 bones"):
+                model._object(4, 11)
+
+        # Over-budget material strip length fails before np.frombuffer / _triangles run.
+        data = bytearray(512)
+        struct.pack_into(">3I", data, 0x34, 11, 0, 0)
+        over = doax2.MAX_MATERIAL_INDICES + 1
+        struct.pack_into(">9I", data, 256, 0, 0, 0, 0, 0, over, 1, 64, 0)
+        model.xpr = mock.Mock(d=bytes(data))
+        model.xpr.of.return_value = [None]
+        model.vertex_buffers, model.index_buffers = [(0, 512)], [(0, 2 * over)]
+        model.rest, model.skeleton = {11: np.zeros(3, np.float32)}, {4: np.zeros(3, np.float32)}
+        model.total_indices = 0
+        with mock.patch.object(doax2, "Chunk", return_value=mock.Mock(offs=[256])), \
+                mock.patch.object(doax2, "decls", return_value=[(0, 0, 4, 0, 32, [])]), \
+                mock.patch.object(doax2, "_triangles") as triangles:
+            with self.assertRaisesRegex(ValueError, "strip indices"):
+                model._object(4, 11)
+        triangles.assert_not_called()
+
+        # Aggregate model index budget also rejects before allocating.
+        struct.pack_into(">9I", data, 256, 0, 0, 0, 0, 0, 10, 1, 64, 0)
+        model.xpr = mock.Mock(d=bytes(data))
+        model.xpr.of.return_value = [None]
+        model.total_indices = doax2.MAX_MODEL_INDICES - 5
+        with mock.patch.object(doax2, "Chunk", return_value=mock.Mock(offs=[256])), \
+                mock.patch.object(doax2, "decls", return_value=[(0, 0, 4, 0, 32, [])]), \
+                mock.patch.object(doax2, "_triangles") as triangles:
+            with self.assertRaisesRegex(ValueError, "strip indices"):
+                model._object(4, 11)
+        triangles.assert_not_called()
 
 
 class PackTests(unittest.TestCase):
@@ -221,6 +264,57 @@ class PackTests(unittest.TestCase):
                 mock.patch.object(importer, "import_doax2") as run:
             self.assertEqual(importer.main(["disc.iso"]), importer.RUNNING_EXIT)
         run.assert_not_called()
+
+    def test_missing_hand_morph_or_broken_pool_exits_cleanly_without_replacing_pack(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            disc = root / "doax2"
+            disc.mkdir()
+            (disc / "chr.afs").write_bytes(make_afs(["other.bin"]))
+            (disc / "werone.afs").write_bytes(make_afs(["vtn_sp_e_m", "vtn_sp_e_m"]))
+            (disc / "wertwo.afs").write_bytes(make_afs(["vls_on_y_m", "vls_on_y_m"]))
+            pack = root / "doax2-suits.pack"
+            pack.write_bytes(b"existing-pack")
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(importer, "refuse_if_running", return_value=False), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = importer.main([str(disc), "--out", str(pack), "--jobs", "1"])
+            self.assertEqual(code, 1)
+            self.assertIn("hand_vacance.bin", err.getvalue())
+            self.assertEqual(pack.read_bytes(), b"existing-pack")
+
+            err = io.StringIO()
+            with mock.patch.object(importer, "refuse_if_running", return_value=False), \
+                    mock.patch.object(importer, "import_doax2", side_effect=importer.BrokenProcessPool("worker died")), \
+                    contextlib.redirect_stderr(err):
+                self.assertEqual(importer.main([str(disc), "--out", str(pack)]), 1)
+            self.assertIn("worker died", err.getvalue())
+            self.assertEqual(pack.read_bytes(), b"existing-pack")
+
+    def test_standalone_publish_discards_staging_when_game_starts_mid_conversion(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            pack = root / "private" / importer.PACK_NAME
+            pack.parent.mkdir(parents=True)
+            pack.write_bytes(b"old-pack")
+            converted = [((1000, "", 0, "A"), {"vtn": [b"head", b"suit"]}, [])]
+
+            @contextlib.contextmanager
+            def started_guard(_root):
+                yield False
+
+            err = io.StringIO()
+            with mock.patch.object(importer, "ROOT", root), \
+                    mock.patch.object(importer, "refuse_if_running", return_value=False), \
+                    mock.patch.object(importer, "costume_publish_guard", started_guard), \
+                    mock.patch.object(importer, "import_doax2",
+                                      lambda _src, out, _jobs, guard_root=None: importer.write_pack(
+                                          out, iter(converted), guard_root=guard_root) and 0), \
+                    contextlib.redirect_stderr(err):
+                code = importer.main(["disc.iso", "--out", str(pack)])
+            self.assertEqual(code, importer.RUNNING_EXIT)
+            self.assertEqual(pack.read_bytes(), b"old-pack")
+            self.assertEqual([p.name for p in pack.parent.iterdir()], [pack.name])
 
 
 if __name__ == "__main__":

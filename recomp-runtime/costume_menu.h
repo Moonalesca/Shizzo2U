@@ -23,6 +23,10 @@ bool recomp_costume_menu_enabled(void);
 bool recomp_costume_menu_open_source(RecompSuitPack **pack, RecompSuitDisc **disc);
 int recomp_costume_menu_girl(uint8_t character);
 const char *recomp_costume_menu_item(unsigned index, int *girl, bool *favorite);
+/* Stable (pack girl name, suit ID) for menu index `index`, or false if out of
+   range. Workers that open their own pack handles resolve against this pair so
+   catalog shifts (e.g. a disconnected DOAXBV disc) cannot draw the wrong suit. */
+bool recomp_costume_menu_item_id(unsigned index, char girl_name[16], uint32_t *suit_id);
 /* Original DOAXBV owner character (recomp_suit_origin) for pack entry `index`,
    or -1 when unknown. */
 int recomp_costume_menu_item_origin(unsigned index);

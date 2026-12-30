@@ -108,10 +108,47 @@ const char *recomp_costume_menu_item(unsigned index, int *girl, bool *favorite)
     return suit_label((int)index);
 }
 
+bool recomp_costume_menu_item_id(unsigned index, char girl_name[16], uint32_t *suit_id)
+{
+    if (!menu.pack || index >= menu.count || !girl_name || !suit_id) return false;
+    const RecompSuitPackSuit *su = recomp_suit_pack_suit(menu.pack, index);
+    const RecompSuitPackGirl *gi = su ? recomp_suit_pack_girl(menu.pack, su->girl) : NULL;
+    if (!gi || !gi->name[0]) return false;
+    snprintf(girl_name, 16u, "%s", gi->name);
+    *suit_id = su->suit;
+    return true;
+}
+
 int recomp_costume_menu_item_origin(unsigned index)
 {
     if (!menu.pack || index >= menu.count) return -1;
     return recomp_suit_origin(recomp_suit_pack_suit(menu.pack, index)->suit);
+}
+
+static bool pack_entry_matches(const RecompSuitPack *pack, uint32_t index,
+    const char *girl_name, uint32_t suit_id)
+{
+    const RecompSuitPackSuit *su = recomp_suit_pack_suit(pack, index);
+    if (!su || su->suit != suit_id) return false;
+    const RecompSuitPackGirl *gi = recomp_suit_pack_girl(pack, su->girl);
+    return gi != NULL && strcmp(gi->name, girl_name) == 0;
+}
+
+static bool resolve_pack_index(const RecompSuitPack *pack, uint32_t hint,
+    const char *girl_name, uint32_t suit_id, uint32_t *out)
+{
+    if (!pack || !girl_name || !girl_name[0]) return false;
+    const uint32_t count = recomp_suit_pack_suit_count(pack);
+    if (hint < count && pack_entry_matches(pack, hint, girl_name, suit_id)) {
+        *out = hint;
+        return true;
+    }
+    for (uint32_t i = 0u; i < count; ++i)
+        if (pack_entry_matches(pack, i, girl_name, suit_id)) {
+            *out = i;
+            return true;
+        }
+    return false;
 }
 
 /* A suit takes tens to hundreds of ms to build, so one thread builds them with
@@ -123,6 +160,8 @@ static struct {
     bool quit;
     int building;                        /* -1 none */
     int want[RECOMP_COSTUME_FIGHTERS];   /* each bank's latest request, -1 none */
+    char want_girl[RECOMP_COSTUME_FIGHTERS][16];
+    uint32_t want_suit[RECOMP_COSTUME_FIGHTERS];
     int done[RECOMP_COSTUME_FIGHTERS];   /* built for that bank, not yet cached; -1 none */
     RecompCostumeAsset *built[RECOMP_COSTUME_FIGHTERS]; /* NULL: it failed */
 } loader;
@@ -142,11 +181,17 @@ static int loader_run(void *unused)
             continue;
         }
         const int index = loader.building = loader.want[bank];
+        char girl_name[16];
+        memcpy(girl_name, loader.want_girl[bank], sizeof girl_name);
+        const uint32_t suit_id = loader.want_suit[bank];
         for (int b = 0; b < RECOMP_COSTUME_FIGHTERS; ++b)
             if (loader.want[b] == index) loader.want[b] = -1;
         SDL_UnlockMutex(loader.lock);
-        RecompCostumeAsset *a = pack ? calloc(1, sizeof *a) : NULL;
-        if (a && !recomp_costume_asset_load(pack, (uint32_t)index, 0u, disc, a)) {
+        uint32_t worker_index = 0u;
+        RecompCostumeAsset *a =
+            resolve_pack_index(pack, (uint32_t)index, girl_name, suit_id, &worker_index)
+            ? calloc(1, sizeof *a) : NULL;
+        if (a && !recomp_costume_asset_load(pack, worker_index, 0u, disc, a)) {
             recomp_costume_asset_free(a);
             a = NULL;
         }
@@ -196,10 +241,17 @@ static bool loader_start(void)
 static void loader_want(unsigned bank, int index)
 {
     if (!loader.thread) return;
+    char girl_name[16] = "";
+    uint32_t suit_id = 0u;
+    if (index >= 0 && !recomp_costume_menu_item_id((unsigned)index, girl_name, &suit_id)) index = -1;
     SDL_LockMutex(loader.lock);
     for (int b = 0; b < RECOMP_COSTUME_FIGHTERS && index >= 0; ++b)
         if (loader.done[b] == index) index = -1;
     loader.want[bank] = index == loader.building ? -1 : index;
+    if (loader.want[bank] >= 0) {
+        memcpy(loader.want_girl[bank], girl_name, sizeof loader.want_girl[bank]);
+        loader.want_suit[bank] = suit_id;
+    }
     SDL_SignalCondition(loader.wake);
     SDL_UnlockMutex(loader.lock);
 }

@@ -113,7 +113,7 @@ def _hend3n(words):
     for k, (shift, bits) in enumerate(((0, 11), (11, 11), (22, 10))):
         value = (words >> shift & (1 << bits) - 1).astype(np.int32)
         value -= (value >> (bits - 1)) << bits
-        out[:, k] = value / float((1 << (bits - 1)) - 1)
+        out[:, k] = np.maximum(-1.0, value / float((1 << (bits - 1)) - 1))
     return out
 
 
@@ -203,6 +203,10 @@ def hand_poses(morphs):
     return out
 
 
+MAX_MATERIAL_INDICES = 1 << 18
+MAX_MODEL_INDICES = 1 << 20
+
+
 class Model:
     """One body shape's textures and DXC1 parts from an XPR2 and its CAT."""
 
@@ -211,6 +215,7 @@ class Model:
         self.xpr, self.cloth, self.first_texture = xpr, cloth, first_texture
         self.textures, self.parts, self.slots = [], [], {}
         self.covered_bones = set()
+        self.total_indices = 0
         self.hands, self.hand_offsets = hands or {}, []
         chunks = xpr.chunks()
         self.geometry, self.info = chunks["MdlGeo"], chunks["MdlInfo"]
@@ -241,9 +246,9 @@ class Model:
         ident, _, count = u32s(d, info + 0x34, 3)
         if ident != obj:
             raise ValueError(f"DOAX2 object {obj} is recorded as {ident}")
+        if count > 4:
+            raise ValueError(f"DOAX2 object {obj} has {count} bones")
         palette = struct.unpack_from(f">{count}h", d, info + 0x90) if count else (obj,)
-        if len(palette) > 4:
-            raise ValueError(f"DOAX2 object {obj} has {len(palette)} bones")
         # The forearm's weights share out a twist DOA2U's forearm bone already has. Without
         # them it meets the elbow and wrist parts exactly, as DOAXBV's one-bone forearm does.
         rigid = own_bone in FOREARMS and len(palette) == 3
@@ -270,6 +275,10 @@ class Model:
             index_address, index_size = self.index_buffers[index_buffer]
             if vertex_count * stride > size or 2 * (first + length) > index_size:
                 raise ValueError(f"DOAX2 object {obj} overruns its buffers")
+            total_indices = getattr(self, "total_indices", 0)
+            if length > MAX_MATERIAL_INDICES or total_indices + length > MAX_MODEL_INDICES:
+                raise ValueError(f"DOAX2 object {obj} has too many strip indices")
+            self.total_indices = total_indices + length
             strip = np.frombuffer(d, ">u2", length, index_address + 2 * first).astype(np.int64)
             indices = _triangles(strip)
             if not indices.size:

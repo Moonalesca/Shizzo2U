@@ -85,6 +85,8 @@ struct Job {
     std::array<Vec3, kSkeletonBones> skeleton{};
     Source xpr, cat;
     std::vector<uint8_t> materials;
+    char suitGirl[16]{};
+    uint32_t suitId = 0u;
 };
 
 /* ---- Files ---------------------------------------------------------------- */
@@ -799,10 +801,26 @@ bool drawSuit(Suits &suits, const Job &job, uint32_t index, Canvas &canvas)
         suits.opened = true;
         recomp_costume_menu_open_source(&suits.pack, &suits.disc);
     }
-    if (suits.pack == nullptr) return false;
+    if (suits.pack == nullptr || job.suitGirl[0] == '\0') return false;
+    const uint32_t count = recomp_suit_pack_suit_count(suits.pack);
+    auto matches = [&](uint32_t i) {
+        if (i >= count) return false;
+        const RecompSuitPackSuit *su = recomp_suit_pack_suit(suits.pack, i);
+        if (su == nullptr || su->suit != job.suitId) return false;
+        const RecompSuitPackGirl *gi = recomp_suit_pack_girl(suits.pack, su->girl);
+        return gi != nullptr && std::strcmp(gi->name, job.suitGirl) == 0;
+    };
+    uint32_t workerIndex = UINT32_MAX;
+    if (matches(index)) {
+        workerIndex = index;
+    } else {
+        for (uint32_t i = 0u; i < count; ++i)
+            if (matches(i)) { workerIndex = i; break; }
+    }
+    if (workerIndex == UINT32_MAX) return false;
     const std::unique_ptr<RecompCostumeAsset, AssetFree> asset(
         static_cast<RecompCostumeAsset *>(std::calloc(1u, sizeof(RecompCostumeAsset))));
-    if (!asset || !recomp_costume_asset_load(suits.pack, index, 0u, suits.disc, asset.get())) return false;
+    if (!asset || !recomp_costume_asset_load(suits.pack, workerIndex, 0u, suits.disc, asset.get())) return false;
 
     const Pose pose = standingPose(job.skeleton);
     const float relaxed[2] = {0.0f, 0.0f};
@@ -958,7 +976,10 @@ Job makeJob(uint32_t key)
     const uint32_t skeleton = *recomp_memory_u32(SKELETONS + character * 4u);
     for (uint32_t b = 0u; skeleton != 0u && b < kSkeletonBones; ++b)
         std::memcpy(&job.skeleton[b], recomp_memory(skeleton + b * 16u, sizeof(Vec3)), sizeof(Vec3));
-    if ((key & 0x40000000u) == 0u) return job;
+    if ((key & 0x40000000u) == 0u) {
+        recomp_costume_menu_item_id(key & 0xffffu, job.suitGirl, &job.suitId);
+        return job;
+    }
 
     addMaterials(GAME_MATERIALS, job.materials);
     addMaterials(*recomp_memory_u32(FIGHTER_MATERIALS + character * 4u), job.materials);
