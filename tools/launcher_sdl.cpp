@@ -539,14 +539,34 @@ bool discMissingDoa1u(const std::string &root)
     return has_disc;
 }
 
-Settings loadSettings(const std::string &path)
+using SettingEntries = std::vector<std::pair<std::string, std::string>>;
+
+// The file is shared: the Windows launcher, the in-game PC SETTINGS page
+// and run_game.py read keys this launcher does not write, so keep every entry it does not own.
+bool readEntries(const std::string &path, SettingEntries &entries)
+{
+    std::ifstream existing(path, std::ios::binary);
+    if (existing.is_open()) {
+        const std::string text{std::istreambuf_iterator<char>(existing), std::istreambuf_iterator<char>()};
+        existing.close();
+        if (text.find_first_not_of(" \t\r\n") != std::string::npos && !jsonEntries(text, entries))
+            return false;
+    } else {
+        std::error_code error;
+        if (std::filesystem::exists(path, error) || error) return false;
+    }
+    return true;
+}
+
+Settings loadSettings(const std::string &path, SettingEntries *out_entries = nullptr, bool *out_readable = nullptr)
 {
     Settings settings;
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return settings;
-    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    std::vector<std::pair<std::string, std::string>> entries;
-    if (!jsonEntries(text, entries)) return settings;
+    SettingEntries entries;
+    const bool readable = readEntries(path, entries);
+    if (out_readable != nullptr) *out_readable = readable;
+    if (!readable) return settings;
+    if (out_entries != nullptr) *out_entries = entries;
+    if (entries.empty()) return settings;
     settings.game = entryStr(entries, "game", "doa2u");
     if (settings.game != "doa1u") settings.game = "doa2u";
     settings.height = entryInt(entries, "height", 0);
@@ -586,25 +606,6 @@ int hitVoicesChoice(const Settings &settings)
 {
     return !settings.hit_voices ? 0
         : settings.hit_voice_volume == "quiet" ? 1 : settings.hit_voice_volume == "loud" ? 3 : 2;
-}
-
-using SettingEntries = std::vector<std::pair<std::string, std::string>>;
-
-// The file is shared: the Windows launcher, the in-game PC SETTINGS page
-// and run_game.py read keys this launcher does not write, so keep every entry it does not own.
-bool readEntries(const std::string &path, SettingEntries &entries)
-{
-    std::ifstream existing(path, std::ios::binary);
-    if (existing.is_open()) {
-        const std::string text{std::istreambuf_iterator<char>(existing), std::istreambuf_iterator<char>()};
-        existing.close();
-        if (text.find_first_not_of(" \t\r\n") != std::string::npos && !jsonEntries(text, entries))
-            return false;
-    } else {
-        std::error_code error;
-        if (std::filesystem::exists(path, error) || error) return false;
-    }
-    return true;
 }
 
 void putEntry(SettingEntries &entries, const char *key, const std::string &value)
@@ -3250,12 +3251,122 @@ struct Launcher {
     }
 };
 
-// Text and defaults from the shared schema; a missing or mismatched entry keeps the built-in ones.
-void applySchema(Launcher &launcher, const std::string &settings_path)
+enum class SchemaKind { Null, Bool, Int, String };
+struct SchemaValue {
+    SchemaKind kind;
+    bool b = false;
+    int n = 0;
+    const char *s = nullptr;
+    static SchemaValue makeNull() { return {SchemaKind::Null, false, 0, nullptr}; }
+    static SchemaValue makeBool(bool v) { return {SchemaKind::Bool, v, 0, nullptr}; }
+    static SchemaValue makeInt(int v) { return {SchemaKind::Int, false, v, nullptr}; }
+    static SchemaValue makeString(const char *v) { return {SchemaKind::String, false, 0, v}; }
+};
+struct SchemaChoiceSpec {
+    SchemaValue value;
+    std::vector<std::pair<const char *, SchemaValue>> also;
+};
+
+bool schemaValueMatches(const std::string &raw, const SchemaValue &expected)
 {
-    SettingEntries schema, saved;
+    switch (expected.kind) {
+    case SchemaKind::Null: return raw == "null";
+    case SchemaKind::Bool: return raw == (expected.b ? "true" : "false");
+    case SchemaKind::Int: return raw == std::to_string(expected.n);
+    case SchemaKind::String: {
+        std::string decoded;
+        return jsonDecodeString(raw, decoded) && decoded == expected.s;
+    }
+    }
+    return false;
+}
+
+bool expectedSchemaChoices(Item item, std::vector<SchemaChoiceSpec> &out)
+{
+    out.clear();
+    switch (item) {
+    case GAME:
+        for (const char *v : kGames) out.push_back({SchemaValue::makeString(v), {}});
+        return true;
+    case RESOLUTION:
+        for (int v : kHeights) out.push_back({SchemaValue::makeInt(v), {}});
+        return true;
+    case DISPLAY_MODE:
+        for (const char *v : kDisplayModes) out.push_back({SchemaValue::makeString(v), {}});
+        return true;
+    case WIDESCREEN:
+        for (size_t i = 0; i < std::size(kScreens); ++i)
+            out.push_back({SchemaValue::makeString(kScreens[i]), {{"widescreen", SchemaValue::makeBool(i != 0)}}});
+        return true;
+    case FPS:
+        for (int v : kFpsValues) out.push_back({SchemaValue::makeInt(v), {}});
+        return true;
+    case MSAA:
+        for (int v : kSamples) out.push_back({SchemaValue::makeInt(v), {}});
+        return true;
+    case SHARPEN:
+        for (const char *v : kSharpens) out.push_back({SchemaValue::makeString(v), {}});
+        return true;
+    case LIGHTING:
+        out.push_back({SchemaValue::makeString("original"), {}});
+        out.push_back({SchemaValue::makeString("per-pixel"), {}});
+        return true;
+    case HIT_VOICES:
+        out.push_back({SchemaValue::makeNull(), {{"hitVoices", SchemaValue::makeBool(false)}}});
+        out.push_back({SchemaValue::makeString("quiet"), {{"hitVoices", SchemaValue::makeBool(true)}}});
+        out.push_back({SchemaValue::makeString("normal"), {{"hitVoices", SchemaValue::makeBool(true)}}});
+        out.push_back({SchemaValue::makeString("loud"), {{"hitVoices", SchemaValue::makeBool(true)}}});
+        return true;
+    case TEXTURE_DUMP:
+        for (const char *v : kDumps) out.push_back({SchemaValue::makeString(v), {}});
+        return true;
+    case KEYBOARD_PORT:
+        for (int i = 0; i < 4; ++i) out.push_back({SchemaValue::makeInt(i), {}});
+        return true;
+    case MAIN_MENU: case UNLOCKS: case DEDICATION:
+        out.push_back({SchemaValue::makeBool(true), {}});
+        out.push_back({SchemaValue::makeBool(false), {}});
+        return true;
+    case SMAA: case AO: case UI_UPSCALE: case VRR: case SURROUND: case SKIP_INTRO:
+    case CPU_COSTUMES: case STAGE_SELECT: case FREE_CAMERA: case SWIMSUITS:
+    case START_FAVORITE: case CHECK_UPDATES:
+        out.push_back({SchemaValue::makeBool(false), {}});
+        out.push_back({SchemaValue::makeBool(true), {}});
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool schemaChoicesMatch(const std::vector<SchemaChoiceSpec> &expected, const std::vector<SettingEntries> &parsed)
+{
+    if (parsed.size() != expected.size()) return false;
+    for (size_t i = 0; i < expected.size(); ++i) {
+        const std::string *value = findEntry(parsed[i], "value");
+        if (value == nullptr || !schemaValueMatches(*value, expected[i].value)) return false;
+        const std::string *more = findEntry(parsed[i], "also");
+        if (expected[i].also.empty()) {
+            if (more != nullptr && *more != "null") {
+                SettingEntries also;
+                if (!jsonEntries(*more, also) || !also.empty()) return false;
+            }
+        } else {
+            SettingEntries also;
+            if (more == nullptr || !jsonEntries(*more, also) || also.size() != expected[i].also.size()) return false;
+            for (const auto &[also_key, also_expected] : expected[i].also) {
+                const std::string *actual = findEntry(also, also_key);
+                if (actual == nullptr || !schemaValueMatches(*actual, also_expected)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Text and defaults from the shared schema; a missing or mismatched entry keeps the built-in ones.
+void applySchema(Launcher &launcher, const SettingEntries &saved, bool settings_readable)
+{
+    SettingEntries schema;
     if (!readEntries(launcher.root + "/tools/launcher_settings_schema.json", schema)) return;
-    if (!readEntries(settings_path, saved)) saved.clear();
     static std::deque<std::string> texts; // owns what kRows points at
     for (const auto &[item, key] : kSchemaKeys) {
         const std::string *raw = findEntry(schema, key);
@@ -3267,34 +3378,49 @@ void applySchema(Launcher &launcher, const std::string &settings_path)
             std::string decoded;
             if (value != nullptr && jsonDecodeString(*value, decoded)) field = texts.emplace_back(decoded).c_str();
         };
-        text(row.label, "label");
-        if (item != CHOOSE_ISO) text(row.info, "description");
-        text(row.section, "section");
-        if (item == CHOOSE_ISO) continue;
         const std::string *list = findEntry(entry, "choices");
-        const std::vector<std::string> choices = jsonElements(list != nullptr ? *list : std::string());
-        if (static_cast<int>(choices.size()) != row.count) continue;
-        const std::string *fallback = findEntry(entry, "default");
+        if (item == CHOOSE_ISO) {
+            if (list != nullptr) continue;
+            text(row.label, "label");
+            text(row.section, "section");
+            continue;
+        }
+        std::vector<SettingEntries> parsed_choices;
+        std::vector<SchemaChoiceSpec> expected;
+        if (list != nullptr) {
+            const std::vector<std::string> choices = jsonElements(*list);
+            if (static_cast<int>(choices.size()) != row.count || !expectedSchemaChoices(item, expected)) continue;
+            parsed_choices.resize(choices.size());
+            bool ok = true;
+            for (size_t i = 0; i < choices.size(); ++i)
+                if (!jsonEntries(choices[i], parsed_choices[i])) { ok = false; break; }
+            if (!ok || !schemaChoicesMatch(expected, parsed_choices)) continue;
+        }
+        text(row.label, "label");
+        text(row.info, "description");
+        text(row.section, "section");
+        if (list == nullptr) continue;
         std::vector<std::string> labels;
-        bool is_saved = findEntry(saved, key) != nullptr;
-        int index = -1;
+        labels.reserve(parsed_choices.size());
         for (int i = 0; i < row.count; ++i) {
-            SettingEntries choice, also;
-            if (!jsonEntries(choices[i], choice)) break;
-            std::string label = entryStr(choice, "label", "");
+            std::string label = entryStr(parsed_choices[static_cast<size_t>(i)], "label", "");
             if (label.find_first_not_of(" \t\r\n") == std::string::npos)
                 label = Launcher::choiceText(item, i);
             labels.push_back(std::move(label));
-            const std::string *value = findEntry(choice, "value");
-            if (index < 0 && fallback != nullptr && *fallback != "null" && value != nullptr && *value == *fallback) index = i;
-            const std::string *more = findEntry(choice, "also");
-            if (more != nullptr && jsonEntries(*more, also))
-                for (const auto &other : also) is_saved = is_saved || findEntry(saved, other.first.c_str()) != nullptr;
         }
-        if (static_cast<int>(labels.size()) != row.count) continue;
-        g_choice_labels[item] = labels;
+        g_choice_labels[item] = std::move(labels);
+        const std::string *fallback = findEntry(entry, "default");
+        if (fallback == nullptr || *fallback == "null") continue;
+        int index = -1;
+        for (int i = 0; i < row.count; ++i) {
+            if (schemaValueMatches(*fallback, expected[static_cast<size_t>(i)].value)) { index = i; break; }
+        }
         if (index < 0) continue;
         launcher.defaults[item] = index;
+        bool is_saved = !settings_readable || findEntry(saved, key) != nullptr;
+        for (const auto &spec : expected)
+            for (const auto &other : spec.also)
+                is_saved = is_saved || findEntry(saved, other.first) != nullptr;
         if (!is_saved) launcher.choice[item] = index;
     }
 }
@@ -3334,7 +3460,9 @@ int main(int argc, char **argv)
 {
     const std::string root = argc > 1 ? argv[1] : ".";
     const std::string settings_path = root + "/private/launcher.json";
-    Settings settings = loadSettings(settings_path);
+    SettingEntries saved_entries;
+    bool settings_readable = true;
+    Settings settings = loadSettings(settings_path, &saved_entries, &settings_readable);
     // Older builds kept Jukebox albums in private/jukebox; tools/import_soundtrack.py writes jukebox/.
     {
         std::error_code ec;
@@ -3485,7 +3613,7 @@ int main(int argc, char **argv)
     launcher.choice[KEYBOARD_PORT] = settings.keyboard_port & 3;
     const Settings loaded = settings;
     const int loaded_screen = launcher.choice[WIDESCREEN];
-    applySchema(launcher, settings_path);
+    applySchema(launcher, saved_entries, settings_readable);
     launcher.refreshGameState();
     if (launcher.updater_available && launcher.choice[CHECK_UPDATES] != 0) launcher.startUpdate(true);
     if (launcher.needs_rebuild) launcher.startUpdateBuild();

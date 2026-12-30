@@ -166,10 +166,12 @@ func boolSetting(_ key: String, _ fallback: Bool) -> Bool {
 func stringSetting(_ key: String, _ fallback: String) -> String {
     settings[key] as? String ?? fallback
 }
+func decodeHitVoiceVolume(_ volume: String?, fallback: Int) -> Int {
+    volume == "quiet" ? 1 : volume == "normal" ? 2 : volume == "loud" ? 3 : fallback
+}
 func hitVoicesIndex(_ saved: [String: Any]) -> Int {
     guard (saved["hitVoices"] as? NSNumber)?.boolValue ?? true else { return 0 }
-    let volume = saved["hitVoiceVolume"] as? String
-    return volume == "quiet" ? 1 : volume == "loud" ? 3 : 2
+    return decodeHitVoiceVolume(saved["hitVoiceVolume"] as? String, fallback: 2)
 }
 func screenSetting() -> String {
     settings["screen"] as? String ?? (boolSetting("widescreen", true) ? "16:9" : "4:3")
@@ -199,6 +201,67 @@ func font(_ name: String, _ size: CGFloat) -> NSFont { NSFont(name: name, size: 
 let schema: [String: Any] = (try? Data(contentsOf: root.appendingPathComponent("tools/launcher_settings_schema.json")))
     .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
 
+enum SchemaValue {
+    case null, bool(Bool), int(Int), string(String)
+    func matches(_ raw: Any?) -> Bool {
+        guard let raw = raw else { return false }
+        switch self {
+        case .null:
+            return raw is NSNull
+        case .bool(let expected):
+            guard let num = raw as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() else { return false }
+            return num.boolValue == expected
+        case .int(let expected):
+            guard let num = raw as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else { return false }
+            return num.intValue == expected && num.doubleValue == Double(expected)
+        case .string(let expected):
+            return (raw as? String) == expected
+        }
+    }
+}
+
+func expectedSchemaChoices(_ key: String) -> [(SchemaValue, [String: SchemaValue])]? {
+    switch key {
+    case "game": return games.map { (.string($0), [:]) }
+    case "height": return heights.map { (.int($0), [:]) }
+    case "displayMode": return displayModes.map { (.string($0), [:]) }
+    case "screen": return screens.enumerated().map { (.string($0.element), ["widescreen": .bool($0.offset != 0)]) }
+    case "fps": return fpsValues.map { (.int($0), [:]) }
+    case "msaa": return samples.map { (.int($0), [:]) }
+    case "sharpen": return sharpens.map { (.string($0), [:]) }
+    case "lighting": return [(.string("original"), [:]), (.string("per-pixel"), [:])]
+    case "hitVoiceVolume": return [(.null, ["hitVoices": .bool(false)]), (.string("quiet"), ["hitVoices": .bool(true)]),
+                                   (.string("normal"), ["hitVoices": .bool(true)]), (.string("loud"), ["hitVoices": .bool(true)])]
+    case "textureDump": return dumps.map { (.string($0), [:]) }
+    case "keyboardPort": return (0...3).map { (.int($0), [:]) }
+    case "menuCategories", "unlockAll", "dedicationCard":
+        return [(.bool(true), [:]), (.bool(false), [:])]
+    case "smaa", "ambientOcclusion", "uiUpscale", "vrr", "surround", "skipIntro",
+         "randomCpuCostumes", "classicStageSelect", "freeCamera", "swimsuits",
+         "swimsuit_start_favorite", "checkUpdates":
+        return [(.bool(false), [:]), (.bool(true), [:])]
+    default: return nil
+    }
+}
+
+func schemaChoicesMatch(_ expected: [(SchemaValue, [String: SchemaValue])], _ choices: [[String: Any]]) -> Bool {
+    guard choices.count == expected.count else { return false }
+    for (choice, spec) in zip(choices, expected) {
+        guard spec.0.matches(choice["value"]) else { return false }
+        if spec.1.isEmpty {
+            if let rawAlso = choice["also"], !(rawAlso is NSNull) {
+                guard let also = rawAlso as? [String: Any], also.isEmpty else { return false }
+            }
+        } else {
+            guard let also = choice["also"] as? [String: Any], also.count == spec.1.count else { return false }
+            for (alsoKey, alsoExpected) in spec.1 {
+                guard alsoExpected.matches(also[alsoKey]) else { return false }
+            }
+        }
+    }
+    return true
+}
+
 // A setting with its choices, or an action row when action != nil.
 final class Row {
     var label: String
@@ -218,11 +281,26 @@ final class Row {
     // Text and defaults from the shared schema; a missing or mismatched entry keeps the built-in ones.
     func applySchema(_ key: String) {
         guard let entry = schema[key] as? [String: Any] else { return }
+        if action != nil {
+            if entry["choices"] != nil { return }
+            label = entry["label"] as? String ?? label
+            section = entry["section"] as? String ?? section
+            return
+        }
+        var validatedChoices: [[String: Any]]?
+        var validatedSpec: [(SchemaValue, [String: SchemaValue])]?
+        if let rawChoices = entry["choices"] {
+            guard let choices = rawChoices as? [[String: Any]],
+                  choices.count == names.count,
+                  let expected = expectedSchemaChoices(key),
+                  schemaChoicesMatch(expected, choices) else { return }
+            validatedChoices = choices
+            validatedSpec = expected
+        }
         label = entry["label"] as? String ?? label
-        section = entry["section"] as? String ?? section
-        guard action == nil else { return }
         info = entry["description"] as? String ?? info
-        guard let choices = entry["choices"] as? [[String: Any]], choices.count == names.count else { return }
+        section = entry["section"] as? String ?? section
+        guard let choices = validatedChoices, let expected = validatedSpec else { return }
         let builtIn = names
         names = choices.enumerated().map { idx, choice in
             if let text = choice["label"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -230,10 +308,10 @@ final class Row {
             }
             return builtIn[idx]
         }
-        guard let fallback = entry["default"] as? NSObject,
-              let found = choices.firstIndex(where: { fallback.isEqual($0["value"]) }) else { return }
+        guard let fallback = entry["default"], !(fallback is NSNull),
+              let found = expected.firstIndex(where: { $0.0.matches(fallback) }) else { return }
         defaultIndex = found
-        let keys = [key] + choices.flatMap { ($0["also"] as? [String: Any]).map { also in Array(also.keys) } ?? [] }
+        let keys = [key] + expected.flatMap { Array($0.1.keys) }
         if keys.allSatisfy({ settings[$0] == nil }) { index = found }
     }
 }
@@ -1178,8 +1256,7 @@ final class LauncherView: NSView {
                     hitVoices.index == 0,
                     (latest["hitVoices"] as? Bool) == true {
                     if !hitVoicesEditedDuringTask {
-                        let vol = latest["hitVoiceVolume"] as? String ?? "normal"
-                        hitVoices.index = vol == "quiet" ? 1 : vol == "loud" ? 3 : hitVoices.defaultIndex
+                        hitVoices.index = decodeHitVoiceVolume(latest["hitVoiceVolume"] as? String, fallback: hitVoices.defaultIndex)
                     } else if let error = saveHitVoicesOff() {
                         saveError = error
                     }

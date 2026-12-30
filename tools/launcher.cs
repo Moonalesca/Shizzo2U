@@ -757,20 +757,102 @@ class LauncherForm : Form
         return new Row { Label = label, Info = info, Names = names, Index = second ? 1 : 0, Default = fallback, IsToggle = isToggle, Section = section, Advanced = advanced };
     }
 
+    static bool ChoiceMatches(Dictionary<string, object> choice, object expectedValue, Dictionary<string, object> expectedAlso)
+    {
+        object value;
+        if (!choice.TryGetValue("value", out value) || !Equals(value, expectedValue)) return false;
+        object rawAlso;
+        bool hasAlso = choice.TryGetValue("also", out rawAlso) && rawAlso != null;
+        if (expectedAlso == null)
+        {
+            if (!hasAlso) return true;
+            var empty = rawAlso as Dictionary<string, object>;
+            return empty != null && empty.Count == 0;
+        }
+        var also = rawAlso as Dictionary<string, object>;
+        if (also == null || also.Count != expectedAlso.Count) return false;
+        foreach (var kv in expectedAlso)
+        {
+            object actual;
+            if (!also.TryGetValue(kv.Key, out actual) || !Equals(actual, kv.Value)) return false;
+        }
+        return true;
+    }
+
+    static bool SchemaChoicesMatch(string key, Dictionary<string, object>[] choices)
+    {
+        object[] expectedValues;
+        switch (key)
+        {
+            case "game": expectedValues = Games.Cast<object>().ToArray(); break;
+            case "height": expectedValues = Heights.Cast<object>().ToArray(); break;
+            case "displayMode": expectedValues = DisplayModes.Cast<object>().ToArray(); break;
+            case "screen": expectedValues = Screens.Cast<object>().ToArray(); break;
+            case "fps": expectedValues = FpsValues.Cast<object>().ToArray(); break;
+            case "msaa": expectedValues = Samples.Cast<object>().ToArray(); break;
+            case "sharpen": expectedValues = Sharpens.Cast<object>().ToArray(); break;
+            case "lighting": expectedValues = new object[] { "original", "per-pixel" }; break;
+            case "vulkan": expectedValues = new object[] { false, true, true }; break;
+            case "hitVoiceVolume": expectedValues = new object[] { null, "quiet", "normal", "loud" }; break;
+            case "textureDump": expectedValues = Dumps.Cast<object>().ToArray(); break;
+            case "keyboardPort": expectedValues = new object[] { 0, 1, 2, 3 }; break;
+            case "menuCategories":
+            case "unlockAll":
+            case "dedicationCard":
+                expectedValues = new object[] { true, false }; break;
+            case "smaa":
+            case "ambientOcclusion":
+            case "uiUpscale":
+            case "vrr":
+            case "surround":
+            case "skipIntro":
+            case "randomCpuCostumes":
+            case "classicStageSelect":
+            case "freeCamera":
+            case "swimsuits":
+            case "swimsuit_start_favorite":
+            case "checkUpdates":
+                expectedValues = new object[] { false, true }; break;
+            default: return false;
+        }
+        if (choices.Length != expectedValues.Length) return false;
+        for (int i = 0; i < choices.Length; i++)
+        {
+            Dictionary<string, object> also = null;
+            if (key == "screen") also = new Dictionary<string, object> { { "widescreen", i != 0 } };
+            else if (key == "vulkan") also = new Dictionary<string, object> { { "d3d12", i == 2 } };
+            else if (key == "hitVoiceVolume") also = new Dictionary<string, object> { { "hitVoices", i != 0 } };
+            if (!ChoiceMatches(choices[i], expectedValues[i], also)) return false;
+        }
+        return true;
+    }
+
     // Text and defaults from the shared schema; a missing or mismatched entry keeps the built-in ones.
     static void ApplySchema(Dictionary<string, object> schema, string key, Row row, Dictionary<string, object> saved)
     {
         object value;
         var entry = schema.TryGetValue(key, out value) ? value as Dictionary<string, object> : null;
         if (entry == null) return;
-        row.Label = Game.Str(entry, "label", row.Label);
-        if (row.Action == null) row.Info = Game.Str(entry, "description", row.Info);
-        row.Section = Game.Str(entry, "section", row.Section);
+        if (row.Action != null)
+        {
+            if (entry.ContainsKey("choices")) return;
+            row.Label = Game.Str(entry, "label", row.Label);
+            row.Section = Game.Str(entry, "section", row.Section);
+            return;
+        }
         if (row.Names == null) return;
-        var list = entry.TryGetValue("choices", out value) ? value as System.Collections.IList : null;
-        if (list == null) return;
-        var choices = list.OfType<Dictionary<string, object>>().ToArray();
-        if (choices.Length != row.Names.Length) return;
+        Dictionary<string, object>[] choices = null;
+        if (entry.TryGetValue("choices", out value))
+        {
+            var list = value as System.Collections.IList;
+            if (list == null || list.Count != row.Names.Length) return;
+            choices = list.OfType<Dictionary<string, object>>().ToArray();
+            if (choices.Length != row.Names.Length || !SchemaChoicesMatch(key, choices)) return;
+        }
+        row.Label = Game.Str(entry, "label", row.Label);
+        row.Info = Game.Str(entry, "description", row.Info);
+        row.Section = Game.Str(entry, "section", row.Section);
+        if (choices == null) return;
         row.Names = choices.Select((c, i) => {
             string label = Game.Str(c, "label", "");
             return string.IsNullOrWhiteSpace(label) ? row.Names[i] : label;
@@ -1119,10 +1201,15 @@ class LauncherForm : Form
         Invalidate();
     }
 
+    static int DecodeHitVoiceVolume(string volume, int fallback)
+    {
+        return volume == "quiet" ? 1 : volume == "normal" ? 2 : volume == "loud" ? 3 : fallback;
+    }
+
     static int HitVoicesIndex(Dictionary<string, object> settings)
     {
         string volume = Game.Str(settings, "hitVoiceVolume", "normal");
-        return !Game.Bool(settings, "hitVoices", true) ? 0 : volume == "quiet" ? 1 : volume == "loud" ? 3 : 2;
+        return !Game.Bool(settings, "hitVoices", true) ? 0 : DecodeHitVoiceVolume(volume, 2);
     }
 
     // The game can update shared settings while this window is open.
@@ -2205,8 +2292,9 @@ class LauncherForm : Form
                 {
                     if (!hitVoicesEditedDuringTask)
                     {
-                        string vol = Game.Str(latest, "hitVoiceVolume", "normal");
-                        voiceSetting.Index = vol == "quiet" ? 1 : vol == "loud" ? 3 : voiceSetting.Default;
+                        object rawVol;
+                        string vol = latest.TryGetValue("hitVoiceVolume", out rawVol) ? rawVol as string : null;
+                        voiceSetting.Index = DecodeHitVoiceVolume(vol, voiceSetting.Default);
                     }
                     else
                     {

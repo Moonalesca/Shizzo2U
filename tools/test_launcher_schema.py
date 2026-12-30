@@ -207,6 +207,7 @@ def fallbacks():
         for choice in entry.get("choices", []):
             if choice["value"] == entry["default"]:
                 result.update(choice.get("also", {}))
+                break
     del result["height"]
     return result
 
@@ -333,7 +334,7 @@ def parse_macos():
 
     found = re.findall(r'(?:bool|int|string)Setting\("(\w+)", ([^()]*?)\)', text)
     found += re.findall(r'saved\["(\w+)"\][^\n]*?\?\? (\w+)', text)
-    if 'volume == "quiet" ? 1 : volume == "loud" ? 3 : 2' in text:
+    if 'decodeHitVoiceVolume(saved["hitVoiceVolume"] as? String, fallback: 2)' in text:
         found.append(("hitVoiceVolume", '"normal"'))
     return {
         "rows": rows, "pages": pages, "hidden": {by_var[var] for var in hidden if var in by_var},
@@ -576,14 +577,16 @@ $asm = [Reflection.Assembly]::LoadFile($env:RECOMP_LAUNCHER_TEST_EXE)
 $asm.GetType('Game').GetField('Root', [Reflection.BindingFlags]'Public, Static').SetValue($null, $env:RECOMP_LAUNCHER_TEST_ROOT)
 $type = $asm.GetType('LauncherForm')
 $form = $type.GetConstructor([type[]]@([string])).Invoke(@($null))
-foreach ($name in 'smaa', 'ao') {
+foreach ($name in 'smaa', 'ao', 'vrr') {
     $row = $type.GetField($name, [Reflection.BindingFlags]'NonPublic, Instance').GetValue($form)
-    "$($row.Label)|$($row.Index)|$($row.Default)"
+    "$($row.Label)|$($row.Index)|$($row.Default)|$(($row.Names -join ','))"
 }
 '''
         changed = json.loads(json.dumps(SCHEMA))
         for key, default in (("smaa", False), ("ambientOcclusion", True)):
             changed[key].update(label="From schema", default=default)
+        # Reversed choice order is incompatible with the launcher's index mapping and must be rejected as a unit.
+        changed["vrr"].update(label="Reversed", default=True, choices=list(reversed(changed["vrr"]["choices"])))
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             build_launchers(root)
@@ -597,7 +600,19 @@ foreach ($name in 'smaa', 'ao') {
                                      "-ExecutionPolicy", "Bypass", "-Command", script],
                                     env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.split("\n")[:2], ["From schema|0|0", "From schema|0|1"])
+            self.assertEqual(result.stdout.split("\n")[:3],
+                             ["From schema|0|0|Off,On", "From schema|0|1|Off,On", "VRR|0|0|Off,On"])
+            # Also exercise a reversed two-choice SMAA entry directly.
+            reversed_smaa = json.loads(json.dumps(SCHEMA))
+            reversed_smaa["smaa"].update(label="Reversed SMAA", default=False,
+                                         choices=list(reversed(reversed_smaa["smaa"]["choices"])))
+            (root / NAME).write_text(json.dumps(reversed_smaa), encoding="utf-8")
+            (root / "private/launcher.json").unlink()
+            result = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA",
+                                     "-ExecutionPolicy", "Bypass", "-Command", script],
+                                    env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.split("\n")[0], "SMAA|1|1|Off,On")
 
 
 if __name__ == "__main__":
