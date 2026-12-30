@@ -49,7 +49,7 @@ FACES = {
 HEAD = 1
 SKULL = (0.0, 0.125, 0.0)  # its centre on DOA2U's head bone
 HAT_SCALE = 1.1  # DOA2U's animated hair is thicker than the hair DOAX2's hats go over
-FLAT_SOLE = -0.115  # flat shoes reach 0.10 m below the ankle; heels 0.13, under a foot DOA2U does not pose
+FLAT_SOLE = -0.115  # flat shoes reach 0.10 m below the ankle; heels 0.13, under a raised foot
 ACCESSORY_BONES = {"hea": {HEAD}, "fac": {HEAD}, "wri": {4, 10}, "ank": {3, 9}}
 
 # CAT bones past DOA2U's own 0..14 -> DOAXBV's helper bones.
@@ -64,7 +64,7 @@ RELATIVE = ((23, 2), (16, 0), (20, 0), (19, 0), (18, 3), (22, 9), (19, 1), (23, 
 
 UPPER_ARMS = {8: 30, 14: 31}  # drawn on the bones costume_pose.c gives half the arm's twist, as DOAXBV does
 FOREARMS = (4, 10)
-SPLIT_FOOT = -5  # the CAT's mark on a foot drawn in place of the one-piece foot and toes
+HEEL_FOOT = -5  # the CAT's mark on a foot raised for heels, drawn in place of the flat foot and toes
 TEXTURE_BITS = {12: 4, 15: 8, 6: 32}
 BLEND, DEPTH_WRITE, CLOTH = 1, 2, 16
 TRIANGLE_LIST, GREATER = 5, 4
@@ -345,10 +345,18 @@ def body(code, xpr_bytes, cat, morphs):
     lists = draw_lists(cat)
     if set(lists) != {GIRLS[code][1]}:
         raise ValueError(f"{code} has an unexpected body shape")
-    draw_list = [entry for entry in lists[GIRLS[code][1]] if entry[2] != SPLIT_FOOT]
+    draw_list = [entry for entry in lists[GIRLS[code][1]] if entry[2] != HEEL_FOOT]
     xpr = Xpr(xpr_bytes)
     skeleton = body_skeleton(draw_list, rest_positions(xpr))
     return Model(xpr, draw_list, skeleton, cloth=False, hands=hand_poses(morphs)), skeleton
+
+
+def heel_feet(code, xpr_bytes, cat, first_texture):
+    """Model of the girl's own feet, raised for heels."""
+    draw_list, xpr = draw_lists(cat)[GIRLS[code][1]], Xpr(xpr_bytes)
+    skeleton = body_skeleton([entry for entry in draw_list if entry[2] != HEEL_FOOT], rest_positions(xpr))
+    return Model(xpr, [entry for entry in draw_list if entry[2] == HEEL_FOOT], skeleton, cloth=False,
+                 first_texture=first_texture)
 
 
 def suit(xpr_bytes, cat, shape, skeleton, first_texture):
@@ -437,10 +445,11 @@ def _is_hat(points):
     return bool(x.min() < -0.06 and x.max() > 0.06 and ((abs(x) < 0.03) & (abs(z) < 0.05) & (y > 0.22)).any())
 
 
-def accessory(xpr_bytes, cat, kind):
+def accessory(xpr_bytes, cat, kind, feet):
     """{girl: a DXC1 image as chunks} of an accessory, its head pieces placed on DOA2U's head bone.
 
-    Only the placements differ between girls, so a pack stores the meshes and textures once."""
+    Only the placements differ between girls, so a pack stores the meshes and textures once.
+    Heels also bring feet(girl, first texture)'s Model, which the game draws for the suit's flat feet."""
     require_numpy()
     lists, xpr, models, out = accessory_lists(cat, kind), Xpr(xpr_bytes), {}, {}
     for code in GIRLS:
@@ -470,14 +479,18 @@ def accessory(xpr_bytes, cat, kind):
                 for matrix in placed:
                     matrix[:3, :3] *= HAT_SCALE
                     matrix[3, :3] = SKULL + (matrix[3, :3] - SKULL) * HAT_SCALE
-        elif kind == "ank":
+        textures, foot_parts = model.textures, []
+        if kind == "ank":
             soles = [(_part_points(part) @ matrix[:3, :3] + matrix[3, :3])[:, 1].min()
                      for matrix, parts in zip(placed, meshes) for part in parts]
             if min(soles) < FLAT_SOLE:
-                raise ValueError("made for raised heels, and DOA2U's fighters stand flat")
-        chunks = [struct.pack("<4s5I", b"DXC1", 5, 0, len(model.textures), len(model.parts), 0), *model.textures]
+                foot = feet(code, len(textures))
+                if not {3, 9} <= foot.covered_bones:
+                    raise ValueError(f"{code} has no feet for heels")
+                textures, foot_parts = textures + foot.textures, foot.parts
+        chunks = [struct.pack("<4s5I", b"DXC1", 5, 0, len(textures), len(model.parts) + len(foot_parts), 0), *textures]
         for (_obj, bone, _matrix), matrix, parts in zip(entries, placed, meshes):
             for part in parts:  # its one bone and offset follow the 32-byte head
                 chunks += [part[:32], struct.pack("<I", bone) + matrix.astype("<f4").tobytes(), part[100:]]
-        out[code] = chunks
+        out[code] = chunks + foot_parts
     return out

@@ -338,6 +338,7 @@ static void submit_fighter_pass(unsigned fighter, unsigned menu_team, bool keep_
         if (!p->vertex_count || !p->index_count) continue;
         if (keep_head && layer == 0u && recomp_costume_part_is_head(p)) continue;
         if (keep_hands && p->fist) continue;
+        if (layer == 0u && inject.pose[fighter].heels && recomp_costume_part_is_foot(p)) continue;
         const bool cloth = (p->flags & 16u) != 0, faded = cloth && opacity < 100;
         if (faded != (pass == 1) || (faded && opacity <= 0)) continue;
         RecompD3dPresenterCommand command = base_command;
@@ -1046,6 +1047,10 @@ bool recomp_costume_inject_draw(uint32_t vertex_data, const float world[16],
             have_morph |= read_live_hand_morph(s, sm, 0u, &hand_morph[0]);
             have_morph |= read_live_hand_morph(s, sm, 1u, &hand_morph[1]);
         }
+        const RecompCostumeAsset *shoes = accessories[RECOMP_ACCESSORY_FEET];
+        inject.pose[f].heels = false;
+        for (uint32_t i = 0; shoes && i < shoes->part_count; ++i)
+            inject.pose[f].heels |= recomp_costume_part_is_foot(&shoes->parts[i]);
         recomp_costume_pose_fighter(&inject.pose[f], asset, bones, present,
             keep_head, keep_native_hands, hands.fist[f], hands.flat[f],
             have_morph ? hand_morph : NULL);

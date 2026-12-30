@@ -65,7 +65,7 @@ Choose or drop your DOAX2 `.iso` on **Game** > **Import Disc** in the launcher.
 In the game, **PC SETTINGS** > **Gameplay** > **Costumes & Christie** adds it at
 the next start. The import takes a minute or two and writes
 `private/doax2-suits.pack` (about 220 MB) and `private/doax2-accessories.pack`
-(about 75 MB); the game no longer needs the disc after that. An import from
+(about 90 MB); the game no longer needs the disc after that. An import from
 before accessories runs again by itself while its disc is still there. From a terminal:
 
 ```
@@ -81,12 +81,11 @@ browser, and everything below works the same for them. One see-through style is
 left out. Suits are named by the disc's own code, their colour's number and
 their owner, such as _SP-E 1 Tina (DOAX2)_.
 
-The disc's 170 hats, hair ornaments, glasses, bracelets and flat shoes come with
+The disc's 176 hats, hair ornaments, glasses, bracelets and shoes come with
 them, placed for each fighter. She can wear one each of **Headwear**,
 **Glasses**, **Wristwear** and **Footwear**. The first two go with any
 costume, and the last two only with a swimsuit, since they would cut through
-gloves and boots. Six pairs of high heels are left out: DOA2U's fighters stand
-flat. Pick them on [Character Select](#on-character-select) or in the
+gloves and boots. Pick them on [Character Select](#on-character-select) or in the
 [L3 menu](#in-a-fight). What each fighter wears is kept until the game closes.
 
 The launcher saves two choices in `private/launcher.json`:
@@ -267,7 +266,9 @@ The converter moves head pieces from DOAX2's head to DOA2U's by their eyes, and
 makes hats a tenth larger to clear DOA2U's thicker hair. `costume_accessory.c`
 keeps what each girl of each team wears, and the injector draws it once the
 fighter's own draws are done, so lenses and veils blend over her face. Hats are
-drawn 3 cm nearer the camera, which hides hair just outside them.
+drawn 3 cm nearer the camera, which hides hair just outside them. Heels come
+with the girl's own raised feet, drawn in place of the suit's flat ones, and her
+drawn legs are 4 cm shorter so that she still stands on the floor.
 
 The fighter's own head, hair and eyes stay DOA2U's, so the overlay joins them
 to the DOAXBV body at the neck. Tina, Lei Fang and Christie use DOA2U's live

@@ -57,6 +57,7 @@ typedef struct RecompCostumeFighterPose {
        DOA2U's live animated hand onto DOAXBV's posed wrist. */
     float hand_shift[2][3];
     float bank[RECOMP_COSTUME_DOAX_BONES][16]; /* DOAXBV's bones as last posed */
+    bool heels; /* set by the caller: she wears heels, which bring their own feet */
 } RecompCostumeFighterPose;
 
 #ifdef __cplusplus
@@ -72,6 +73,8 @@ void recomp_costume_hand_shift(const float game_bone[16], const float doax_bone[
 
 bool recomp_costume_part_is_head(const RecompCostumePart *part);
 bool recomp_costume_part_is_skin(const RecompCostumePart *part);
+/* Bare feet and toes, which heels replace with their own. */
+bool recomp_costume_part_is_foot(const RecompCostumePart *part);
 
 /* Resets spring/history state when a fighter changes swimsuit or resets. */
 void recomp_costume_pose_reset(RecompCostumeFighterPose *pose);

@@ -582,6 +582,70 @@ static int test_accessory_follows_its_bone(void)
     return 0;
 }
 
+static int test_heels_shorten_the_legs_and_hide_the_bare_feet(void)
+{
+    /* One vertex each on the hips, a bent leg's knee end, its ankle end and its foot. */
+    static const uint32_t bone[4] = {2u, 6u, 7u, 3u};
+    static const float vertex[4][8] = {{0.0f, 0.1f, 0.0f}, {0.0f, -0.4f, 0.0f}, {0.0f, -0.4f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    float skinned[4][8];
+    RecompCostumePart parts[4];
+    memset(parts, 0, sizeof parts);
+    for (unsigned i = 0u; i < 4u; ++i) {
+        parts[i].stride = 32u;
+        parts[i].fvf = 0x112u;
+        parts[i].vertex_count = parts[i].index_count = 1u;
+        parts[i].vertices = (uint8_t *)vertex[i];
+        parts[i].skinned = skinned[i];
+        parts[i].world_count = 1u;
+        parts[i].bones[0] = bone[i];
+        for (unsigned k = 0u; k < 4u; ++k) parts[i].offsets[0][k * 5u] = 1.0f;
+    }
+    CHECK(recomp_costume_part_is_foot(&parts[3]) && !recomp_costume_part_is_foot(&parts[2]));
+    parts[3].flags = 16u;
+    CHECK(!recomp_costume_part_is_foot(&parts[3])); /* a shoe */
+    parts[3].flags = 0u;
+    RecompCostumeAsset asset;
+    memset(&asset, 0, sizeof asset);
+    asset.part_count = 4u;
+    asset.parts = parts;
+    float game[RECOMP_COSTUME_DOAX_BONES][16];
+    memset(game, 0, sizeof game);
+    for (unsigned b = 0u; b < RECOMP_COSTUME_DOAX_BONES; ++b)
+        for (unsigned k = 0u; k < 4u; ++k) game[b][k * 5u] = 1.0f;
+    const float bend = 0.4f, c = cosf(bend), s = sinf(bend);
+    for (unsigned side = 0u; side < 2u; ++side) {
+        float *thigh = game[side ? 12u : 6u], *shin = game[side ? 13u : 7u], *foot = game[side ? 9u : 3u];
+        const float forward[9] = {1, 0, 0, 0, c, -s, 0, s, c}, back[9] = {1, 0, 0, 0, c, s, 0, -s, c};
+        for (unsigned r = 0u; r < 3u; ++r) {
+            memcpy(thigh + r * 4u, forward + r * 3u, 12u);
+            memcpy(shin + r * 4u, back + r * 3u, 12u);
+        }
+        thigh[13] = 0.9f;
+        shin[13] = 0.9f - 0.4f * c;
+        shin[14] = 0.4f * s;
+        foot[13] = 0.9f - 0.8f * c;
+    }
+    RecompCostumeFighterPose pose;
+    memset(&pose, 0, sizeof pose);
+    const float zero[2] = {0.0f, 0.0f};
+    recomp_costume_pose_fighter(&pose, &asset, game, 1u, true, false, zero, zero, NULL);
+    CHECK(approx_eq(pose.bank[3][13], game[3][13]) && approx_eq(skinned[2][1], game[3][13]));
+    skinned[3][0] = 99.0f;
+    pose.heels = true;
+    recomp_costume_pose_fighter(&pose, &asset, game, 2u, true, false, zero, zero, NULL);
+    CHECK(skinned[3][0] == 99.0f); /* the shoes bring the feet */
+    CHECK(approx_eq(pose.bank[3][13], game[3][13] + 0.042f) && approx_eq(pose.bank[9][13], game[9][13] + 0.042f));
+    CHECK(approx_eq(pose.bank[6][13], 0.9f) && approx_eq(skinned[0][1], 0.1f)); /* hips stay */
+    for (unsigned k = 0u; k < 3u; ++k) { /* thigh, shin and foot still meet */
+        CHECK(approx_eq(skinned[1][k], pose.bank[7][12 + k]));
+        CHECK(approx_eq(skinned[2][k], pose.bank[3][12 + k]));
+    }
+    CHECK(approx_eq(skinned[1][2] / (0.9f - skinned[1][1]), tanf(bend))); /* as bent as before */
+    CHECK(approx_eq(pose.bank[3][5], 1.0f));
+    recomp_costume_pose_free(&pose);
+    return 0;
+}
+
 int main(void)
 {
     if (test_hand_shift_primary_and_mirror() != 0) return 1;
@@ -590,5 +654,6 @@ int main(void)
     if (test_chest_fabric_swings_with_the_skin_under_it() != 0) return 1;
     if (test_live_hand_morph_transfer() != 0) return 1;
     if (test_accessory_follows_its_bone() != 0) return 1;
+    if (test_heels_shorten_the_legs_and_hide_the_bare_feet() != 0) return 1;
     return 0;
 }

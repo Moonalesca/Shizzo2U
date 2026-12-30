@@ -172,6 +172,7 @@ void recomp_costume_mat_mul(const float a[16], const float b[16], float out[16])
 
 bool recomp_costume_part_is_head(const RecompCostumePart *p) { return p->world_count == 1u && p->bones[0] == 1u; }
 bool recomp_costume_part_is_skin(const RecompCostumePart *p) { return (p->flags & 16u) == 0u && !recomp_costume_part_is_head(p); }
+bool recomp_costume_part_is_foot(const RecompCostumePart *p) { return (p->flags & 16u) == 0u && p->bones[0] == 3u; }
 void recomp_costume_pose_reset(RecompCostumeFighterPose *pose) { memset(pose, 0, sizeof *pose); }
 void recomp_costume_pose_free(RecompCostumeFighterPose *pose) { memset(pose, 0, sizeof *pose); }
 
@@ -1538,10 +1539,30 @@ static int test_accessories_follow_the_fighters_own_draws(void)
     recomp_costume_inject_flush();
     CHECK(submitted.count == 0u);
 
+    /* Heels bring feet, which take the place of the suit's; flat shoes do not. */
+    RecompCostumePart shoe[2] = {part, part};
+    shoe[0].flags = 16u;
+    shoe[0].bones[0] = shoe[1].bones[0] = 3u;
+    RecompCostumeAsset shoes = item;
+    shoes.parts = shoe;
+    stub_accessories[0][RECOMP_ACCESSORY_FEET] = &shoes;
+    suit_parts[0].bones[0] = 3u;
+    for (unsigned count = 1u; count <= 2u; ++count) {
+        shoes.part_count = count;
+        ++stub_swap_counter;
+        submitted.count = 0u;
+        (void)DRAW(2u);
+        CHECK(submitted.count == worn + 1u - count);
+        recomp_costume_inject_flush();
+        CHECK(submitted.count == worn + 4u);
+    }
+    stub_accessories[0][RECOMP_ACCESSORY_FEET] = &item;
+    suit_parts[0].bones[0] = 0u;
+
     /* The other fighter's first draw ends this one's. */
     setup_slot(1u, 1u, 0x07u, 0u, 1u, 2u, 8u, 9u);
     stub_asset = NULL;
-    stub_swap_counter = 202u;
+    stub_swap_counter = 210u;
     submitted.count = 0u;
     CHECK(!DRAW(2u) && submitted.count == 0u);
     *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = slot_obj_addr(1u, 2u);

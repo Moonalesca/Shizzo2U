@@ -154,6 +154,12 @@ bool recomp_costume_part_is_skin(const RecompCostumePart *p)
     return true;
 }
 
+bool recomp_costume_part_is_foot(const RecompCostumePart *p)
+{
+    const uint32_t b = p->bones[0];
+    return !(p->flags & 16u) && (b == 3u || b == 9u || b == 18u || b == 22u);
+}
+
 static bool env_default_on(int *cache, const char *name)
 {
     if (*cache < 0) {
@@ -1334,6 +1340,46 @@ static bool ensure_hand_map(RecompCostumeHandMap *hm, const RecompCostumeAsset *
     return hm->usable;
 }
 
+/* Heels reach further below the ankle than a bare foot. Shortens the thighs and
+   shins to lift the ankles by that, so her soles stay on the floor and her hips
+   and every joint's bend as they were. */
+static void stand_on_heels(float b[RECOMP_COSTUME_DOAX_BONES][16])
+{
+    static const float HEEL = 0.042f;
+    static const unsigned legs[2][4] = {{6, 7, 3, 18}, {12, 13, 9, 22}};
+    for (unsigned s = 0; s < 2u; ++s) {
+        float *thigh = b[legs[s][0]], *shin = b[legs[s][1]], *foot = b[legs[s][2]], *toes = b[legs[s][3]];
+        float from[3], to[3], knee[3], from_length = 0.0f, to_length = 0.0f, turn[16];
+        for (unsigned c = 0; c < 3u; ++c) {
+            from[c] = foot[12 + c] - thigh[12 + c];
+            to[c] = from[c] + HEEL * foot[4 + c];
+            knee[c] = shin[12 + c] - thigh[12 + c];
+            from_length += from[c] * from[c];
+            to_length += to[c] * to[c];
+        }
+        from_length = sqrtf(from_length);
+        to_length = sqrtf(to_length);
+        if (!(from_length > 0.1f) || !(to_length > 0.1f)) continue;
+        for (unsigned c = 0; c < 3u; ++c) {
+            from[c] /= from_length;
+            to[c] /= to_length;
+        }
+        swing(from, to, turn);
+        const float scale = to_length / from_length;
+        const float hip[3] = {thigh[12], thigh[13], thigh[14]};
+        recomp_costume_mat_mul(thigh, turn, thigh);
+        recomp_costume_mat_mul(shin, turn, shin);
+        for (unsigned c = 0; c < 3u; ++c) {
+            thigh[4 + c] *= scale;
+            shin[4 + c] *= scale;
+            thigh[12 + c] = hip[c];
+            shin[12 + c] = hip[c] + scale * (knee[0] * turn[c] + knee[1] * turn[4 + c] + knee[2] * turn[8 + c]);
+            foot[12 + c] += HEEL * foot[4 + c];
+            toes[12 + c] += HEEL * foot[4 + c];
+        }
+    }
+}
+
 void recomp_costume_pose_reset(RecompCostumeFighterPose *pose)
 {
     free(pose->soft_state);
@@ -1366,6 +1412,7 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     float bank[RECOMP_COSTUME_DOAX_BONES][16];
     doax_bank(a, game_bones, bank);
     if (keep_head) attach_head(a, game_bones, bank);
+    if (pose->heels) stand_on_heels(bank);
     memcpy(pose->bank, bank, sizeof pose->bank);
     recomp_costume_hand_shift(game_bones[5], bank[5], pose->hand_shift[0]);
     recomp_costume_hand_shift(game_bones[11], bank[11], pose->hand_shift[1]);
@@ -1386,6 +1433,7 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
         if (!p->vertex_count || !p->index_count) continue;
         if (keep_head && recomp_costume_part_is_head(p)) continue;
         if (skip_doax_hands && p->fist) continue;
+        if (pose->heels && recomp_costume_part_is_foot(p)) continue;
         if (p->joint) bend_joint(p, bank);
         if (p->leg_count) place_leg(a, p, bank);
         float hw[2] = {0.0f, 0.0f};

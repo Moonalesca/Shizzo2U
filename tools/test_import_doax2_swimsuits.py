@@ -55,8 +55,8 @@ class FakeDisc:
 @unittest.skipIf(np is None, "NumPy is not installed")
 class ConverterTests(unittest.TestCase):
     def test_draw_lists_by_body_shape(self):
-        lists = {1: [0, 5, doax2.SPLIT_FOOT, 5, 9, 2, 7], 3: [0, 6]}
-        want = {1: [(0, 5, None), (5, 9, doax2.SPLIT_FOOT), (2, 7, None)], 3: [(0, 6, None)]}
+        lists = {1: [0, 5, doax2.HEEL_FOOT, 5, 9, 2, 7], 3: [0, 6]}
+        want = {1: [(0, 5, None), (5, 9, doax2.HEEL_FOOT), (2, 7, None)], 3: [(0, 6, None)]}
         for padding in (0, 8):  # some discs' lists are aligned
             self.assertEqual(doax2.draw_lists(make_cat(lists, padding)), want)
         # Exclusive CATs like vks_sk_f_m can point another shape at an empty -1 list and end in 0xFFFFFFFF.
@@ -219,7 +219,12 @@ class ConverterTests(unittest.TestCase):
         hat = [(-0.09, 0.2, 0), (0.09, 0.2, 0), (0, 0.24, 0)]
         heel = [(0, -0.15, 0), (0.05, -0.09, 0), (0, -0.09, 0.1)]
         shoe = [(0, -0.1, 0), (0.05, -0.09, 0), (0, -0.09, 0.1)]
-        for points, kind, bone, scale in ((shoe, "ank", 3, 1), (heel, "ank", 3, None), (glasses, "fac", 1, 1),
+        covered = {3, 9}
+
+        def feet(code, first_texture):
+            return mock.Mock(textures=[f"{code}{first_texture}".encode()], parts=[b"foot"], covered_bones=covered)
+
+        for points, kind, bone, scale in ((shoe, "ank", 3, 1), (heel, "ank", 3, 1), (glasses, "fac", 1, 1),
                                           (hat, "hea", 1, doax2.HAT_SCALE), (hat, "wri", 4, 1)):
             class Model:
                 def __init__(self, *_args, **_options):
@@ -230,14 +235,20 @@ class ConverterTests(unittest.TestCase):
 
             with mock.patch.object(doax2, "Xpr") as xpr, mock.patch.object(doax2, "Model", Model):
                 xpr.return_value.chunks.return_value = {"MdlGeo": mock.Mock(offs=[0])}
-                if scale is None:
-                    with self.assertRaisesRegex(ValueError, "raised heels"):
-                        doax2.accessory(b"", make_accessory_cat([[(0, bone, matrix)]] * 10), kind)
-                    continue
-                images = doax2.accessory(b"", make_accessory_cat([[(0, bone, matrix)]] * 10), kind)
+                images = doax2.accessory(b"", make_accessory_cat([[(0, bone, matrix)]] * 10), kind, feet)
+                covered = {3}
+                if points is heel:
+                    with self.assertRaisesRegex(ValueError, "no feet"):
+                        doax2.accessory(b"", make_accessory_cat([[(0, bone, matrix)]] * 10), kind, feet)
+                covered = {3, 9}
                 with self.assertRaisesRegex(ValueError, "missing object"):
-                    doax2.accessory(b"", make_accessory_cat([[(1, bone, matrix)]] * 10), kind)
+                    doax2.accessory(b"", make_accessory_cat([[(1, bone, matrix)]] * 10), kind, feet)
             self.assertEqual(set(images), set(doax2.GIRLS))
+            if points is heel:  # her own raised feet follow the shoes, with their texture after the shoes'
+                for code, chunks in images.items():
+                    self.assertEqual(struct.unpack_from("<4s5I", chunks[0])[3:5], (2, 2))
+                    self.assertEqual((chunks[2], chunks[-1]), (f"{code}1".encode(), b"foot"))
+                continue
             for code, chunks in images.items():
                 magic, version, _hier, textures, parts, _ = struct.unpack("<4s5I", chunks[0])
                 self.assertEqual((magic, version, textures, parts, len(chunks)), (b"DXC1", 5, 1, 1, 5))

@@ -136,8 +136,14 @@ def _convert_accessory(item):
     _number, archive, entry, _name = item
     with AfsReader.open_disc(_worker["source"], archive) as afs:
         model, cat, kind = afs.read(entry), afs.read(entry + 1), afs.names[entry][4:7]
+
+    def feet(code, first_texture):
+        with AfsReader.open_disc(_worker["source"], "chr.afs") as bodies:
+            return doax2.heel_feet(code, bodies.read_named(f"{code}1.tpr"), bodies.read_named(f"{code}1.cat"),
+                                   first_texture)
+
     try:
-        return item, doax2.accessory(model, cat, kind), []
+        return item, doax2.accessory(model, cat, kind, feet), []
     except (ValueError, IndexError, KeyError, struct.error) as error:
         return item, {}, [str(error)]
 

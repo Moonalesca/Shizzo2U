@@ -886,6 +886,8 @@ bool drawAccessory(Suits &suits, const Job &job, uint32_t index, Canvas &canvas)
     suits.open();
     const Asset asset = loadAsset(suits.accessories, nullptr, job, index);
     if (!asset) return false;
+    for (uint32_t i = 0u; i < asset->part_count; ++i) /* heels without the feet in them */
+        if (recomp_costume_part_is_foot(&asset->parts[i])) asset->parts[i].vertex_count = 0u;
     float bones[RECOMP_COSTUME_DOAX_BONES][16] = {};
     for (auto &bone : bones)
         for (unsigned i = 0u; i < 4u; ++i) bone[i * 5u] = 1.0f;

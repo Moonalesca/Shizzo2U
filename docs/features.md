@@ -326,7 +326,7 @@ disc (an `.iso` or its extracted `datahdd.afs` / `datadvd.afs`). Swimsuits from
 your own _Dead or Alive Xtreme 2_ (Xbox 360) disc can be imported for all seven
 fighters as well (with every exclusive suit refitted onto each fighter's body)
 and appear in their own **DOAX2** browser group, along with its hats, hair
-ornaments, glasses, bracelets and flat shoes. Each keeps
+ornaments, glasses, bracelets and shoes. Each keeps
 DOA2U's animated head, face and hair physics; Tina, Lei Fang and Christie keep
 its live animated hands, while Kasumi, Helena, Ayane and Hitomi use the suit's
 own morph-driven bare hands so stock gloves, hand armor and wrist bands do not
