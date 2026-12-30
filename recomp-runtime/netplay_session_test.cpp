@@ -376,7 +376,7 @@ struct Peer {
     std::uint32_t activeSessionId() const
     {
         return customSessionId ? net.session_id
-            : recomp_netplay_session_id(seedInputs.key0, seedInputs.key1, seedInputs.token, seedInputs.match_seq);
+            : recomp_netplay_session_id(seedInputs.key0, seedInputs.key1, seedInputs.token, seedInputs.match_seq, seedInputs.setup);
     }
     // Makes the other player's pads for frames [0, count) known.
     void know(std::uint32_t count)
@@ -1738,7 +1738,7 @@ static void testPeerEndedWritesDump()
     collectDumps();
     seedInputs = {0x11223344u, 0x55667788u, 0xaabbccddu, 42u, 7u};
     const std::uint32_t expectedId =
-        recomp_netplay_session_id(seedInputs.key0, seedInputs.key1, seedInputs.token, seedInputs.match_seq);
+        recomp_netplay_session_id(seedInputs.key0, seedInputs.key1, seedInputs.token, seedInputs.match_seq, seedInputs.setup);
     pairLocal = 0x0300000au; // 10.0.0.3 against 10.0.0.2: player 1
     peer.know(60u);
     peer.send();
@@ -2636,16 +2636,20 @@ static void testSessionIdFiltersStalePackets()
     resetWorld();
     seedInputs = {0x11223344u, 0x55667788u, 0xaabbccddu, 42u /* per-side batch ignored */, 7u};
     const std::uint32_t expectedId =
-        recomp_netplay_session_id(seedInputs.key0, seedInputs.key1, seedInputs.token, seedInputs.match_seq);
+        recomp_netplay_session_id(seedInputs.key0, seedInputs.key1, seedInputs.token, seedInputs.match_seq, seedInputs.setup);
     // Stale packets from another match sit in the inbox when the session starts.
     peer.customSessionId = true;
-    peer.net.session_id = expectedId ^ 1u;
+    // So do one whose console loaded another fight: this side never runs frame 0 with it.
+    peer.net.session_id = recomp_netplay_session_id(seedInputs.key0, seedInputs.key1, seedInputs.token,
+        seedInputs.match_seq, seedInputs.setup ^ 1u);
+    CHECK(peer.net.session_id != expectedId);
     peer.know(10u);
     peer.send();
     peer.goodbye(GOODBYE_MAGIC);
     peer.goodbye(ENDED_MAGIC, 1u + RECOMP_LIVE_END_REWIND);
     // Honest peer arrives during the wait with the matching session id.
     arrival = [] {
+        CHECK(recomp_live_rollback_frame() == 0u && !boundNet->peer_seen);
         peer.customSessionId = false;
         peer.know(60u);
         peer.send();
@@ -2663,6 +2667,54 @@ static void testSessionIdFiltersStalePackets()
     CHECK(recomp_live_rollback_active() && !boundNet->peer_left && !boundNet->peer_ended);
     peer.goodbye();
     runFrame();
+    ends();
+}
+
+// Snapshot-ring allocation failure at startup must still wait for matching-session
+// contact before falling back to lockstep, so differing setups remain blocked until
+// the connection timeout ends the match.
+static void testRingInitFailureRequiresMatchingSession()
+{
+    const RecompSyncTestModule huge{"test_huge", SIZE_MAX / 2u, dummyModuleSave, dummyModuleRestore, nullptr,
+        nullptr, false, nullptr, nullptr};
+    constexpr RecompGameLiveLeave localLeave{RECOMP_GAME_LIVE_LEAVE_LOCAL, 0x0009000000123456ull, 0u};
+
+    // Case 1: different setup hash -> wrong-session packets ignored, blocked until 15 s timeout ends the match.
+    resetWorld();
+    leaveAction = localLeave;
+    seedInputs = {0x11223344u, 0x55667788u, 0xaabbccddu, 42u, 7u, 0x12345678u};
+    peer.customSessionId = true;
+    peer.net.session_id = recomp_netplay_session_id(seedInputs.key0, seedInputs.key1, seedInputs.token,
+        seedInputs.match_seq, seedInputs.setup ^ 1u);
+    peer.know(10u);
+    peer.send();
+    recomp_synctest_set_modules(&huge, 1u);
+    const auto began = clockNow;
+    CHECK(!startSession());
+    CHECK(!recomp_live_rollback_active());
+    CHECK(boundNet != nullptr && !boundNet->peer_seen);
+    CHECK(clockNow - began > std::chrono::seconds(15));
+    CHECK(playerLeaves.size() == 1u);
+    CHECK(stats().fallback == RECOMP_NETPLAY_STATS_NONE);
+    recomp_synctest_set_modules(nullptr, 0u);
+    ends();
+
+    // Case 2: matching setup hash -> contact confirms compatibility, then falls back to lockstep cleanly.
+    resetWorld();
+    leaveAction = localLeave;
+    seedInputs = {0x11223344u, 0x55667788u, 0xaabbccddu, 42u, 7u, 0x12345678u};
+    peer.know(10u);
+    peer.send();
+    recomp_synctest_set_modules(&huge, 1u);
+    const auto beganMatch = clockNow;
+    CHECK(!startSession());
+    CHECK(!recomp_live_rollback_active());
+    CHECK(boundNet != nullptr && boundNet->peer_seen);
+    CHECK(clockNow - beganMatch < std::chrono::seconds(1));
+    CHECK(playerLeaves.empty());
+    CHECK(endedReason() == 1u + RECOMP_LIVE_END_REWIND);
+    CHECK(stats().fallback == RECOMP_NETPLAY_STATS_FALLBACK);
+    recomp_synctest_set_modules(nullptr, 0u);
     ends();
 }
 
@@ -3179,6 +3231,7 @@ int main()
     run("stop request delivered when session ends early", testStopRequestDeliveredWhenSessionEndsEarly);
     run("failed rewind keeps frontier frame", testFailedRewindKeepsFrontierFrame);
     run("session id filters stale packets and stamps dumps", testSessionIdFiltersStalePackets);
+    run("ring init failure requires matching session before fallback", testRingInitFailureRequiresMatchingSession);
     run("chooseDelay uses peer budget", testChooseDelayUsesPeerBudget);
     run("gap tap survives delay drop", testGapTapSurvivesDelayDrop);
     run("delay rechosen on round reopen", testDelayRechosenOnRoundReopen);
