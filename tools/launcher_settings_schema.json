@@ -375,7 +375,7 @@
   "swimsuits": {
     "page": "Gameplay",
     "label": "Swimsuits",
-    "description": "In a fight, click L3: LB / LT P1, RB / RT P2, X / B favorite; built from your DOAXBV disc",
+    "description": "In a fight, click L3: LB / LT P1, RB / RT P2, X / B favorite; built from your DOAXBV or DOAX2 disc",
     "type": "bool",
     "default": true,
     "platforms": ["windows", "macos", "linux"],

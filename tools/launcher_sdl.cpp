@@ -107,7 +107,7 @@ Row kRows[] = {
     {"Added Costumes", 2, true, nullptr, "Off hides costumes imported from other DOA games and stops importing more; your own mods stay"},
     {"Christie", 2, true, nullptr, "Off takes Christie off the roster, gives Random its slot back and stops importing her"},
     {"Free Camera", 2, true, "Tools", "Press F1 or click the right stick to fly the camera and take screenshots"},
-    {"Swimsuits", 2, true, nullptr, "In a fight, click L3: LB / LT P1, RB / RT P2, X / B favorite; built from your DOAXBV disc"},
+    {"Swimsuits", 2, true, nullptr, "In a fight, click L3: LB / LT P1, RB / RT P2, X / B favorite; built from your DOAXBV or DOAX2 disc"},
     {"Start In Favorite", 2, true, nullptr, "Each fighter starts in her first favorite swimsuit (L3 + X / B)"},
     {"Dedication Card", 2, false, nullptr, "Tomonobu Itagaki memorial card before the Story Mode credits"},
     {"Stage Select", 2, false, nullptr, "Wide Hero shows a large live preview and every stage; Original keeps the game's strip"},
@@ -121,7 +121,7 @@ Row kRows[] = {
     {"Restore Account", 1, false, nullptr, "Makes a backup file your online account again; the current one is kept as live-identity.bin.bak"},
     {"Create Bug Report", 1, false, nullptr, "Makes a ZIP of settings and recent logs to attach to an issue; it holds no account, saves or game files"},
     {"Title", 2, false, nullptr, "Choose which Dead or Alive Ultimate game to launch"},
-    {"Import Disc", 1, false, nullptr, "Choose or drop a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, DOAXBV, or Dimensions disc to import its music and extras"},
+    {"Import Disc", 1, false, nullptr, "Choose or drop a DOA (PS1), DOA2 Hardcore (PS2), DOA3, DOA4, DOAXBV, DOAX2, or Dimensions disc to import its music and extras"},
     {"Disc 2 ISO", 1, false, nullptr, ""}, // its information is the build status
     {"Start Game", 1, false, nullptr, "Saves your settings and launches the game (F5 or Start from any page)"},
 };
@@ -1207,6 +1207,8 @@ struct Launcher {
         }
         if (std::filesystem::is_regular_file(root + "/jukebox/doaxbv/tracks.txt", ec) || has_doaxbv_path)
             imported.emplace_back("DOAX");
+        if (std::filesystem::is_regular_file(root + "/private/doax2-suits.pack", ec))
+            imported.emplace_back("DOAX2");
         if (std::filesystem::is_regular_file(root + "/jukebox/doad/tracks.txt", ec))
             imported.emplace_back("DOAD");
         if (imported.empty()) return "Optional discs";
@@ -1971,7 +1973,7 @@ struct Launcher {
             SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING, "Restore your online account from a backup");
         else
             SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_TITLE_STRING,
-                "Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc");
+                "Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, Xtreme 2, or Dimensions disc");
         SDL_ShowFileDialogWithProperties(disc == Disc::BackupAccount ? SDL_FILEDIALOG_SAVEFILE : SDL_FILEDIALOG_OPENFILE, discChosen, nullptr, props);
         SDL_DestroyProperties(props);
     }
@@ -2024,7 +2026,7 @@ struct Launcher {
             notice = text;
             return;
         }
-        if (last == "doa3" || last == "doa4" || last == "doaxbv" || last == "doad" || last == "playstation") {
+        if (last == "doa3" || last == "doa4" || last == "doaxbv" || last == "doax2" || last == "doad" || last == "playstation") {
             if (doa1uSelected()) notice = "Soundtrack and costume imports are for DOA2 Ultimate; switch Title to DOA2 Ultimate first";
             else startDiscImport(path);
         } else if (last == "doa2u" && fallback) {
@@ -2037,9 +2039,9 @@ struct Launcher {
                 ? "That is a Disc 2 folder; choose your Disc 2 .iso or .xiso on the Game page to build."
                 : "That is your Disc 2 ISO; choose Disc 2 ISO above to build the game.";
         } else if (fallback) {
-            notice = name + " is not Disc 2 or a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc.";
+            notice = name + " is not Disc 2 or a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, Xtreme 2, or Dimensions disc.";
         } else {
-            notice = "Choose a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, or Dimensions disc to import.";
+            notice = "Choose a Dead or Alive (PS1), 2: Hardcore (PS2), 3, 4, Xtreme Beach Volleyball, Xtreme 2, or Dimensions disc to import.";
         }
     }
 
@@ -2091,7 +2093,7 @@ struct Launcher {
             return;
         }
         if (info.type != SDL_PATHTYPE_FILE || (!isIsoExtension(path) && !isCardImageExtension(path) && !endsWithIgnoreCase(path, ".cue"))) {
-            notice = "Drop a Disc 2 .iso/.xiso, a PlayStation DOA .cue/.iso, a DOA3/DOA4/DOAXBV disc image or folder, or a decrypted Dimensions .cci/.3ds";
+            notice = "Drop a Disc 2 .iso/.xiso, a PlayStation DOA .cue/.iso, a DOA3/DOA4/DOAXBV/DOAX2 disc image or folder, or a decrypted Dimensions .cci/.3ds";
             return;
         }
         startDetect(path, true);
