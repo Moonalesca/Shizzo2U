@@ -586,7 +586,8 @@ static int test_heels_shorten_the_legs_and_hide_the_bare_feet(void)
 {
     /* One vertex each on the hips, a bent leg's knee end, its ankle end and its foot. */
     static const uint32_t bone[4] = {2u, 6u, 7u, 3u};
-    static const float vertex[4][8] = {{0.0f, 0.1f, 0.0f}, {0.0f, -0.4f, 0.0f}, {0.0f, -0.4f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    static const float vertex[4][8] = {{0.0f, 0.1f, 0.0f}, {0.0f, -0.4f, 0.0f, 0.0f, 0.6f, 0.8f},
+        {0.0f, -0.4f, 0.0f}, {0.0f, 0.0f, 0.0f}};
     float skinned[4][8];
     RecompCostumePart parts[4];
     memset(parts, 0, sizeof parts);
@@ -642,6 +643,10 @@ static int test_heels_shorten_the_legs_and_hide_the_bare_feet(void)
     }
     CHECK(approx_eq(skinned[1][2] / (0.9f - skinned[1][1]), tanf(bend))); /* as bent as before */
     CHECK(approx_eq(pose.bank[3][5], 1.0f));
+    float across = 0.0f; /* the thigh's normal is still square to its surface */
+    for (unsigned k = 0u; k < 3u; ++k)
+        across += skinned[1][3 + k] * (0.8f * pose.bank[6][4 + k] - 0.6f * pose.bank[6][8 + k]);
+    CHECK(approx_eq(across, 0.0f));
     recomp_costume_pose_free(&pose);
     return 0;
 }

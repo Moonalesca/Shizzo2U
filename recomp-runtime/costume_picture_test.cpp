@@ -449,7 +449,8 @@ int main()
     recomp_costume_picture_shutdown();
     check(draw(again) == RECOMP_COSTUME_PICTURE_READY, "so does the same list");
     recomp_costume_picture_shutdown();
-    fs::remove_all(root);
+    std::error_code ignored; /* Windows keeps accessories.pack, which the catalog holds open */
+    fs::remove_all(root, ignored);
     std::puts("costume picture tests passed");
     return 0;
 }
