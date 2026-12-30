@@ -11,8 +11,10 @@ import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
@@ -34,7 +36,7 @@ from optional_discs import (
     skipped_discs,
 )
 from disc_source import resolve_disc_file
-from extract_iso import extract, run_logged, sha256
+from extract_iso import extract, redact_private, run_logged, sha256
 from build_prerequisites import ensure_linux_sdl3_cache, extract_xiso, ffmpeg, llvm_mingw, ninja, prefetch_cmake_downloads
 from game_process import refuse_if_running
 
@@ -502,6 +504,69 @@ def import_disc(iso, extractor=None):
     select_xbe(extracted_disc(imported))
 
 
+def hardlinks_work(folder):
+    with tempfile.TemporaryDirectory(dir=folder) as scratch:
+        source = Path(scratch) / "source"
+        source.touch()
+        try:
+            os.link(source, Path(scratch) / "link")
+        except OSError:
+            return False
+    return True
+
+
+def _reclaimable_bytes(folder, device):
+    total = 0
+    if not folder.exists():
+        return 0
+    for path in folder.rglob("*"):
+        try:
+            info = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode) and info.st_dev == device:
+            total += info.st_size
+    return total
+
+
+def _existing_target(path):
+    """The nearest existing ancestor that holds path's destination filesystem."""
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
+def check_free_space():
+    """Stop before a long first build that would run out of disk: about 6 GB for the extracted disc
+    and the build, and 10 GB where the first launch copies the disc instead of hard-linking it."""
+    imported = ROOT / "private/imported-disc"
+    if (imported / "receipt.json").is_file() and extracted_disc(imported).is_dir():
+        return  # the disc is already on this drive
+    private_dir = ROOT / "private"
+    private_dir.mkdir(exist_ok=True)
+    extract_need, build_need, note = 4, 2, ""
+    if not hardlinks_work(private_dir):
+        extract_need, note = 8, " (it has no hard links, as on FAT32 or exFAT, so the disc is copied)"
+    build_target = _existing_target(ROOT / "build")
+    private_dev = os.stat(private_dir).st_dev
+    build_dev = os.stat(build_target).st_dev
+    if private_dev == build_dev:
+        checks = [(private_dir, private_dev, extract_need + build_need, note)]
+    else:
+        checks = [
+            (private_dir, private_dev, extract_need, note),
+            (build_target, build_dev, build_need, ""),
+        ]
+    # An unfinished extraction is removed before the new one; credit its bytes only on its own filesystem.
+    for target, device, needed, target_note in checks:
+        free = shutil.disk_usage(target).free + _reclaimable_bytes(imported, device)
+        if free < needed * 1024**3:
+            shown = ROOT if private_dev == build_dev and os.stat(ROOT).st_dev == device else target
+            raise ValueError(f"Not enough free disk space to build: {free / 1024**3:.1f} GB free and about {needed} GB"
+                             f" needed on the drive holding {redact_private(str(shown))}{target_note}. Free up space,"
+                             " or move this whole folder to a drive with more room, then build again")
+
+
 def installed_version(root=ROOT):
     """The release ZIP's VERSION, or None in a source checkout."""
     version = root / "VERSION"
@@ -598,6 +663,8 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
         if sys.platform != "darwin":
             ensure_numpy(subprocess.call)
     if iso is not None:
+        if not lift_only:
+            check_free_space()
         import_disc(iso, extractor)
     # Fetch the compiler and Ninja before the long lift, so a failed download stops early.
     compiler = llvm_mingw(ROOT) if windows and not lift_only else None

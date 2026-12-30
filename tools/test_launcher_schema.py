@@ -215,7 +215,8 @@ def fallbacks():
 def parse_windows():
     text = source("launcher.cs")
     arrays = {name: [literal(v) for v in split(block(text, rf"\[\] {name} = \{{"))]
-              for name in ("Heights", "Samples", "Screens", "Sharpens", "Dumps", "DisplayModes", "FpsValues", "Games")}
+              for name in ("Heights", "Samples", "Screens", "Sharpens", "Dumps", "DisplayModes", "FpsValues", "Games",
+                           "VoiceChats", "TextChats")}
     keyed = dict(re.findall(r'\{ "(\w+)", (\w+) \}', block(text, r"foreach \(var pair in new Dictionary<string, Row> \{")))
     rows = {}
     for key, var in keyed.items():
@@ -272,7 +273,8 @@ def parse_windows():
         "fallbacks": re.findall(r'\b(?:Bool|Int|Str)\(\w+, "(\w+)", ([^()]*?)\)', text),
         "arrays": {"height": arrays["Heights"], "msaa": arrays["Samples"], "screen": arrays["Screens"],
                    "sharpen": arrays["Sharpens"], "textureDump": arrays["Dumps"],
-                   "displayMode": arrays["DisplayModes"], "fps": arrays["FpsValues"], "game": arrays["Games"]},
+                   "displayMode": arrays["DisplayModes"], "fps": arrays["FpsValues"], "game": arrays["Games"],
+                   "voiceChat": arrays["VoiceChats"], "textChat": arrays["TextChats"]},
         "serialize": serialize,
         "text": text,
     }
@@ -281,7 +283,8 @@ def parse_windows():
 def parse_macos():
     text = source("launcher_macos.swift")
     arrays = {name: [literal(v) for v in split(block(text, rf"\blet {name} = \["))]
-              for name in ("heights", "samples", "screens", "sharpens", "dumps", "displayModes", "fpsValues", "games")}
+              for name in ("heights", "samples", "screens", "sharpens", "dumps", "displayModes", "fpsValues", "games",
+                           "voiceChats", "textChats")}
     keyed = dict(re.findall(r'"(\w+)": (\w+)', block(text, r"let schemaRows: \[String: Row\] = \[")))
     rows = {}
     for key, var in keyed.items():
@@ -309,6 +312,8 @@ def parse_macos():
         writes.append((None, literal(k), expr.strip()))
     guarded_keys = set()
     for guard, k, expr in re.findall(r'if\s+([^{\n]+)\{\s*chosen\["(\w+)"\]\s*=\s*([^\n}]+)\s*\}', clean_chosen):
+        if "latest[" in guard:
+            continue
         writes.append((guard.strip(), k, expr.strip()))
         guarded_keys.add(k)
     for k, expr in re.findall(r'chosen\["(\w+)"\]\s*=\s*([^\n}]+)', clean_chosen):
@@ -342,7 +347,8 @@ def parse_macos():
         "fallbacks": found,
         "arrays": {"height": arrays["heights"], "msaa": arrays["samples"], "screen": arrays["screens"],
                    "sharpen": arrays["sharpens"], "textureDump": arrays["dumps"],
-                   "displayMode": arrays["displayModes"], "fps": arrays["fpsValues"], "game": arrays["games"]},
+                   "displayMode": arrays["displayModes"], "fps": arrays["fpsValues"], "game": arrays["games"],
+                   "voiceChat": arrays["voiceChats"], "textChat": arrays["textChats"]},
         "serialize": serialize,
         "text": text,
     }
@@ -353,7 +359,8 @@ def parse_linux():
     arrays = {name: [literal(v) for v in split(block(text, rf"\b{name}\[\] = \{{"))]
               for name in ("kHeights", "kSamples", "kScreens", "kSharpens", "kDumps", "kDisplayModes", "kFpsValues",
                            "kGames", "kGameLabels", "kSharpenLabels", "kDumpLabels", "kDisplayLabels",
-                           "kHitVoiceLabels", "kKeyboardPortLabels")}
+                           "kHitVoiceLabels", "kKeyboardPortLabels", "kVoiceChats", "kVoiceChatLabels",
+                           "kTextChats", "kTextChatLabels")}
     keyed = {key: item for item, key in re.findall(r'\{([A-Z_0-9]+), "(\w+)"\}',
                                                    block(text, r"kSchemaKeys\[\] = \{"))}
     by_item = {item: key for key, item in keyed.items()}
@@ -429,7 +436,8 @@ def parse_linux():
         "fallbacks": re.findall(r'\bentry(?:Bool|Int|Str)\(entries, "(\w+)", ([^()]*?)\)', text),
         "arrays": {"height": arrays["kHeights"], "msaa": arrays["kSamples"], "screen": arrays["kScreens"],
                    "sharpen": arrays["kSharpens"], "textureDump": arrays["kDumps"],
-                   "displayMode": arrays["kDisplayModes"], "fps": arrays["kFpsValues"], "game": arrays["kGames"]},
+                   "displayMode": arrays["kDisplayModes"], "fps": arrays["kFpsValues"], "game": arrays["kGames"],
+                   "voiceChat": arrays["kVoiceChats"], "textChat": arrays["kTextChats"]},
         "serialize": serialize,
         "text": text,
     }

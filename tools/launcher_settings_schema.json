@@ -45,7 +45,7 @@
     "type": "enum",
     "default": "borderless",
     "platforms": ["windows", "macos", "linux"],
-    "doa1u": false,
+    "doa1u": true,
     "choices": [
       {"value": "windowed", "label": "Windowed"},
       {"value": "borderless", "label": "Borderless"},
@@ -221,6 +221,36 @@
       {"value": "quiet", "label": "Quiet", "also": {"hitVoices": true}},
       {"value": "normal", "label": "Normal", "also": {"hitVoices": true}},
       {"value": "loud", "label": "Loud", "also": {"hitVoices": true}}
+    ]
+  },
+  "voiceChat": {
+    "page": "Audio",
+    "section": "Online Chat",
+    "label": "Voice Chat",
+    "description": "Muted starts your mic muted (F7 unmutes); Off disables voice chat and the microphone",
+    "type": "enum",
+    "default": "muted",
+    "platforms": ["windows", "macos", "linux"],
+    "doa1u": true,
+    "choices": [
+      {"value": "muted", "label": "Muted"},
+      {"value": "on", "label": "On"},
+      {"value": "off", "label": "Off"}
+    ]
+  },
+  "textChat": {
+    "page": "Audio",
+    "label": "Text Chat",
+    "description": "Where Live text chat shows: left corner, stretched or floating along the bottom, or off",
+    "type": "enum",
+    "default": "left",
+    "platforms": ["windows", "macos", "linux"],
+    "doa1u": true,
+    "choices": [
+      {"value": "left", "label": "Left"},
+      {"value": "stretch", "label": "Stretch"},
+      {"value": "float", "label": "Float"},
+      {"value": "off", "label": "Off"}
     ]
   },
   "skipIntro": {

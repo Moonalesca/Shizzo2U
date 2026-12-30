@@ -481,13 +481,100 @@ def sync_pending_doa4_extras(disc):
                       file=sys.stderr, flush=True)
 
 
+def failure_message(headline, log_path=None):
+    """The dialog text, as the Windows launcher words it: the play log's last lines and where it is."""
+    headline = headline.replace("\x00", "\\x00")
+    if log_path is None:
+        return headline
+    try:
+        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]
+    except OSError:
+        lines = []
+    sanitized = [line.replace("\x00", "\\x00")[:160] for line in lines]
+    return "\n".join([headline, "", *sanitized, "",
+                      f"Full log: {redact_private(str(log_path))}".replace("\x00", "\\x00")])
+
+
+def wants_dialog(gui_errors, play):
+    """A failure needs a window when no terminal shows it (Steam's Game Mode, a double-clicked
+    script) or a launcher asked. Never in CI or without a desktop; DOA2U.exe has its own."""
+    if sys.platform == "win32" or os.environ.get("CI"):
+        return False
+    if sys.platform != "darwin" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    return gui_errors or (play and (sys.stderr is None or not sys.stderr.isatty()))
+
+
+def dialog_commands(title, message):
+    """Command lines that show an error dialog, best first."""
+    if sys.platform == "darwin":
+        launchers = [ROOT / "private/launcher_macos"]
+    else:
+        launchers = [ROOT / "tools/artifacts/launcher-linux-x86_64", runner_path(ROOT).with_name("recomp_launcher")]
+    commands = []
+    for launcher in launchers:
+        try:
+            # One built before the flag existed would open its settings screen instead.
+            if b"--error-dialog" in launcher.read_bytes():
+                commands.append([str(launcher), "--error-dialog", title, message])
+        except OSError:
+            pass
+    if sys.platform == "darwin":
+        commands.append(["osascript", "-e", "on run argv",
+                         "-e", "display alert (item 1 of argv) message (item 2 of argv) as critical",
+                         "-e", "end run", title, message])
+    else:
+        commands.append(["zenity", "--error", "--no-markup", "--width=720", f"--title={title}", f"--text={message}"])
+        commands.append(["kdialog", "--title", title, "--error", message])
+    return commands
+
+
+_ZENITY_STARTUP_ERRORS = (
+    "cannot open display",
+    "failed to open display",
+    "unable to init server",
+    "could not connect",
+    "unknown option",
+    "this option is not available",
+    "error while loading shared libraries",
+)
+
+
+def _dialog_shown(command, result):
+    if result.returncode == 0:
+        return True
+    tool = Path(command[0]).name
+    if tool == "zenity" and result.returncode == 1:
+        # Zenity returns 1 both when the player dismisses the dialog and when GTK cannot open the display.
+        stderr = (result.stderr or "").lower() if isinstance(result.stderr, str) else ""
+        return not any(marker in stderr for marker in _ZENITY_STARTUP_ERRORS)
+    if tool == "kdialog" and result.returncode == 1:
+        stderr = (result.stderr or "").lower() if isinstance(result.stderr, str) else ""
+        return "could not connect" not in stderr and "cannot connect" not in stderr
+    return False
+
+
+def show_error(game, message):
+    title = "Dead or Alive 1 Ultimate" if game == "doa1u" else "Dead or Alive 2 Ultimate"
+    safe_message = message.replace("\x00", "\\x00")
+    for command in dialog_commands(title, safe_message):
+        try:
+            result = subprocess.run(command, stderr=subprocess.PIPE, text=True, errors="replace")
+            if _dialog_shown(command, result):
+                return
+        except OSError:
+            pass
+    print("No program could show the error dialog.", file=sys.stderr)
+
+
 def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), analog_polls=(),
         widescreen=None, msaa=None, smaa=None, sharpen=None, ao=None, resolution=None, story_finale=False,
         skip_intro=False, unlock_all=True, surround=None, vrr=None, vulkan=False, d3d12=False,
         free_camera=None, random_cpu_costumes=None, hide_dedication=False,
         dump_textures=None, lighting=None, fps=None, saved=False, swimsuits=None,
-        ui_upscale=None, menu_categories=None, game="doa2u"):
-    """saved: settings left as None take launcher.json's choices (settings_env)."""
+        ui_upscale=None, menu_categories=None, game="doa2u", gui_errors=False):
+    """saved: settings left as None take launcher.json's choices (settings_env).
+    gui_errors: show a failed game in a dialog."""
     if game not in ("doa2u", "doa1u"):
         raise ValueError(f"Game must be doa2u or doa1u, not {game!r}")
     if seconds is not None and seconds <= 0:
@@ -672,6 +759,9 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
                 except OSError:
                     pass
     print(f"exit={code} log={log_path}")
+    # -2 and -15 are Ctrl+C and Steam's Exit game, not failures; 124 is a probe's own deadline.
+    if gui_errors and code not in (0, RELAUNCH, 124, -2, -15):
+        show_error(game, failure_message(f"The game stopped with exit code {code}.", log_path))
     return code
 
 
@@ -741,12 +831,17 @@ if __name__ == "__main__":
                         help="Use the choices saved by the launcher in private/launcher.json")
     parser.add_argument("--launcher", action="store_true",
                         help="Open the Linux settings screen first, then play with its choices")
+    parser.add_argument("--gui-errors", action="store_true",
+                        help="macOS and Linux: show a failed game in a dialog (launcher.sh passes this)")
     args = parser.parse_args()
+    gui_errors = wants_dialog(args.gui_errors or args.launcher, args.play)
+    game = args.game
     try:
         if args.launcher and not open_launcher():
             raise SystemExit(0)
         use_saved = args.saved or args.launcher
         saved = saved_settings() if use_saved else {}
+        game = args.game or saved.get("game", "doa2u")
         # run() merges the settings it forwards to the runner over launcher.json itself (settings_env).
         raise SystemExit(run(None if args.play else args.seconds, args.input_start_pulse_at,
                              args.input_a_pulse_at, args.isolated, args.input_buttons_pulse_at,
@@ -763,7 +858,9 @@ if __name__ == "__main__":
                              args.free_camera, args.random_cpu_costumes, args.no_dedication_card,
                              args.dump_textures, lighting=args.lighting, fps=args.fps, saved=use_saved,
                              swimsuits=args.swimsuits, ui_upscale=args.ui_upscale,
-                             menu_categories=args.menu_categories, game=args.game or saved.get("game", "doa2u")))
+                             menu_categories=args.menu_categories, game=game, gui_errors=gui_errors))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"Cannot run game: {error}", file=sys.stderr)
+        if gui_errors:
+            show_error(game, f"Cannot run game: {redact_private(str(error))}")
         raise SystemExit(1)
