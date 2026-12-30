@@ -320,8 +320,11 @@ static void pad_shortcuts(void)
     recomp_sparring_record_filter_pad(0u, NULL); /* the quit prompt took the hold */
     expect("a prompt's Back never resets positions", sample(0u, false, false).buttons == 0u);
 
+    sample(BACK, false, false);
+    expect("a tapped Back starts its pulse", sample(0u, false, false).buttons == BACK);
     active_fight = false;
     frame(9u);
+    expect("pause cancels a pending Back tap", sample(0u, false, false).buttons == 0u);
     expect("menus get Back at once", sample(BACK, true, false).buttons == BACK);
     sample(0u, false, false);
     active_fight = true;

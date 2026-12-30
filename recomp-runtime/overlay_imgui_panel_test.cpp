@@ -572,7 +572,7 @@ int main()
 
     /* The Sparring record pill sits under the Frame Meter when that shows. */
     RecompOverlaySparringRecord record{true, RECOMP_OVERLAY_SPARRING_PLAYING, "PLAY 1.2s / 3.5s [LOOP]"};
-    recomp_overlay_hud_publish_sparring_record(&record);
+    recomp_overlay_hud_publish_sparring_record_at(&record, 0.0);
     {
         const RecompOverlayHudLayout normal = recomp_overlay_hud_compute_layout(
             1920.0f, 1080.0f, 16.0f / 9.0f, false, false, false, false);
@@ -588,7 +588,7 @@ int main()
         expect("sparring record pill skipped on a narrow HUD", recomp_overlay_imgui_render(state, 64u, 480u,
             64.0f / 480.0f, &empty_text, stubInvalidateFonts, stubNewFrame, nullptr) == nullptr);
     }
-    recomp_overlay_hud_publish_sparring_record(nullptr);
+    recomp_overlay_hud_publish_sparring_record_at(nullptr, 0.0);
 
 
     /* Shattered Glass Stage Select (23 stages + variant pills + online countdown) */

@@ -154,8 +154,10 @@ void recomp_sparring_record_frame(bool controls)
         mode = IDLE;
         length = position = saved_frames = 0u;
     }
-    for (unsigned port = 0u; port < RECOMP_INPUT_PORT_COUNT; ++port)
-        if (pads[port].tap_frames != 0u) --pads[port].tap_frames;
+    for (unsigned port = 0u; port < RECOMP_INPUT_PORT_COUNT; ++port) {
+        if (!ready) pads[port].tap_frames = 0u;
+        else if (pads[port].tap_frames != 0u) --pads[port].tap_frames;
+    }
 
     const bool record_key = hotkey(RECOMP_INPUT_HOST_KEY_F9), play_key = hotkey(RECOMP_INPUT_HOST_KEY_F2);
     if (record_key && !record_key_held) toggle_record();
