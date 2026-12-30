@@ -2260,7 +2260,8 @@ this screen. The pad picture moves under the list at 0.55 of its size.
 The controller file keeps the shared set at the
 top and the models' under `"controllers"`; an older runner skips that key with
 a log line. A model's set starts as a copy of the shared set and is saved
-whole, so later shared changes do not reach it.
+whole, so later shared changes do not reach it. Each rebind or Default is saved
+as it is made, so quitting from the Rebind screen keeps it.
 
 `--input-start-pulse-at <poll>` sends a one-sample Start edge through
 ordinary controller sampling; it can be repeated up to four times. The bounded
