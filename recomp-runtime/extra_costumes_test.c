@@ -239,6 +239,8 @@ const char *recomp_mod_replacement(const char *key)
     if (strcmp(key, "costumes/00/s07_0.cat") == 0) return test_paths[1];
     if (strcmp(key, "costumes/00/s07_0h1.xpr") == 0) return test_paths[0]; /* hairstyle 1 of s07_0 */
     if (strcmp(key, "costumes/00/s07_0h1.cat") == 0) return test_paths[1];
+    if (zack_child_mod && strcmp(key, "costumes/00/s07_1.xpr") == 0) return test_paths[0]; /* second color on Zack Cos. 8 */
+    if (zack_child_mod && strcmp(key, "costumes/00/s07_1.cat") == 0) return test_paths[1];
     if (strncmp(key, "costumes/05/", 12u) != 0) return NULL;
     if (strcmp(key + 12, "00.xpr") == 0) return test_paths[0];
     if (strcmp(key + 12, "00.cat") == 0) return test_paths[1];
@@ -941,7 +943,7 @@ int main(void)
     test_share();
 
     /* Earn mode with both a locked merge-child stock add-on (s05_0, merge parent group 1)
-       and a locked standalone-parent stock add-on (s07_0/h1, group 7): both stay selectable
+       and a locked two-color stock add-on (s07_0/h1 + s07_1, group 7): both stay selectable
        and listed while stock group 5 and stock group 7 stay locked. */
     WORD(IDS_AT) = IDS; WORD(WIDTHS_AT) = WIDTHS; WORD(PAIRS_AT) = PAIRS; WORD(VALUES_AT) = VALUES; ram[COUNT_AT] = 21u;
     WORD(0x6e0f28u) = ZACK_IDS; WORD(0x6e0fa0u) = ZACK_WIDTHS; WORD(0x693b54u) = ZACK_PAIRS; WORD(0x6b2870u) = ZACK_VALUES;
@@ -951,26 +953,92 @@ int main(void)
     recomp_extra_costumes_set_online(false);
     unlocked = 3u;
     CHECK(call(0x11e410u, 0u, 0u, 0u) == 4u);
-    CHECK(ram[0x6e0ee8u] == 11u);
+    CHECK(ram[0x6e0ee8u] == 12u);
     CHECK(ram[WORD(0x6e0fa0u) + 1u] == 2u); /* stock id 1 + s05_0 (id 80), NOT locked stock id 5 */
-    CHECK(ram[WORD(0x6e0fa0u) + 3u] == 2u); /* promoted s07_0 (id 81) + s07_0h1 (id 82) */
+    CHECK(ram[WORD(0x6e0fa0u) + 3u] == 3u); /* promoted s07_0 (81/82) + s07_1 (83) */
     CHECK(recomp_extra_costume_resolve_stock(0u, 5u, 3u, &g_pos, &c_pos) == 0);
     CHECK(recomp_extra_costume_resolve_stem(0u, "s05_0", 3u, &g_pos, &c_pos) && g_pos == 1u && c_pos == 1u);
     CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 0u);
     CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0h1", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 1u);
+    CHECK(recomp_extra_costume_resolve_stem(0u, "s07_1", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 2u);
     {
         RecompCostumeEntry earn_entries[8];
         const unsigned earn_n = recomp_extra_costumes_list_entries(0u, 0u, earn_entries, 8u);
-        CHECK(earn_n == 5u);
+        CHECK(earn_n == 6u);
         CHECK(earn_entries[1].group == 1u && earn_entries[1].variant == 0u && earn_entries[1].raw_id == 1u);
         CHECK(earn_entries[2].group == 1u && earn_entries[2].variant == 1u && earn_entries[2].raw_id == 80u);
         CHECK(earn_entries[4].group == 3u && earn_entries[4].variant == 0u && earn_entries[4].raw_id == 81u);
+        CHECK(earn_entries[5].group == 3u && earn_entries[5].variant == 1u && earn_entries[5].raw_id == 83u);
     }
-    /* Unlocking all 8 stock groups folds s05_0 after stock id 5 on group 1 and s07_0 onto group 5. */
+    /* Cross-unlock mirror collision regression: P1 (unlocked=8) has stock ID 3 at group 3,
+       while P2 (unlocked_side1=3) has promoted s07_0 (81) & s07_1 (83) at group 3. Neither a
+       confirmed stock ID 3 nor a live P1 cursor on (group 3, id 3) may block P2's variant 0 (81). */
+    {
+        unlocked = 8u;
+        unlocked_side1 = 3u;
+        CHECK(call(0x11e410u, 0u, 1u, 0u) == 4u); /* sync row to side 1's 3 unlocks */
+        memset(ram + 0x00df5898u, 0xff, 14u);
+        memset(ram + 0x00855bf4u, 0xff, 14u);
+        memset(ram + 0x0087d3b8u, 0, 14u);
+        memset(ram + 0x00df56b0u, 0, 4u * 0x40u);
+        memset(ram + 0x008a56d4u, 0, 4u);
+        memset(stub_pad_has_side, 0, sizeof stub_pad_has_side);
+        ram[P2_STATE + 0u] = 3u;      /* promoted group 3: s07_0 (81/82), s07_1 (83) */
+        ram[P2_STATE + 0x12u] = 0u;   /* Zack */
+        ram[P2_STATE + 0x13u] = 81u;  /* s07_0 */
+        ram[P2_STATE + 0x14u] = 0u;   /* cursor 0 */
+        ram[P2_STATE + 0x18u] = 1u;   /* side 1 */
+        WORD(P2_STATE + 0x38u) = 1u;
+        stub_pick_slot = 1u;
+        /* Confirmed unrelated stock pick: team 0 confirmed Zack group 3, stock ID 3. */
+        ram[0x00df5898u + 0u] = 3u;
+        ram[0x00855bf4u + 0u] = 0u;
+        ram[0x0087d3b8u + 0u] = 3u;
+        recomp_runtime.registers.edi = P2_STATE;
+        CHECK(call(0x121300u, 3u, 0u, 0u) == 0u);
+        CHECK(call(0x1214b0u, P2_STATE, 0u, 0u) == 1u && ram[P2_STATE + 0x13u] == 81u);
+        call(0x123e90u, 0u, P2_STATE, 0u);
+        CHECK(ram[P2_STATE + 0x13u] == 81u);
+        stub_confirm = true;
+        call(0x123e90u, 0u, P2_STATE, 0u);
+        CHECK(stub_confirmed_col == 0u);
+        stub_confirm = false;
+        /* Live opposite-side cursor on unrelated stock pick: P1 hovers (group 3, stock ID 3). */
+        memset(ram + 0x00df5898u, 0xff, 14u);
+        ram[P1_STATE + 0u] = 3u;
+        ram[P1_STATE + 0x12u] = 0u;
+        ram[P1_STATE + 0x13u] = 3u;
+        ram[P1_STATE + 0x14u] = 0u;
+        ram[P1_STATE + 0x18u] = 0u;
+        ram[0x008a56f4u + 0u] = 0u;
+        ram[0x008a56d4u + 0u] = 1u;
+        stub_pad_has_side[0] = true;
+        ram[P2_STATE + 0x13u] = 81u;
+        CHECK(call(0x1214b0u, P2_STATE, 0u, 0u) == 1u && ram[P2_STATE + 0x13u] == 81u);
+        call(0x123e90u, 0u, P2_STATE, 0u);
+        CHECK(ram[P2_STATE + 0x13u] == 81u);
+        stub_right = true;
+        call(0x123e90u, 0u, P2_STATE, 0u);
+        CHECK(ram[P2_STATE + 0x13u] == 83u);
+        stub_right = false;
+        stub_left = true;
+        call(0x123e90u, 0u, P2_STATE, 0u);
+        CHECK(ram[P2_STATE + 0x13u] == 81u);
+        stub_left = false;
+        /* Unknown ID (0xff) on the same group index still falls back to blocking variant 0. */
+        ram[P1_STATE + 0x13u] = 0xffu;
+        CHECK(call(0x1214b0u, P2_STATE, 0u, 0u) == 1u && ram[P2_STATE + 0x13u] == 83u);
+        ram[0x008a56d4u + 0u] = 0u;
+        stub_pad_has_side[0] = false;
+        stub_pick_slot = 0u;
+        unlocked_side1 = 0u;
+    }
+    /* Unlocking all 8 stock groups folds s05_0 after stock id 5 on group 1 and s07_0/s07_1 onto group 5. */
     unlocked = 8u;
     CHECK(call(0x11e410u, 0u, 0u, 0u) == 6u);
     CHECK(recomp_extra_costume_resolve_stem(0u, "s05_0", 8u, &g_pos, &c_pos) && g_pos == 1u && c_pos == 2u);
     CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0", 8u, &g_pos, &c_pos) && g_pos == 5u && c_pos == 1u);
+    CHECK(recomp_extra_costume_resolve_stem(0u, "s07_1", 8u, &g_pos, &c_pos) && g_pos == 5u && c_pos == 3u);
     zack_child_mod = false;
     unlocked = 20u;
 

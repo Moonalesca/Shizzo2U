@@ -253,6 +253,19 @@ static bool side_owns(const CostumeRow *row, unsigned side, uint8_t id)
     return (row->owners[id - FIRST_EXTRA] >> player & 1u) != 0u;
 }
 
+static uint64_t taken_variant_bit(const CostumeRow *row, unsigned group, uint8_t other_group, uint8_t other_id)
+{
+    uint8_t v = 0u;
+    if (find_variant_of_id(row, group, other_id, &v))
+        return v < 64u ? (1ULL << v) : 0u;
+    /* Only fall back to the group number when the opponent's ID is absent from
+       this row's full ID table; an ID found in another group (e.g. across
+       differing Earn-mode unlock counts) is a different outfit. */
+    if (other_group == (uint8_t)group && !find_id_in_row(row, row->total_groups, other_id, NULL, NULL))
+        return 1ULL;
+    return 0u;
+}
+
 /* Variants of (c, group) this side cannot pick: its player lacks them, or the
    opposite team confirmed them (0x11edb0). */
 static uint64_t confirmed_taken_variants_mask(uint32_t state, unsigned c, unsigned group, const CostumeRow *row)
@@ -265,12 +278,7 @@ static uint64_t confirmed_taken_variants_mask(uint32_t state, unsigned c, unsign
     const uint8_t *costumes = recomp_memory(CONFIRMED_COSTUMES + other_team * 7u, 7u);
     for (unsigned i = 0u; i < 7u; ++i) {
         if (confirmed_groups[i] == 0xffu || picks[i] != (uint8_t)c) continue;
-        uint8_t v = 0u;
-        if (find_variant_of_id(row, group, costumes[i], &v)) {
-            if (v < 64u) mask |= 1ULL << v;
-        } else if (confirmed_groups[i] == (uint8_t)group) {
-            mask |= 1ULL;
-        }
+        mask |= taken_variant_bit(row, group, confirmed_groups[i], costumes[i]);
     }
     const unsigned side = *recomp_memory(state + 0x18u, 1u);
     for (unsigned v = 0u; v < row->vis_var_count[group] && v < 64u; ++v) {
@@ -307,12 +315,7 @@ static uint64_t taken_variants_mask(uint32_t state, unsigned c, unsigned group, 
         if (other_cursor < 0 || other_cursor >= 0x12 || (uint8_t)other_cursor != my_cursor) continue;
         const uint8_t other_group = *recomp_memory((uint32_t)((int32_t)other + other_cursor), 1u);
         const uint8_t other_id = *recomp_memory(other + 0x13u, 1u);
-        uint8_t v = 0u;
-        if (find_variant_of_id(row, group, other_id, &v)) {
-            if (v < 64u) mask |= 1ULL << v;
-        } else if (other_group == (uint8_t)group) {
-            mask |= 1ULL;
-        }
+        mask |= taken_variant_bit(row, group, other_group, other_id);
     }
     return mask;
 }
