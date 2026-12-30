@@ -187,7 +187,9 @@ void testScreenshots(RecompD3dPresenter *presenter, uint32_t &swap)
         expect("no screenshot holds the toast", files.size() == 2u && !files[0].empty() && files[0] == files[1]);
         _wputenv_s(L"RECOMP_SCREENSHOT_DIR", L"");
     }
+    ec.clear();
     std::filesystem::remove_all(folder, ec);
+    expect("the screenshot directory is removed", !ec);
 }
 
 } // namespace

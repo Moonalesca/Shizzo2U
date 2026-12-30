@@ -129,8 +129,14 @@ static bool find_single_png(const char *dir, char *out_path, size_t out_size,
 #else
     DIR *handle = opendir(dir);
     if (handle == NULL) return false;
-    struct dirent *entry = NULL;
-    while ((entry = readdir(handle)) != NULL) {
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(handle);
+        if (entry == NULL) {
+            const int err = errno;
+            closedir(handle);
+            return err == 0;
+        }
         const char *name = entry->d_name;
         if (strcmp(name, ".") == 0 || strcmp(name, "..") == 0) continue;
         if (ends_with_png(name)) {
@@ -146,8 +152,6 @@ static bool find_single_png(const char *dir, char *out_path, size_t out_size,
             ++(*other_count);
         }
     }
-    closedir(handle);
-    return true;
 #endif
 }
 
