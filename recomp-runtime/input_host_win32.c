@@ -48,6 +48,7 @@ static uint32_t keyboard_port;
 static unsigned socd_mode;       /* RecompInputSocd; under lock_host */
 static unsigned stick_deadzone;  /* percent; under lock_host */
 static bool last_input_keyboard;
+static bool port_keyboard_used[RECOMP_INPUT_PORT_COUNT]; /* under lock_host */
 static uint32_t keyboard_snapshot_port;
 static uint32_t keyboard_snapshot_generation;
 static uint8_t keyboard_snapshot_seen;
@@ -190,8 +191,8 @@ static unsigned long long tick_ms(void)
    forwards SDL key events under these codes. */
 enum {
     VK_BACK = 0x08, VK_TAB = 0x09, VK_RETURN = 0x0d, VK_SHIFT = 0x10, VK_CONTROL = 0x11, VK_MENU = 0x12,
-    VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27, VK_DOWN = 0x28, VK_F1 = 0x70, VK_F3 = 0x72,
-    VK_F4 = 0x73, VK_F5 = 0x74, VK_F6 = 0x75, VK_F12 = 0x7b,
+    VK_LEFT = 0x25, VK_UP = 0x26, VK_RIGHT = 0x27, VK_DOWN = 0x28, VK_F1 = 0x70, VK_F2 = 0x71, VK_F3 = 0x72,
+    VK_F4 = 0x73, VK_F5 = 0x74, VK_F6 = 0x75, VK_F9 = 0x78, VK_F12 = 0x7b,
     VK_OEM_PLUS = 0xbb, VK_OEM_MINUS = 0xbd, VK_OEM_PERIOD = 0xbe, VK_OEM_3 = 0xc0, VK_OEM_4 = 0xdb, VK_OEM_5 = 0xdc, VK_OEM_6 = 0xdd, VK_ESCAPE = 0x1b,
 };
 
@@ -440,7 +441,10 @@ void recomp_input_host_set_keyboard_port(uint32_t port)
 {
     if (port >= RECOMP_INPUT_PORT_COUNT) return;
     lock_host();
-    keyboard_port = port;
+    if (keyboard_port != port) {
+        keyboard_port = port;
+        memset(port_keyboard_used, 0, sizeof port_keyboard_used);
+    }
     unlock_host();
 }
 
@@ -485,7 +489,8 @@ void recomp_input_host_apply_deadzone(unsigned percent, int16_t *x, int16_t *y)
         *x = *y = 0;
         return;
     }
-    const float scale = full * (length - inner) / ((full - inner) * length);
+    float scale = full * (length - inner) / ((full - inner) * length);
+    if (scale > 1.0f) scale = 1.0f;
     *x = clamp_axis((float)*x * scale);
     *y = clamp_axis((float)*y * scale);
 }
@@ -658,6 +663,7 @@ static bool give_port(uint32_t port, uint32_t device)
     const PadSlot moved = slots[port];
     slots[port] = slots[other];
     slots[other] = moved;
+    if (keyboard_port != keyboard) memset(port_keyboard_used, 0, sizeof port_keyboard_used);
     keyboard_port = keyboard;
     unlock_host();
     /* The press that moved a device must not press again on its new port. */
@@ -950,9 +956,11 @@ static bool sample(uint32_t port, RecompInputGamepad *gamepad)
     }
 #endif
     SDL_Joystick *host = port == 0u && test_unplugged() ? NULL : slots[port].joystick;
+    bool pad_active = false;
     if (host != NULL) {
         read_pad(port, gamepad);
-        if (pad_has_input(gamepad, 16000)) last_input_keyboard = false;
+        pad_active = pad_has_input(gamepad, 16000);
+        if (pad_active) last_input_keyboard = false;
     }
     const uint32_t kb_port = recomp_input_host_keyboard_port();
     if (port == 0u || port == kb_port) {
@@ -974,6 +982,11 @@ static bool sample(uint32_t port, RecompInputGamepad *gamepad)
         }
     }
     if (port != kb_port) {
+        if (pad_active) {
+            lock_host();
+            port_keyboard_used[port] = false;
+            unlock_host();
+        }
         if (port == 0u) trace_sample(gamepad, host, keyboard_last_focused);
         /* Port 0 stays connected in input_adapter.c; return a zeroed sample
            when no host pad is present so stale buttons do not linger. */
@@ -983,6 +996,12 @@ static bool sample(uint32_t port, RecompInputGamepad *gamepad)
         gamepad->buttons |= keyboard_buttons.buttons;
         for (unsigned i = 0; i < RECOMP_INPUT_ANALOG_BUTTON_COUNT; ++i)
             gamepad->analog_buttons[i] |= keyboard_buttons.analog_buttons[i];
+    }
+    const bool kb_active = keyboard_last_focused && pad_has_input(&keyboard_buttons, 16000);
+    if (pad_active || kb_active) {
+        lock_host();
+        port_keyboard_used[port] = !pad_active && kb_active;
+        unlock_host();
     }
     if (port == 0u) trace_sample(gamepad, host, keyboard_last_focused);
     return true;
@@ -996,6 +1015,22 @@ bool recomp_input_host_pad_connected(uint32_t port)
     const bool present = slots[port].joystick != NULL;
     unlock_host();
     return present;
+}
+
+bool recomp_input_host_pad_in_use(uint32_t port)
+{
+    if (port >= RECOMP_INPUT_PORT_COUNT) return false;
+    if (port == 0u && test_unplug_file() != NULL) {
+        if (test_unplugged()) return false;
+        lock_host();
+        const bool in_use = keyboard_port != 0u || !port_keyboard_used[0];
+        unlock_host();
+        return in_use;
+    }
+    lock_host();
+    const bool in_use = slots[port].joystick != NULL && (port != keyboard_port || !port_keyboard_used[port]);
+    unlock_host();
+    return in_use;
 }
 
 bool recomp_input_host_pad_name(uint32_t port, char name[RECOMP_INPUT_PAD_NAME_MAX])
@@ -1086,6 +1121,8 @@ static int host_key_vk(RecompInputHostKey key)
     case RECOMP_INPUT_HOST_KEY_F: return 'F';
     case RECOMP_INPUT_HOST_KEY_G: return 'G';
     case RECOMP_INPUT_HOST_KEY_TAB: return VK_TAB;
+    case RECOMP_INPUT_HOST_KEY_F2: return VK_F2;
+    case RECOMP_INPUT_HOST_KEY_F9: return VK_F9;
     case RECOMP_INPUT_HOST_KEY_COUNT: break;
     }
     return -1;

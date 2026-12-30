@@ -17,6 +17,10 @@ bool recomp_input_host_sample(uint32_t port, RecompInputGamepad *gamepad);
    any thread. For tests, RECOMP_TEST_UNPLUG=<file> stands in a pad on port 0
    that is unplugged while the file exists. */
 bool recomp_input_host_pad_connected(uint32_t port);
+/* True while a host gamepad on `port` is connected and supplying that port's
+   input (false when no pad is connected on `port`, or when the keyboard shares
+   `port` and was pressed more recently than that pad). Safe from any thread. */
+bool recomp_input_host_pad_in_use(uint32_t port);
 /* Copies the host's name for the pad on a port as of the last sample (SDL's,
    as the system reports it; cut to fit) into name. False, leaving name empty,
    for no pad. Safe from any thread. */
@@ -213,6 +217,9 @@ typedef enum RecompInputHostKey {
     RECOMP_INPUT_HOST_KEY_F,
     RECOMP_INPUT_HOST_KEY_G,
     RECOMP_INPUT_HOST_KEY_TAB,
+    /* Sparring dummy playback and record (sparring_record.c). */
+    RECOMP_INPUT_HOST_KEY_F2,
+    RECOMP_INPUT_HOST_KEY_F9,
     RECOMP_INPUT_HOST_KEY_COUNT
 } RecompInputHostKey;
 

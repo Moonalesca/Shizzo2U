@@ -47,6 +47,7 @@ typedef struct RecompNetplayStatsSample {
     bool relay;          /* routed through the matchmaker relay, not direct P2P */
     bool pad_connected;  /* a controller is on the local player's port */
     bool pad_in_use;     /* ... and it, not the keyboard, was pressed last */
+    RecompDesyncBanner banner; /* the fight on screen desynced; shown with the readout off too */
     RecompNetplayStatsFallback fallback; /* non-zero while lockstep carries the fight after handback */
 } RecompNetplayStatsSample;
 
@@ -86,7 +87,7 @@ void recomp_netplay_stats_snapshot(const RecompNetplayStatsMeter *meter,
    shown frame: true from when the one in use disconnects until one is back on
    its port or the match ends. *in_use is the state between calls, false at first. */
 bool recomp_netplay_stats_pad_lost(bool *in_use, const RecompNetplayStatsSample *sample);
-/* PC SETTINGS' Netplay Stats row: Off (the default) publishes nothing. */
+/* PC SETTINGS' Netplay Stats row: Off (the default) publishes only the desync banner. */
 void recomp_netplay_stats_set_enabled(bool on);
 /* The runner's overlay hook: samples the session once per shown frame and
    publishes the snapshot the HUD draws (or clears it when off or idle), and

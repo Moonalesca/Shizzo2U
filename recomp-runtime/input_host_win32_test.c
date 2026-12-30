@@ -476,11 +476,10 @@ static int pad_sets(void)
     CHECK(!recomp_input_host_pad_bind(RECOMP_INPUT_BIND_Y, "1111:2222", 9999) && recomp_input_host_pad_bound(RECOMP_INPUT_BIND_Y, "1111:2222") == pad_source("Y"));
     for (unsigned i = 0u; recomp_input_host_pad_set_id(i, id); ++i) CHECK(strcmp(id, "1111:2222") != 0);
 
-    /* Saving writes the shared set, then each model; loading that back after a reset gives the same sets. */
+    /* Default saves as it applies: the shared set, then each model. Loading that back after a reset gives the same sets. */
     recomp_rebind_reset(0u);
     RecompInputGamepad pad;
     recomp_rebind_filter(0u, &pad);
-    recomp_rebind_save();
     const char *saved = read_whole(controller);
     CHECK(strstr(saved, "\"controllers\": {") != NULL && strstr(saved, "\"045e:028e\": {") != NULL &&
           strstr(saved, "\"054c:0ce6\": {") != NULL);
@@ -510,7 +509,6 @@ static int pad_sets(void)
     recomp_input_host_pad_reset("045e:028e");
     recomp_rebind_reset(0u);
     recomp_rebind_filter(0u, &pad);
-    recomp_rebind_save();
     CHECK(strstr(read_whole(controller), "controllers") == NULL);
     remove(keyboard);
     remove(controller);
@@ -563,14 +561,23 @@ static int menu_keys(void)
     CHECK(recomp_input_host_sample(0u, &pad) && pad.analog_buttons[RECOMP_INPUT_ANALOG_B] == 0u);
     recomp_input_keyboard_event('X', true);
     CHECK(recomp_input_host_sample(0u, &pad) && pad.analog_buttons[RECOMP_INPUT_ANALOG_B] == 0xffu);
-    /* Saving writes them; the keyboard's Default gives them Z and X again. */
+    /* The keyboard's Default gives them Z and X again, and saves without the screen closing. */
     recomp_rebind_reset(0u);
     recomp_rebind_filter(0u, &pad);
     CHECK(recomp_input_host_menu_key(RECOMP_INPUT_MENU_CONFIRM) == 'Z' &&
           recomp_input_host_menu_key(RECOMP_INPUT_MENU_CANCEL) == 'X');
-    recomp_rebind_save();
     CHECK(strstr(read_whole(keyboard), "\"confirm\": \"Z\"") != NULL &&
           strstr(read_whole(keyboard), "\"cancel\": \"X\"") != NULL);
+    /* A new key saves as it is pressed, so quitting from the Rebind screen keeps it. */
+    recomp_input_keyboard_reset();
+    recomp_rebind_listen(RECOMP_INPUT_BIND_Y, 0u);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    recomp_rebind_filter(0u, &pad); /* the call that arms it */
+    recomp_input_keyboard_event('P', true);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    recomp_rebind_filter(0u, &pad);
+    CHECK(!recomp_rebind_listening() && strstr(read_whole(keyboard), "\"y\": \"P\"") != NULL);
+    recomp_input_host_bind(RECOMP_INPUT_BIND_Y, false, -1);
     /* Enter and A normally press Start and X. In a menu those would
        also start or refresh while trying to confirm or cancel. */
     recomp_input_host_bind_menu_key(RECOMP_INPUT_MENU_CONFIRM, 0x0d);
@@ -666,6 +673,11 @@ static int deadzone(void)
         CHECK(x == 0 && y <= -INT16_MAX);
         ZONE(percent, INT16_MAX, INT16_MIN); /* a square gate's corner must not wrap */
         CHECK(x >= INT16_MAX - 1 && y <= -INT16_MAX);
+        /* Asymmetric square-gate inputs beyond full scale keep their direction without clipping distortion. */
+        ZONE(percent, INT16_MAX, 16000);
+        CHECK(x == INT16_MAX && y == 16000);
+        ZONE(percent, INT16_MIN, 16000);
+        CHECK(x == INT16_MIN && y == 16000);
         int16_t before = 0;
         for (int from = 0; from <= INT16_MAX; from += 97) {
             ZONE(percent, (int16_t)from, 0);
@@ -873,6 +885,35 @@ static int ports(void)
 
     /* A pad taken from the port it shares with the keyboard leaves the keyboard there. */
     CHECK(recomp_input_host_step_port(0u, true) == 3u && layout_is("B--K"));
+
+    /* Per-port pad_in_use tracks the local port's input source, not global prompt mode. */
+    recomp_input_keyboard_reset();
+    SDL_SetJoystickVirtualAxis(b, SDL_GAMEPAD_AXIS_LEFTX, 0);
+    SDL_SetJoystickVirtualAxis(b, SDL_GAMEPAD_AXIS_RIGHTY, 0);
+    SDL_SetJoystickVirtualButton(b, SDL_GAMEPAD_BUTTON_DPAD_DOWN, false);
+    recomp_input_host_set_keyboard_port(1u);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(recomp_input_host_pad_in_use(0u) && !recomp_input_host_pad_in_use(1u));
+    /* Holding a button on port 0's pad and a keyboard gameplay binding on port 1 keeps port 0's pad in use. */
+    SDL_SetJoystickVirtualButton(b, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    recomp_input_keyboard_event('Z', true);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(recomp_input_host_pad_in_use(0u));
+    SDL_SetJoystickVirtualButton(b, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(recomp_input_host_pad_in_use(0u));
+    /* When keyboard shares port 0, pressing keyboard marks the idle pad unused until the pad is pressed. */
+    recomp_input_host_set_keyboard_port(0u);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(!recomp_input_host_pad_in_use(0u));
+    SDL_SetJoystickVirtualButton(b, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(recomp_input_host_pad_in_use(0u));
+    SDL_SetJoystickVirtualButton(b, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    recomp_input_keyboard_event('Z', false);
+    recomp_input_keyboard_reset();
+    recomp_input_host_set_keyboard_port(3u);
+    CHECK(layout_is("B--K"));
     /* With four pads no port is free for the keyboard alone or for nothing, so stepping skips both. */
     SDL_JoystickID more_ids[3];
     SDL_Joystick *more[3];

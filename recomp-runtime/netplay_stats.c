@@ -156,14 +156,16 @@ void recomp_netplay_stats_overlay(const RecompD3dPresenterTarget *target)
        turning the row on mid-fight shows this session's numbers, not the last one's. */
     RecompNetplayStatsSample sample;
     (void)recomp_netplay_session_stats(&sample);
-    recomp_overlay_hud_publish_notice(recomp_netplay_stats_pad_lost(&pad_in_use, &sample)
+    recomp_overlay_hud_publish_hud_notice(recomp_netplay_stats_pad_lost(&pad_in_use, &sample)
         ? "Controller disconnected \xe2\x80\x94 reconnect pad or use keyboard" : NULL);
     const double now_ms = recomp_host_monotonic_ms();
-    if (!recomp_netplay_stats_track(&meter, &sample, now_ms) || !enabled) {
+    const bool card = recomp_netplay_stats_track(&meter, &sample, now_ms) && enabled;
+    if (!card && sample.banner == RECOMP_DESYNC_BANNER_OFF) {
         recomp_overlay_hud_publish_netplay(NULL);
         return;
     }
-    RecompOverlayNetplayStats snapshot;
-    recomp_netplay_stats_snapshot(&meter, &sample, now_ms, &snapshot);
+    RecompOverlayNetplayStats snapshot = {0};
+    if (card) recomp_netplay_stats_snapshot(&meter, &sample, now_ms, &snapshot);
+    snapshot.banner = sample.banner;
     recomp_overlay_hud_publish_netplay(&snapshot);
 }
