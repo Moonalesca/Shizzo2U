@@ -3,6 +3,7 @@
 #include "christie.h"
 #include "costume_menu.h"
 #include "costume_picture.h"
+#include "costume_accessory.h"
 #include "costume_select.h"
 #include "extra_costumes.h"
 #include "input_host_win32.h"
@@ -230,8 +231,35 @@ extern "C" RecompCostumePictureState recomp_costume_picture_copy(uint32_t key, u
     return key == recomp_costume_picture_suit_key(5u, 0u) ? RECOMP_COSTUME_PICTURE_READY : RECOMP_COSTUME_PICTURE_PENDING;
 }
 
+namespace {
+bool accessoriesOn = false;
+int16_t donned[2][RECOMP_ACCESSORY_KINDS];
+}
+
 /* The synthetic pack interleaves a second fighter to check filtering. */
 extern "C" {
+const char *recomp_accessory_item(unsigned index, int *girl, int *kind, int16_t *id)
+{
+    static const struct { const char *name; int girl, kind; int16_t id; } items[] = {
+        {"Headwear 1", 3, RECOMP_ACCESSORY_HEAD, 2000}, {"Headwear 1", 1, RECOMP_ACCESSORY_HEAD, 2000},
+        {"Headwear 2", 3, RECOMP_ACCESSORY_HEAD, 2004}, {"Glasses 1", 3, RECOMP_ACCESSORY_FACE, 2501}};
+    if (!accessoriesOn || index >= 4u) return nullptr;
+    *girl = items[index].girl;
+    *kind = items[index].kind;
+    *id = items[index].id;
+    return items[index].name;
+}
+const char *recomp_accessory_kind_name(int kind)
+{
+    static const char *const names[] = {"Headwear", "Glasses", "Wristwear", "Footwear"};
+    return names[kind];
+}
+int16_t recomp_accessory_worn(unsigned team, int, int kind) { return donned[team][kind]; }
+void recomp_accessory_wear(unsigned team, int girl, int kind, int16_t id)
+{
+    check(team < 2 && girl == 3, "accessories go to the right fighter");
+    donned[team][kind] = id;
+}
 bool recomp_costume_menu_enabled() { return hasDisc; }
 int recomp_costume_menu_girl(uint8_t ch)
 {
@@ -1375,7 +1403,7 @@ bool test_browser_filters()
     check(shows(stepList(LT).suits[1], "< DOA2U >", 2u, "COS. 1") && stubLastPreviewGroup == 0 && chosen[1] == -1,
         "DOA2U group previews COS. 1 with the swimsuit cleared");
     auto starCostume = stepList(0x800).suits[1];
-    check(!starred[0] && std::strstr(starCostume.hint, "DOAXBV") != nullptr,
+    check(!starred[0] && std::strstr(starCostume.hint, "swimsuits") != nullptr,
         "starring a DOA2U outfit shows notice without modifying favorites");
     check(stepList(8).suits[1].highlight == 1u && record(0)[0] == 1u, "Right previews COS. 2");
 
@@ -1448,6 +1476,40 @@ bool test_browser_filters()
     check(shows(found, "Find: doa3   1", 1u, "COS. 3") && std::strcmp(found.current, "DOA3  COS. 3") == 0,
         "search covers every group");
     check(shows(stepList(RT).suits[1], "< Ayane's suits >", 1u, "Bravo"), "changing group ends the search");
+
+    /* Accessories have groups after the suits; A puts one on and takes it off. */
+    accessoriesOn = true;
+    costume_select::reset();
+    recomp_select_memory_install(nullptr, false);
+#ifndef RECOMP_EXTRA_COSTUMES_HAS_SOURCE_METADATA
+    costume_select::setOutfitProvider(&provider);
+#endif
+    check(shows(openList(5u), "< Kasumi's suits >", 1u, "Alpha") && chosen[1] == 0, "accessories do not move the suits");
+    check(shows(stepList(RT).suits[1], "< Ayane's suits >", 1u, "Bravo"), "nor their groups");
+    auto hats = stepList(RT).suits[1];
+    check(shows(hats, "< Headwear >   1/2", 2u, "Headwear 1") && chosen[1] == 2 && donned[1][RECOMP_ACCESSORY_HEAD] == 0 &&
+        hats.tiles[1].picture == recomp_costume_picture_accessory_key(5u, 2u), "opening their group puts none on and keeps the suit");
+    hats = stepList(0x100).suits[1];
+    check(shows(hats, "Headwear", 2u, "Headwear 1 (on)") && donned[1][RECOMP_ACCESSORY_HEAD] == 2000 && confirmations == 0,
+        "A wears it and keeps the browser open");
+    hats = stepList(8).suits[1];
+    check(hats.highlight == 1u && donned[1][RECOMP_ACCESSORY_HEAD] == 2000, "moving on does not change it");
+    hats = stepList(0x100).suits[1];
+    check(shows(hats, "Headwear", 2u, "Headwear 1") && std::strcmp(hats.tiles[1].label, "Headwear 2 (on)") == 0 &&
+        donned[1][RECOMP_ACCESSORY_HEAD] == 2004, "one of each kind at a time");
+    holdList(4);
+    hats = holdList(4, 0x100).suits[1];
+    check(hats.highlight == 0u && donned[1][RECOMP_ACCESSORY_HEAD] == 2000, "A wears one while still scrolling");
+    check(std::strstr(stepList(0x800).suits[1].hint, "swimsuits") != nullptr, "they are not favorites");
+    check(shows(stepList(RT).suits[1], "< Glasses >", 1u, "Glasses 1"), "RT opens the next kind");
+    stepList(0x100);
+    stepList(0x100);
+    check(donned[1][RECOMP_ACCESSORY_FACE] == 0 && donned[1][RECOMP_ACCESSORY_HEAD] == 2000 && donned[0][RECOMP_ACCESSORY_HEAD] == 0,
+        "A again takes it off, for this side alone");
+    const auto dressed = stepList(0x200).suits[1];
+    check(!dressed.browsing && donned[1][RECOMP_ACCESSORY_HEAD] == 2000, "Back keeps what she wears");
+    accessoriesOn = false;
+    std::memset(donned, 0, sizeof donned);
 
     /* 3) Holding a direction: 14 costumes make a full page and a short one. */
     stubOutfitEntryCount = 14u;

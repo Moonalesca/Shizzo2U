@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Import Dead or Alive Xtreme 2 (Xbox 360) swimsuits from your own disc for DOA2U's swimsuit switch.
+"""Import Dead or Alive Xtreme 2 (Xbox 360) swimsuits and accessories from your own disc for DOA2U's swimsuit switch.
 
-Writes private/doax2-suits.pack, which the game reads beside the DOAXBV recipes
-(docs/doaxbv-swimsuits.md). It holds converted game data: never commit or share it.
+Writes private/doax2-suits.pack and private/doax2-accessories.pack, which the game reads
+beside the DOAXBV recipes (docs/doaxbv-swimsuits.md). They hold converted game data: never
+commit or share them.
 Requires numpy (`pip install numpy`).
 
     python tools/import_doax2_swimsuits.py path/to/doax2.iso
@@ -26,11 +27,16 @@ from game_process import PACKAGES_EXIT, RUNNING_EXIT, RUNNING_MESSAGE, costume_p
 
 ROOT = Path(__file__).resolve().parents[1]
 PACK_NAME = "doax2-suits.pack"
+ACCESSORY_PACK_NAME = "doax2-accessories.pack"
 # suit_recipe.c's pack of finished DXC1 images.
 PACK_HEAD = struct.pack("<4sI", b"DXP1", 2)
 SUIT_ARCHIVES = ("werone.afs", "wertwo.afs")
 # A suit's number names it to other players online, so it comes from its place on the disc.
 FIRST_ID, ARCHIVE_IDS = 1000, 500
+# An accessory's is its kind's first, in costume_accessory.h's order, plus its place in the archive.
+ACCESSORY_ARCHIVE = "itm.afs"
+FIRST_ACCESSORY_ID, KIND_IDS = 2000, 500
+KINDS = {"hea": "Headwear", "fac": "Glasses", "wri": "Wristwear", "ank": "Footwear"}
 SHEER = ("vcr_cm_c_m",)  # see-through over the chest, so left out: no fighter is drawn bare
 
 _worker = {}
@@ -54,6 +60,27 @@ def list_suits(source):
                               # The browser's small captions show only the start.
                               f"{label} {colors[stem]} {doax2.OWNERS[owner]} (DOAX2)"))
     return suits
+
+
+def list_accessories(source):
+    """[(number, archive, XPR2 entry, name)] of the accessories to import, in disc order."""
+    items, counts = [], dict.fromkeys(KINDS, 0)
+    try:
+        afs = AfsReader.open_disc(source, ACCESSORY_ARCHIVE)
+    except FileNotFoundError:
+        raise ValueError(f"no {ACCESSORY_ARCHIVE} on the disc, so its accessories cannot be imported") from None
+    with afs:
+        for entry in range(0, len(afs.names) - 1, 2):
+            stem = afs.names[entry] or ""
+            kind = stem[4:7]
+            if not stem.startswith("acc_") or kind not in KINDS or afs.names[entry + 1] != stem:
+                continue
+            if entry // 2 >= KIND_IDS:
+                raise ValueError(f"{ACCESSORY_ARCHIVE} has more than {KIND_IDS} accessory entries")
+            counts[kind] += 1
+            number = FIRST_ACCESSORY_ID + list(KINDS).index(kind) * KIND_IDS + entry // 2
+            items.append((number, ACCESSORY_ARCHIVE, entry, f"{KINDS[kind]} {counts[kind]}"))
+    return items
 
 
 class _GameRunningError(RuntimeError):
@@ -102,7 +129,20 @@ def _convert(suit):
     return suit, dressed, errors
 
 
-def write_pack(path, converted, *, guard_root=None):
+def _convert_accessory(item):
+    """(accessory, {girl: chunks}, errors)."""
+    if "source" not in _worker:
+        _worker["source"] = open_source(_worker["path"])
+    _number, archive, entry, _name = item
+    with AfsReader.open_disc(_worker["source"], archive) as afs:
+        model, cat, kind = afs.read(entry), afs.read(entry + 1), afs.names[entry][4:7]
+    try:
+        return item, doax2.accessory(model, cat, kind), []
+    except (ValueError, IndexError, KeyError, struct.error) as error:
+        return item, {}, [str(error)]
+
+
+def write_pack(path, converted, *, guard_root=None, what="swimsuit"):
     """Write (suit, {girl: chunks}, errors) results as a pack, storing equal chunks once. Returns its suit count."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -124,13 +164,13 @@ def write_pack(path, converted, *, guard_root=None):
                     refs.append(chunks[key])
                 suits.append((codes.index(code), number, name, refs))
         if not suits:
-            raise ValueError("no swimsuit on this disc could be converted")
+            raise ValueError(f"no {what} on this disc could be converted")
         present = {suit[0] for suit in suits}
         missing = [doax2.OWNERS[code] for i, code in enumerate(codes) if i not in present]
         if missing:
-            print(f"Warning: no DOAX2 swimsuits converted for {', '.join(missing)}", file=sys.stderr, flush=True)
+            print(f"Warning: no DOAX2 {what} converted for {', '.join(missing)}", file=sys.stderr, flush=True)
         if at > 0xFFFFFFFF:
-            raise ValueError("the converted swimsuits do not fit a pack")
+            raise ValueError(f"the converted {what} data does not fit a pack")
         suits.sort(key=lambda suit: suit[:2])
         head = [PACK_HEAD, struct.pack("<4I", len(codes), len(suits), len(places), sum(len(s[3]) for s in suits))]
         for code in codes:
@@ -163,7 +203,7 @@ def write_pack(path, converted, *, guard_root=None):
     return len(suits)
 
 
-def import_doax2(path, out, jobs=4, *, guard_root=None):
+def import_doax2(path, out, jobs=4, *, accessories_out, guard_root=None):
     require_numpy()
     source = open_source(path)
     try:
@@ -176,6 +216,16 @@ def import_doax2(path, out, jobs=4, *, guard_root=None):
     with ProcessPoolExecutor(max_workers=max(1, jobs), initializer=_start_worker, initargs=(str(path),)) as pool:
         count = write_pack(out, pool.map(_convert, suits), guard_root=guard_root)
     print(f"{count} fitted DOAX2 swimsuits written to {Path(out).name}.", flush=True)
+    # Last, so a folder without the accessories' archive still brings its swimsuits.
+    source = open_source(path)
+    try:
+        accessories = list_accessories(source)
+    finally:
+        source.close()
+    print(f"Converting {len(accessories)} DOAX2 accessories...", flush=True)
+    with ProcessPoolExecutor(max_workers=max(1, jobs), initializer=_start_worker, initargs=(str(path),)) as pool:
+        count = write_pack(accessories_out, pool.map(_convert_accessory, accessories), guard_root=guard_root, what="accessory")
+    print(f"{count} fitted DOAX2 accessories written to {Path(accessories_out).name}.", flush=True)
     return 0
 
 
@@ -183,16 +233,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("source", help="DOAX2 ISO or extracted disc folder")
     parser.add_argument("--out", default=str(ROOT / "private" / PACK_NAME), help=f"default: private/{PACK_NAME}")
+    parser.add_argument("--accessories-out", help=f"default: {ACCESSORY_PACK_NAME} beside --out")
     parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="parallel worker count")
     args = parser.parse_args(argv)
     if refuse_if_running(ROOT):  # the game keeps the pack open
         return RUNNING_EXIT
     try:
-        return import_doax2(args.source, args.out, args.jobs, guard_root=ROOT)
+        return import_doax2(args.source, args.out, args.jobs, guard_root=ROOT,
+                            accessories_out=args.accessories_out or Path(args.out).with_name(ACCESSORY_PACK_NAME))
     except _GameRunningError:
         return RUNNING_EXIT
     except (OSError, ValueError, KeyError, ImportError, struct.error, BrokenProcessPool) as error:
-        print(f"DOAX2 swimsuit import failed: {error}", file=sys.stderr)
+        print(f"DOAX2 import failed: {error}", file=sys.stderr)
         return PACKAGES_EXIT if isinstance(error, ImportError) else 1
 
 

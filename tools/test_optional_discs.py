@@ -405,10 +405,17 @@ class PlanAndPromptTests(unittest.TestCase):
             pack.write_bytes(bad)
             self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
 
+        pack.write_bytes(make_doax2_pack())  # an import from before accessories
+        self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
+        accessories = self.root / optional_discs.DOAX2_ACCESSORY_PACK
+        accessories.write_bytes(make_doax2_pack()[:-1])
+        self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
+
         def run(command):
             self.assertEqual([Path(part).name for part in command[1:]],
                              ["import_doax2_swimsuits.py", disc.name, "--out", pack.name])
             pack.write_bytes(make_doax2_pack(girls=7))
+            accessories.write_bytes(make_doax2_pack(girls=7))
             return 0
 
         run = Mock(side_effect=run)

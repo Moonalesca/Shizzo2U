@@ -2,6 +2,7 @@
 /* Focused SDL3 + input host + overlay tests for costume_menu.c. */
 #include "costume_menu.h"
 
+#include "costume_accessory.h"
 #include "costume_inject.h"
 #include "free_camera_adapter.h"
 #include "input_host_win32.h"
@@ -43,6 +44,17 @@ static const RecompSuitPackSuit stub_suits[] = {
 };
 enum { STUB_SUITS = sizeof stub_suits / sizeof stub_suits[0] };
 static RecompCostumeAsset stub_assets[STUB_SUITS];
+/* The accessory pack: two hats and glasses for Kasumi, a hat for Ayane, and an ID of no kind. */
+static struct RecompSuitPack stub_accessory_pack;
+static const RecompSuitPackSuit stub_accessories[] = {
+    {0u, 2000u, "Headwear 1"},
+    {1u, 2000u, "Headwear 1"},
+    {0u, 2007u, "Headwear 2"},
+    {0u, 2503u, "Glasses 1"},
+    {0u, 4000u, "Later kind"},
+};
+enum { STUB_ACCESSORIES = sizeof stub_accessories / sizeof stub_accessories[0] };
+static RecompCostumeAsset stub_accessory_assets[STUB_ACCESSORIES];
 static bool free_camera_on, in_fight;
 /* The stub cache: every suit starts built, so only section 6 uses the loader. */
 static bool cached[STUB_SUITS] = {true, true, true, true, true, true};
@@ -67,6 +79,7 @@ static const char *appended;
 RecompSuitPack *recomp_suit_pack_open(const char *path)
 {
     if (path == NULL || *path == '\0') return NULL;
+    if (strcmp(path, "stub-accessories") == 0) return &stub_accessory_pack;
     opened_pack = path;
     return &stub_pack;
 }
@@ -90,17 +103,19 @@ void recomp_suit_disc_close(RecompSuitDisc *disc)
 
 uint32_t recomp_suit_pack_suit_count(const RecompSuitPack *pack)
 {
+    if (pack == &stub_accessory_pack) return STUB_ACCESSORIES;
     return pack == &stub_pack ? (uint32_t)(sizeof stub_suits / sizeof stub_suits[0]) : 0u;
 }
 
 const RecompSuitPackSuit *recomp_suit_pack_suit(const RecompSuitPack *pack, uint32_t index)
 {
+    if (pack == &stub_accessory_pack) return index < STUB_ACCESSORIES ? &stub_accessories[index] : NULL;
     return (pack == &stub_pack && index < sizeof stub_suits / sizeof stub_suits[0]) ? &stub_suits[index] : NULL;
 }
 
 const RecompSuitPackGirl *recomp_suit_pack_girl(const RecompSuitPack *pack, uint32_t index)
 {
-    return (pack == &stub_pack && index < sizeof stub_girls / sizeof stub_girls[0]) ? &stub_girls[index] : NULL;
+    return (pack && index < sizeof stub_girls / sizeof stub_girls[0]) ? &stub_girls[index] : NULL;
 }
 
 int recomp_suit_origin(uint32_t suit_id)
@@ -144,7 +159,8 @@ RecompCostumeAsset *recomp_costume_cache_get(RecompCostumeCache *cache,
     RecompSuitPack *pack, RecompSuitDisc *disc, int index, bool *failed,
     RecompCostumeAsset *const *worn, unsigned worn_count)
 {
-    (void)cache; (void)pack; (void)disc; (void)worn; (void)worn_count;
+    (void)cache; (void)disc; (void)worn; (void)worn_count;
+    if (pack == &stub_accessory_pack) return &stub_accessory_assets[index];
     ++sync_builds;
     if (sync_broken) {
         failed[index] = true;
@@ -202,6 +218,7 @@ int main(void)
     set_env("RECOMP_DOAXBV_DISC", "stub-disc");
     set_env("RECOMP_COSTUME_PACK", "stub-pack");
     set_env("RECOMP_COSTUME_FAVORITES", fav_path);
+    set_env("RECOMP_DOAX2_ACCESSORIES", "stub-accessories");
     set_env("RECOMP_TEST_FOCUSED", "1");
 
     /* Seed suit-favorites.txt with an unavailable catalog's favorite (tina 1005)
@@ -300,6 +317,52 @@ int main(void)
     recomp_costume_menu_poll(present++);
     CHECK(recomp_costume_inject_pending(0u));
     SDL_SetJoystickVirtualButton(pad0, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, false);
+
+    /* The D-Pad changes what LB steps through, and the game sees neither. */
+#define TAP(button) do { \
+        SDL_SetJoystickVirtualButton(pad0, button, true); \
+        CHECK(recomp_input_host_sample(0u, &pad) && (pad.buttons & 3u) == 0u); \
+        recomp_costume_menu_poll(present++); \
+        recomp_overlay_take(&overlay); \
+        SDL_SetJoystickVirtualButton(pad0, button, false); \
+        CHECK(recomp_input_host_sample(0u, &pad)); \
+        recomp_costume_menu_poll(present++); } while (0)
+    char suit_before[RECOMP_OVERLAY_LINE_SIZE], suit_after[RECOMP_OVERLAY_LINE_SIZE];
+    CHECK(recomp_costume_inject_describe(0u, suit_before, sizeof suit_before));
+    TAP(SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+    CHECK(strcmp(overlay.title, "Headwear (L3 closes)") == 0 && strcmp(overlay.line[0], "P1  none") == 0);
+    TAP(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    CHECK(strcmp(overlay.line[0], "P1  1 / 2") == 0 && recomp_accessory_worn(0u, 3, RECOMP_ACCESSORY_HEAD) == 2000);
+    CHECK(recomp_accessory_asset(0u, 3, RECOMP_ACCESSORY_HEAD) == &stub_accessory_assets[0]);
+    CHECK(recomp_accessory_asset(1u, 3, RECOMP_ACCESSORY_HEAD) == NULL); /* the other team's Kasumi */
+    TAP(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    CHECK(recomp_accessory_worn(0u, 3, RECOMP_ACCESSORY_HEAD) == 2007);
+    TAP(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    CHECK(recomp_accessory_worn(0u, 3, RECOMP_ACCESSORY_HEAD) == 0); /* round to none */
+    TAP(SDL_GAMEPAD_BUTTON_WEST); /* no favorites here */
+    TAP(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    CHECK(strcmp(overlay.title, "Swimsuits (L3 closes)") == 0);
+    TAP(SDL_GAMEPAD_BUTTON_DPAD_UP);
+    CHECK(strcmp(overlay.title, "Footwear (L3 closes)") == 0 && strstr(overlay.line[0], "no accessories") != NULL);
+    TAP(SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+    CHECK(recomp_accessory_worn(0u, 3, RECOMP_ACCESSORY_FEET) == 0);
+    CHECK(recomp_costume_inject_describe(0u, suit_after, sizeof suit_after) && strcmp(suit_before, suit_after) == 0);
+#undef TAP
+
+    /* Numbers from another player: one this pack lacks is kept, one of another kind is not. */
+    recomp_accessory_wear(1u, 6, RECOMP_ACCESSORY_HEAD, 2000);
+    CHECK(recomp_accessory_asset(3u, 6, RECOMP_ACCESSORY_HEAD) == &stub_accessory_assets[1]);
+    recomp_accessory_wear(1u, 6, RECOMP_ACCESSORY_HEAD, 2007);
+    CHECK(recomp_accessory_worn(1u, 6, RECOMP_ACCESSORY_HEAD) == 2007 && !recomp_accessory_asset(1u, 6, RECOMP_ACCESSORY_HEAD));
+    recomp_accessory_wear(1u, 6, RECOMP_ACCESSORY_HEAD, 2503);
+    CHECK(recomp_accessory_worn(1u, 6, RECOMP_ACCESSORY_HEAD) == 0);
+    recomp_accessory_wear(1u, 6, RECOMP_ACCESSORY_FACE, -5);
+    recomp_accessory_wear(9u, 6, RECOMP_ACCESSORY_FACE, 2503);
+    recomp_accessory_wear(1u, 7, RECOMP_ACCESSORY_FACE, 2503);
+    CHECK(recomp_accessory_worn(1u, 6, RECOMP_ACCESSORY_FACE) == 0 && recomp_accessory_worn(9u, 6, 0) == 0);
+    recomp_accessory_wear(0u, 3, RECOMP_ACCESSORY_FACE, 2503);
+    recomp_accessory_reset();
+    CHECK(recomp_accessory_worn(0u, 3, RECOMP_ACCESSORY_FACE) == 0 && !recomp_accessory_asset(0u, 3, RECOMP_ACCESSORY_FACE));
 
     /* Free camera active does not prevent L3 from closing an already-open menu. */
     free_camera_on = true;

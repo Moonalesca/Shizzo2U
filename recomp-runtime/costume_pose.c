@@ -1366,6 +1366,7 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     float bank[RECOMP_COSTUME_DOAX_BONES][16];
     doax_bank(a, game_bones, bank);
     if (keep_head) attach_head(a, game_bones, bank);
+    memcpy(pose->bank, bank, sizeof pose->bank);
     recomp_costume_hand_shift(game_bones[5], bank[5], pose->hand_shift[0]);
     recomp_costume_hand_shift(game_bones[11], bank[11], pose->hand_shift[1]);
     if (!a->chest_matched) match_chest_softness(a);
@@ -1406,4 +1407,11 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     }
     if (carriage_ptr != NULL) wrap_cloth(a);
     move_skirts(pose, a, bank);
+}
+
+void recomp_costume_pose_accessory(RecompCostumeAsset *a, const float bank[RECOMP_COSTUME_DOAX_BONES][16])
+{
+    static const float open_hand[2] = {0.0f, 0.0f};
+    for (uint32_t i = 0; i < a->part_count; ++i)
+        skin_part(a, &a->parts[i], bank, NULL, NULL, open_hand, NULL, NULL);
 }

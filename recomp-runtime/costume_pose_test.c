@@ -553,6 +553,35 @@ static int test_live_hand_morph_transfer(void)
     return 0;
 }
 
+static int test_accessory_follows_its_bone(void)
+{
+    const float vertex[8] = {0.1f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.25f, 0.5f};
+    float skinned[8];
+    RecompCostumePart part;
+    memset(&part, 0, sizeof part);
+    part.vertex_count = 1u;
+    part.vertices = (uint8_t *)vertex;
+    part.stride = 32u;
+    part.fvf = 0x112u;
+    part.world_count = 1u;
+    part.bones[0] = 10u;
+    /* Placed 0.2 up the bone; the bone is turned a quarter about z and moved. */
+    for (unsigned i = 0u; i < 4u; ++i) part.offsets[0][i * 5u] = 1.0f;
+    part.offsets[0][13] = 0.2f;
+    part.skinned = skinned;
+    RecompCostumeAsset asset;
+    memset(&asset, 0, sizeof asset);
+    asset.part_count = 1u;
+    asset.parts = &part;
+    float bank[RECOMP_COSTUME_DOAX_BONES][16] = {{0}};
+    const float turned[16] = {0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 1.0f, 2.0f, 3.0f, 1};
+    memcpy(bank[10], turned, sizeof turned);
+    recomp_costume_pose_accessory(&asset, bank);
+    const float want[8] = {0.8f, 2.1f, 3.0f, 0.0f, 1.0f, 0.0f, 0.25f, 0.5f};
+    for (unsigned i = 0u; i < 8u; ++i) CHECK(approx_eq(skinned[i], want[i]));
+    return 0;
+}
+
 int main(void)
 {
     if (test_hand_shift_primary_and_mirror() != 0) return 1;
@@ -560,5 +589,6 @@ int main(void)
     if (test_clavicle_alignment_ignores_captured_tilt() != 0) return 1;
     if (test_chest_fabric_swings_with_the_skin_under_it() != 0) return 1;
     if (test_live_hand_morph_transfer() != 0) return 1;
+    if (test_accessory_follows_its_bone() != 0) return 1;
     return 0;
 }

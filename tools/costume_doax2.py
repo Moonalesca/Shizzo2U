@@ -3,6 +3,7 @@
 
 A suit file holds only the suit: one set of meshes per body shape, drawn over
 the girl's whole body from chr.afs. Both use DOAXBV's skeleton, unrotated at rest.
+An accessory file holds rigid meshes and where each girl wears them.
 """
 import struct
 
@@ -31,6 +32,25 @@ OWNERS = {
     "vtn": "Tina",
     "vcr": "Christie",
 }
+
+# An accessory CAT's ten placements in order; the last, unlisted, is the shop's shelf.
+WEARERS = ("vtn", "vks", "vhe", "vle", "vay", "vht", "vls", "vcr", "vco")
+# DOAX2's head above and in front of DOA2U's in cm, so that both games' eyes, which are as
+# far apart on every girl, meet. GIRLS' head offsets fit the neck instead.
+FACES = {
+    "vks": (6.69, 1.79),
+    "vay": (6.78, 1.78),
+    "vle": (6.92, -0.46),
+    "vht": (5.64, 1.38),
+    "vhe": (8.24, 1.53),
+    "vtn": (7.62, 1.54),
+    "vcr": (6.40, 0.93),
+}
+HEAD = 1
+SKULL = (0.0, 0.125, 0.0)  # its centre on DOA2U's head bone
+HAT_SCALE = 1.1  # DOA2U's animated hair is thicker than the hair DOAX2's hats go over
+FLAT_SOLE = -0.115  # flat shoes reach 0.10 m below the ankle; heels 0.13, under a foot DOA2U does not pose
+ACCESSORY_BONES = {"hea": {HEAD}, "fac": {HEAD}, "wri": {4, 10}, "ank": {3, 9}}
 
 # CAT bones past DOA2U's own 0..14 -> DOAXBV's helper bones.
 BONES = {**{bone: bone for bone in range(15)}, 18: 16, 19: 18, 20: 19, 21: 20, 22: 22, 23: 23}
@@ -210,7 +230,7 @@ MAX_MODEL_INDICES = 1 << 20
 class Model:
     """One body shape's textures and DXC1 parts from an XPR2 and its CAT."""
 
-    def __init__(self, xpr, draw_list, skeleton, *, cloth, first_texture=0, hands=None):
+    def __init__(self, xpr, draw_list, skeleton, *, cloth, first_texture=0, hands=None, rest=None):
         require_numpy()
         self.xpr, self.cloth, self.first_texture = xpr, cloth, first_texture
         self.textures, self.parts, self.slots = [], [], {}
@@ -220,7 +240,7 @@ class Model:
         chunks = xpr.chunks()
         self.geometry, self.info = chunks["MdlGeo"], chunks["MdlInfo"]
         self.vertex_buffers, self.index_buffers = buffers(xpr, b"VBUF"), buffers(xpr, b"IBUF")
-        self.rest, self.skeleton = rest_positions(xpr), skeleton
+        self.rest, self.skeleton = rest_positions(xpr) if rest is None else rest, skeleton
         for bone, obj, _mark in draw_list:
             self._object(BONES[bone], obj)
 
@@ -366,3 +386,98 @@ def image_chunks(body_model, suit_model, skeleton):
     # No joints, then the hand parts, then two unfitted legs and no leg parts.
     hands = struct.pack("<2I", 0, len(body_model.hand_offsets)) + b"".join(body_model.hand_offsets)
     return [header(skeleton, len(textures), len(parts)), *textures, *parts, hands + bytes(2 * 68 + 4)]
+
+
+def accessory_lists(cat, kind):
+    """{girl: [(object, bone, its 4x4 row-vector placement on the bone)]} of an accessory CAT."""
+    def word(at):
+        if at < 0 or at + 4 > len(cat):
+            raise ValueError("truncated DOAX2 accessory CAT")
+        return u32s(cat, at, 1)[0]
+
+    if cat[:4] != b"CAT\0":
+        raise ValueError("not a DOAX2 CAT file")
+    # Pairs of a section's tag and place, ended by a zero tag.
+    at, table = word(4), None
+    while (tag := word(at)) != 0:
+        if tag == 0x01000B00:
+            table = word(at + 4)
+        at += 8
+    if table is None:
+        raise ValueError("no placements in the DOAX2 accessory CAT")
+    out = {}
+    for slot, code in enumerate(WEARERS):
+        at, entries = word(table + 4 * slot), []
+        while (obj := word(at)) != 0xFFFFFFFF:
+            bone = word(at + 4)
+            if at + 72 > len(cat) or bone not in ACCESSORY_BONES[kind] or len(entries) == 4:
+                raise ValueError("unexpected placement in the DOAX2 accessory CAT")
+            matrix = np.frombuffer(cat, ">f4", 16, at + 8).reshape(4, 4).astype(np.float32)
+            if not np.isfinite(matrix).all() or np.abs(matrix).max() > 10 or (matrix[:, 3] != (0, 0, 0, 1)).any():
+                raise ValueError("invalid placement in the DOAX2 accessory CAT")
+            entries.append((obj, bone, matrix))
+            at += 72
+        if not entries:
+            raise ValueError("no placement in the DOAX2 accessory CAT")
+        out[code] = entries
+    return out
+
+
+PART_VERTICES = 32 + 68 + 72 + 12  # after a one-bone part's head, bone, material and alpha test
+
+
+def _part_points(part):
+    stride, _fvf, _kind, count = struct.unpack_from("<4I", part)
+    return np.frombuffer(part, "<f4", count * stride // 4, PART_VERTICES).reshape(count, -1)[:, :3]
+
+
+def _is_hat(points):
+    """Whether head-bone positions reach over the crown and down both sides."""
+    x, y, z = points.T
+    return bool(x.min() < -0.06 and x.max() > 0.06 and ((abs(x) < 0.03) & (abs(z) < 0.05) & (y > 0.22)).any())
+
+
+def accessory(xpr_bytes, cat, kind):
+    """{girl: a DXC1 image as chunks} of an accessory, its head pieces placed on DOA2U's head bone.
+
+    Only the placements differ between girls, so a pack stores the meshes and textures once."""
+    require_numpy()
+    lists, xpr, models, out = accessory_lists(cat, kind), Xpr(xpr_bytes), {}, {}
+    for code in GIRLS:
+        entries = lists[code]
+        objects = tuple(obj for obj, _bone, _matrix in entries)
+        if objects not in models:
+            if max(objects) >= len(xpr.chunks()["MdlGeo"].offs):
+                raise ValueError("DOAX2 accessory names a missing object")
+            # Its placement takes the place of the object's own rest pose.
+            model = Model(xpr, [], {}, cloth=True, rest={obj: np.zeros(3, np.float32) for obj in objects})
+            models[objects] = model, []
+            for obj in objects:
+                first = len(model.parts)
+                model._object(HEAD, obj)
+                models[objects][1].append(model.parts[first:])
+        model, meshes = models[objects]
+        if not model.parts:
+            raise ValueError("DOAX2 accessory has no meshes")
+        up, forward = FACES[code]
+        placed = [matrix.copy() for _obj, _bone, matrix in entries]
+        if kind in ("hea", "fac"):
+            for matrix in placed:
+                matrix[3, 1:3] += up / 100, forward / 100
+            points = [_part_points(part) @ matrix[:3, :3] + matrix[3, :3]
+                      for matrix, parts in zip(placed, meshes) for part in parts]
+            if _is_hat(np.concatenate(points)):
+                for matrix in placed:
+                    matrix[:3, :3] *= HAT_SCALE
+                    matrix[3, :3] = SKULL + (matrix[3, :3] - SKULL) * HAT_SCALE
+        elif kind == "ank":
+            soles = [(_part_points(part) @ matrix[:3, :3] + matrix[3, :3])[:, 1].min()
+                     for matrix, parts in zip(placed, meshes) for part in parts]
+            if min(soles) < FLAT_SOLE:
+                raise ValueError("made for raised heels, and DOA2U's fighters stand flat")
+        chunks = [struct.pack("<4s5I", b"DXC1", 5, 0, len(model.textures), len(model.parts), 0), *model.textures]
+        for (_obj, bone, _matrix), matrix, parts in zip(entries, placed, meshes):
+            for part in parts:  # its one bone and offset follow the 32-byte head
+                chunks += [part[:32], struct.pack("<I", bone) + matrix.astype("<f4").tobytes(), part[100:]]
+        out[code] = chunks
+    return out

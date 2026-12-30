@@ -67,6 +67,9 @@ extern void (*recomp_d3d_overlay_hooks[RECOMP_D3D_OVERLAY_HOOKS])(const RecompD3
 /* Optional host hook at the frame boundary: guest state is final and the
    frame-locked clock has already advanced. SyncTest snapshots here. */
 extern void (*recomp_d3d_frame_boundary_hook)(uint32_t swap_counter);
+/* Optional hook before a clear, a Swap, a CopyRects and every draw the draw intercept
+   (d3d8_draw_adapter.h) is not shown, so it can finish what it held back. */
+extern void (*recomp_d3d8_intercept_flush_hook)(void);
 /* Host device and frame models that the guest's D3D8 object mirrors. */
 size_t recomp_d3d8_state_size(void);
 /* Guest return address of the last Present. */

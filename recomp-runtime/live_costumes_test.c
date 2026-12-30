@@ -5,6 +5,7 @@
 #include "live_costumes.h"
 
 #include "christie.h"
+#include "costume_accessory.h"
 #include "costume_inject.h"
 #include "costume_menu.h"
 #include "extra_costumes.h"
@@ -161,6 +162,15 @@ void recomp_costume_menu_wear_suits(unsigned team, const int16_t suits[RECOMP_CO
 {
     memcpy(worn[team], suits, sizeof worn[team]);
 }
+static bool accessories_on;
+static int16_t donned[2][RECOMP_COSTUME_GIRLS][RECOMP_ACCESSORY_KINDS];
+bool recomp_accessory_enabled(void) { return accessories_on; }
+void recomp_accessory_reset(void) { memset(donned, 0, sizeof donned); }
+int16_t recomp_accessory_worn(unsigned team, int girl, int kind) { return donned[team][girl][kind]; }
+void recomp_accessory_wear(unsigned team, int girl, int kind, int16_t id)
+{
+    if (accessories_on) donned[team][girl][kind] = id;
+}
 bool recomp_game_live_sides(uint32_t side[2])
 {
     side[second_side] = spectator ? THEM + 1u : ME;
@@ -187,6 +197,8 @@ unsigned recomp_live_transport_peers(uint32_t *virtual_inas, unsigned capacity)
    swaps them in and lets the module answer itself. */
 static uint8_t suits_sent[1u + 2u * RECOMP_COSTUME_GIRLS];
 static unsigned suits_sends;
+static uint8_t accessories_sent[1u + 2u * RECOMP_COSTUME_GIRLS * RECOMP_ACCESSORY_KINDS];
+static unsigned accessories_sends;
 static uint8_t answer[RECOMP_LIVE_CONTENT_BYTES];
 static size_t answer_size;
 bool recomp_live_transport_content_send(uint32_t virtual_ina, const uint8_t *data, size_t size)
@@ -196,6 +208,12 @@ bool recomp_live_transport_content_send(uint32_t virtual_ina, const uint8_t *dat
         CHECK(size == sizeof suits_sent);
         memcpy(suits_sent, data, sizeof suits_sent);
         ++suits_sends;
+        return true;
+    }
+    if (data[0] == 7u) {
+        CHECK(size == sizeof accessories_sent && accessories_on);
+        memcpy(accessories_sent, data, sizeof accessories_sent);
+        ++accessories_sends;
         return true;
     }
     if (data[0] == 1u || data[0] == 3u) memcpy(&my_revision, data + 2u, 4u);
@@ -515,6 +533,55 @@ static void test_suits(void)
     suits_on = false;
 }
 
+/* So do accessories, which a player without the pack neither sends nor sees. */
+static void test_accessories(void)
+{
+    uint8_t message[sizeof accessories_sent] = {7u};
+    const unsigned at = 1u + 2u * (1u * RECOMP_ACCESSORY_KINDS + RECOMP_ACCESSORY_FACE);
+    message[at] = 2501u & 0xffu;
+    message[at + 1u] = 2501u >> 8;
+    suits_on = true;
+    session_players = 2u;
+    accessories_on = false;
+    start();
+    recomp_live_costumes_tick(now);
+    content(THEM, message, sizeof message);
+    now += 1000u;
+    recomp_live_costumes_tick(now);
+    CHECK(accessories_sends == 0u && donned[1][1][RECOMP_ACCESSORY_FACE] == 0);
+
+    accessories_on = true;
+    now += 250u;
+    recomp_live_costumes_tick(now);
+    CHECK(donned[1][1][RECOMP_ACCESSORY_FACE] == 2501 && donned[1][1][RECOMP_ACCESSORY_HEAD] == 0);
+    accessories_sends = 0u;
+    donned[0][3][RECOMP_ACCESSORY_FEET] = 3502;
+    recomp_live_costumes_tick(now);
+    const unsigned mine_at = 1u + 2u * (3u * RECOMP_ACCESSORY_KINDS + RECOMP_ACCESSORY_FEET);
+    CHECK(accessories_sends == 1u && accessories_sent[mine_at] == (3502u & 0xffu) && accessories_sent[mine_at + 1u] == 3502u >> 8);
+
+    message[at] = message[at + 1u] = 0u;
+    content(THEM, message, sizeof message - 1u); /* cut short */
+    content(THEM + 5u, message, sizeof message); /* from nobody here */
+    now += 250u;
+    recomp_live_costumes_tick(now);
+    CHECK(donned[1][1][RECOMP_ACCESSORY_FACE] == 2501);
+
+    second_side = true; /* the next fight, on the other side */
+    recomp_live_costumes_tick(now);
+    CHECK(donned[1][3][RECOMP_ACCESSORY_FEET] == 3502 && donned[0][1][RECOMP_ACCESSORY_FACE] == 2501 &&
+        donned[0][3][RECOMP_ACCESSORY_FEET] == 0);
+    second_side = false;
+    recomp_live_costumes_tick(now);
+    now += 10000u; /* they started again without the pack */
+    recomp_live_costumes_tick(now);
+    CHECK(donned[1][1][RECOMP_ACCESSORY_FACE] == 0 && donned[0][3][RECOMP_ACCESSORY_FEET] == 3502);
+    recomp_live_costumes_set_online(false);
+    CHECK(donned[0][3][RECOMP_ACCESSORY_FEET] == 0);
+    recomp_live_costumes_set_online(true);
+    suits_on = accessories_on = false;
+}
+
 static void set_setting(const char *name, const char *value)
 {
 #ifdef _WIN32
@@ -809,6 +876,7 @@ int main(void)
     test_loser_watches();
     test_held_back_host();
     test_suits();
+    test_accessories();
 
     if (failures == 0) printf("live costumes: ok\n");
     return failures == 0 ? 0 : 1;

@@ -56,6 +56,7 @@ typedef struct RecompCostumeFighterPose {
     /* Bone-local wrist translation (left=bone 5, right=bone 11) that seats
        DOA2U's live animated hand onto DOAXBV's posed wrist. */
     float hand_shift[2][3];
+    float bank[RECOMP_COSTUME_DOAX_BONES][16]; /* DOAXBV's bones as last posed */
 } RecompCostumeFighterPose;
 
 #ifdef __cplusplus
@@ -88,6 +89,9 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     bool keep_head, bool keep_native_hands,
     const float hand_fist[2], const float hand_flat[2],
     const RecompCostumeHandMorph hand_morph[2]);
+
+/* Poses an accessory's rigid parts on bank's bones. */
+void recomp_costume_pose_accessory(RecompCostumeAsset *a, const float bank[RECOMP_COSTUME_DOAX_BONES][16]);
 
 #ifdef __cplusplus
 }
