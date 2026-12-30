@@ -838,6 +838,7 @@ add_executable(recomp_live_voice_test live_voice.c voice_mask_dsp.c xdk5849_conf
 target_link_libraries(recomp_live_voice_test PRIVATE opus)
 add_test(NAME recomp-runtime-live-voice COMMAND recomp_live_voice_test)
 set_tests_properties(recomp-runtime-live-voice PROPERTIES ENVIRONMENT "RECOMP_VOICE_VOLUME=50")
+add_test(NAME recomp-runtime-live-voice-volume COMMAND recomp_live_voice_test volume)
 add_test(NAME recomp-runtime-live-voice-xhv COMMAND recomp_live_voice_test xhv)
 set_tests_properties(recomp-runtime-live-voice-xhv PROPERTIES ENVIRONMENT "RECOMP_VOICE_CODEC=xhv")
 if(NOT MSVC)
@@ -996,7 +997,8 @@ add_test(NAME recomp-runtime-live-client COMMAND recomp_live_client_test
 # WP4, rollback for Live fights: the stop bit, the fight-only hash ranges, the
 # player index and the fight hooks, over fake guest pages. netplay_session.cpp
 # and the game's own bodies are stubbed inside the test.
-add_executable(recomp_live_fight_test live_fight_rules.c live_fight.c game_state.c game_rollback_config.c guest_snapshot.c live_fight_test.c)
+add_executable(recomp_live_fight_test live_fight_rules.c live_fight.c live_match_setup.c game_state.c
+    game_rollback_config.c guest_snapshot.c live_fight_test.c)
 if(NOT MSVC)
     target_link_libraries(recomp_live_fight_test PRIVATE m)
 endif()
@@ -1076,7 +1078,7 @@ set(RECOMP_PRESENTER_SHARED d3d_draw_shader.cpp d3d_vertex_program.cpp d3d_draw_
     d3d_texture_model.c d3d_vblank.cpp d3d_shader_cache.cpp d3d_interp.cpp d3d_interp_math.cpp
     d3d_interp_pacing.cpp d3d_interp_runner.cpp)
 # Both presenters draw the runtime's overlays, chat and save screenshots.
-add_library(recomp_live_chat STATIC live_chat.c host_notice.c netplay_names.c)
+add_library(recomp_live_chat STATIC live_chat.c live_mute.cpp settings_file.cpp host_notice.c netplay_names.c)
 target_include_directories(recomp_live_chat PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(recomp_live_chat PUBLIC recomp_keyboard)
 add_executable(recomp_live_chat_test live_chat_test.c)
@@ -1634,7 +1636,7 @@ if(RECOMP_PROGRAM_DIR)
         live_client.c live_tv_wire.c live_identity.c ed25519.c live_bridge.cpp
         free_camera.c free_camera_adapter.c free_camera_input.c free_camera_object.c
         scene_freeze.c scene_freeze_adapter.c quit_prompt.c
-        host_diagnostics.cpp live_fight.c live_fight_rules.c)
+        host_diagnostics.cpp live_fight.c live_fight_rules.c live_match_setup.c)
     set(_netplay_build_source "${CMAKE_CURRENT_BINARY_DIR}/recomp_netplay_build.c")
     recomp_add_netplay_build(
         TARGET recomp_netplay_build_gen

@@ -218,9 +218,13 @@ static void onSwap(std::uint32_t presentCount)
     if (recomp_netplay_session_live() && !scriptedChats.empty()) {
         const std::uint64_t chatNow = recomp_host_monotonic_ms_u64();
         for (ScriptedChat &chat : scriptedChats) {
-            if (!chat.sent && presentCount >= chat.at && recomp_live_chat_submit(chat.text.c_str(), chatNow)) {
-                chat.sent = true;
-                std::fprintf(stderr, "recomp live: scripted chat sent at present %u\n", presentCount);
+            if (!chat.sent && presentCount >= chat.at) {
+                const RecompLiveChatSubmitResult result = recomp_live_chat_submit_ex(chat.text.c_str(), chatNow);
+                if (result != RECOMP_LIVE_CHAT_NOT_SENT) {
+                    chat.sent = true;
+                    std::fprintf(stderr, "recomp live: scripted chat %s at present %u\n",
+                        result == RECOMP_LIVE_CHAT_HANDLED_LOCAL ? "handled locally" : "sent", presentCount);
+                }
             }
         }
         // By arrival time: the snapshot drops faded messages, so its count goes down again.
@@ -501,7 +505,10 @@ int main(int argc, char **argv)
     std::uint8_t choices[RECOMP_PC_SETTING_COUNT];
     recomp_pc_settings_read(launcherSettings != nullptr ? launcherSettings : "", {}, choices);
     recomp_input_host_set_keyboard_port(choices[RECOMP_PC_KEYBOARD_PORT]);
+    recomp_voice_capture_set_device(
+        recomp_pc_settings_microphone(launcherSettings != nullptr ? launcherSettings : "").c_str());
     recomp_voice_capture_set_chat(choices[RECOMP_PC_VOICE_CHAT]);
+    recomp_live_voice_set_volume(choices[RECOMP_PC_CHAT_VOLUME] * RECOMP_PC_CHAT_VOLUME_STEP);
     recomp_live_chat_set_placement(choices[RECOMP_PC_TEXT_CHAT]);
     recomp_netplay_session_set_delay_choice(choices[RECOMP_PC_NETPLAY_DELAY]);
     recomp_netplay_stats_set_enabled(choices[RECOMP_PC_NETPLAY_STATS] == 1u);

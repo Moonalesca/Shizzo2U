@@ -127,6 +127,7 @@ struct RollbackSession {
     std::uint32_t compared = 0u, matched = 0u;
     std::uint32_t pendingCheckFrame = 0u;
     bool desyncReported = false; // reported once per session; later checks stay quiet while rollback continues
+    bool ringFailed = false; // Live: snapshot ring init failed; wait for matching-session contact before fallback
     double slowestHashMs = 0.0;
     std::uint32_t peerSpansLogged = 0u; // the other side's span hashes last logged, by frame
     std::uint32_t flip = 0u; // RECOMP_ROLLBACK_FLIP: a test frame where this side alone changes guest RAM
@@ -735,8 +736,8 @@ static void clearSessionPads()
 static void logSeedInputs(const char *when, const RecompLiveSeedInputs &in)
 {
     std::fprintf(stderr, "recomp live: RNG seed inputs %s (session frame %u): key %08x %08x, token %08x, "
-        "batch %u, match seq %08x\n", when, rollback.cur.session.frame, in.key0, in.key1, in.token, in.batch,
-        in.match_seq);
+        "batch %u, match seq %08x, match setup %08x\n", when, rollback.cur.session.frame, in.key0, in.key1, in.token, in.batch,
+        in.match_seq, in.setup);
 }
 
 static void printSpans(const std::uint64_t (&spans)[RECOMP_NETPLAY_SPANS])
@@ -786,10 +787,11 @@ static void startLiveSession(std::uint32_t swap)
     clearSessionPads();
     /* The game's own lockstep ran until the handshake returned, for a batch count each
        side reached on its own; the RNG reseed adds it from batch 10 on (live_fight.c).
-       The session id uses only the four inputs both sides already agree on here. */
+       The session id uses only the inputs both sides already agree on here, and the hash of the
+       fight each loaded: two different fights never exchange a pad, so neither runs frame 0. */
     const RecompLiveSeedInputs seed = recomp_live_seed_inputs();
     logSeedInputs("at session start, before the batch is zeroed", seed);
-    rollback.net.session_id = recomp_netplay_session_id(seed.key0, seed.key1, seed.token, seed.match_seq);
+    rollback.net.session_id = recomp_netplay_session_id(seed.key0, seed.key1, seed.token, seed.match_seq, seed.setup);
     rollback.net.local_budget = static_cast<std::uint8_t>(hiddenBudget());
     recomp_live_reset_lockstep_batch();
     if (host.guestRam != nullptr) logSessionStartSpans();
@@ -798,8 +800,9 @@ static void startLiveSession(std::uint32_t swap)
     if (const char *flip = std::getenv("RECOMP_ROLLBACK_FLIP"); flip != nullptr)
         rollback.cur.flip = static_cast<std::uint32_t>(std::strtoul(flip, nullptr, 10));
     std::fprintf(stderr, "recomp live: session starts at swap %u as player %u\n", swap, rollback.player);
-    // Out of memory for the saves: the caller ends this session, and the game's own lockstep plays the match.
-    if (!recomp_rollback_ring_init(RECOMP_ROLLBACK_WINDOW)) failSession(RECOMP_LIVE_END_REWIND);
+    // Out of memory for the saves: wait for matching-session contact first so two different
+    // setups never fall back to the game's own lockstep together.
+    rollback.cur.ringFailed = !recomp_rollback_ring_init(RECOMP_ROLLBACK_WINDOW);
 }
 
 constexpr std::uint64_t frameIntervalNs = 1000000000u / 60u;
@@ -1311,6 +1314,12 @@ static void onRollbackFrame(std::uint32_t swap)
         else rollback.cur.rerunFrom = {};
         // Live: the other side left or this session failed; hand the fight back, runner running.
         if (liveSessionEnded()) return;
+        // Live: ring allocation failed at startup, and matching-session contact just confirmed
+        // both sides loaded the same fight; hand back to the game's own lockstep now.
+        if (rollback.cur.ringFailed) {
+            failSession(RECOMP_LIVE_END_REWIND);
+            if (liveSessionEnded()) return;
+        }
         if (target != RECOMP_ROLLBACK_NONE) {
             const auto loadBegan = host.now();
             // The output pump must not play the buffers mid-rewind; the frames run again are muted anyway.
