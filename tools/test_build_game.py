@@ -1291,6 +1291,23 @@ class Doa1uBuildTests(unittest.TestCase):
                     self.assertEqual(run_build.call_args.kwargs["doa2u"], expected_doa2u)
                     self.assertEqual(run_build.call_args.kwargs["doa1u"], expected_doa1u)
 
+    def test_main_skips_costumes_when_added_costumes_is_off(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "private").mkdir()
+            names = ("update_soundtrack", "update_booster_costumes", "update_doa1u_costumes", "update_costume_packs")
+            for added in (True, False):
+                (root / "private/launcher.json").write_text(json.dumps({"addedCostumes": added}))
+                ran = []
+                with contextlib.ExitStack() as patches:
+                    patches.enter_context(patch("build_game.ROOT", root))
+                    patches.enter_context(patch("build_game.build", return_value={"doa2u", "doa1u"}))
+                    patches.enter_context(patch("build_game.sys.argv", ["build_game.py"]))
+                    for name in names:
+                        patches.enter_context(patch(f"build_game.{name}", side_effect=lambda name=name: ran.append(name)))
+                    self.assertEqual(main(), 0)
+                self.assertEqual(ran, list(names) if added else ["update_soundtrack"])
+
     def test_select_xbe_clears_stale_doa1u_when_disc_lacks_doa1(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

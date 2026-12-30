@@ -2,6 +2,7 @@
 #include "extra_costumes.h"
 #include "big_xpr.h"
 #include "christie.h"
+#include "costume_manifest.h"
 #include "costume_pair.h"
 #include "multi_cloth.h"
 #include "kernel_abi.h"
@@ -482,216 +483,6 @@ static CostumeRow *sync_row_for_side(unsigned c, unsigned side)
     return row;
 }
 
-static bool json_skip_ws(const char *buf, size_t len, size_t *pos)
-{
-    while (*pos < len && (buf[*pos] == ' ' || buf[*pos] == '\t' || buf[*pos] == '\r' || buf[*pos] == '\n'))
-        ++(*pos);
-    return *pos < len;
-}
-
-static bool json_read_string(const char *buf, size_t len, size_t *pos, char *out, size_t out_size)
-{
-    if (!json_skip_ws(buf, len, pos) || buf[*pos] != '"') return false;
-    ++(*pos);
-    size_t n = 0u;
-    while (*pos < len) {
-        char ch = buf[(*pos)++];
-        if (ch == '"') {
-            if (out != NULL && out_size > 0u) out[n] = '\0';
-            return true;
-        }
-        if (ch == '\\') {
-            if (*pos >= len) return false;
-            ch = buf[(*pos)++];
-            switch (ch) {
-            case '"': case '\\': case '/': break;
-            case 'b': ch = '\b'; break;
-            case 'f': ch = '\f'; break;
-            case 'n': ch = '\n'; break;
-            case 'r': ch = '\r'; break;
-            case 't': ch = '\t'; break;
-            case 'u':
-                if (len - *pos < 4u) return false;
-                for (unsigned i = 0u; i < 4u; ++i) {
-                    if (!isxdigit((unsigned char)buf[*pos + i])) return false;
-                }
-                *pos += 4u;
-                continue;
-            default: return false;
-            }
-        } else if ((unsigned char)ch < 0x20u) {
-            return false;
-        }
-        if (out != NULL && n + 1u < out_size) out[n++] = ch;
-    }
-    return false;
-}
-
-static bool json_skip_value(const char *buf, size_t len, size_t *pos, unsigned depth)
-{
-    if (depth > 8u || !json_skip_ws(buf, len, pos)) return false;
-    const char ch = buf[*pos];
-    if (ch == '"') return json_read_string(buf, len, pos, NULL, 0u);
-    if (ch == '{' || ch == '[') {
-        const char close = ch == '{' ? '}' : ']';
-        ++(*pos);
-        if (!json_skip_ws(buf, len, pos)) return false;
-        if (buf[*pos] == close) { ++(*pos); return true; }
-        for (;;) {
-            if (ch == '{') {
-                if (!json_read_string(buf, len, pos, NULL, 0u)) return false;
-                if (!json_skip_ws(buf, len, pos) || buf[*pos] != ':') return false;
-                ++(*pos);
-            }
-            if (!json_skip_value(buf, len, pos, depth + 1u)) return false;
-            if (!json_skip_ws(buf, len, pos)) return false;
-            if (buf[*pos] == close) { ++(*pos); return true; }
-            if (buf[*pos] != ',') return false;
-            ++(*pos);
-        }
-    }
-    if (ch == 't') {
-        if (len - *pos < 4u || memcmp(buf + *pos, "true", 4u) != 0) return false;
-        *pos += 4u;
-        return true;
-    }
-    if (ch == 'f') {
-        if (len - *pos < 5u || memcmp(buf + *pos, "false", 5u) != 0) return false;
-        *pos += 5u;
-        return true;
-    }
-    if (ch == 'n') {
-        if (len - *pos < 4u || memcmp(buf + *pos, "null", 4u) != 0) return false;
-        *pos += 4u;
-        return true;
-    }
-    if (ch == '-' || (ch >= '0' && ch <= '9')) {
-        if (buf[*pos] == '-') {
-            ++(*pos);
-            if (*pos >= len) return false;
-        }
-        if (buf[*pos] == '0') {
-            ++(*pos);
-        } else if (buf[*pos] >= '1' && buf[*pos] <= '9') {
-            while (*pos < len && buf[*pos] >= '0' && buf[*pos] <= '9') ++(*pos);
-        } else {
-            return false;
-        }
-        if (*pos < len && buf[*pos] == '.') {
-            ++(*pos);
-            if (*pos >= len || buf[*pos] < '0' || buf[*pos] > '9') return false;
-            while (*pos < len && buf[*pos] >= '0' && buf[*pos] <= '9') ++(*pos);
-        }
-        if (*pos < len && (buf[*pos] == 'e' || buf[*pos] == 'E')) {
-            ++(*pos);
-            if (*pos < len && (buf[*pos] == '+' || buf[*pos] == '-')) ++(*pos);
-            if (*pos >= len || buf[*pos] < '0' || buf[*pos] > '9') return false;
-            while (*pos < len && buf[*pos] >= '0' && buf[*pos] <= '9') ++(*pos);
-        }
-        return true;
-    }
-    return false;
-}
-
-static bool rel_path_equals_ci(const char *a, const char *b)
-{
-    while (*a != '\0' && *b != '\0') {
-        char ca = *a == '\\' ? '/' : (char)tolower((unsigned char)*a);
-        char cb = *b == '\\' ? '/' : (char)tolower((unsigned char)*b);
-        if (ca != cb) return false;
-        ++a;
-        ++b;
-    }
-    return *a == '\0' && *b == '\0';
-}
-
-/* Reads `<costumes_dir>/<manifest_name>` and checks whether its `"stems"` map
-   explicitly claims `target_rel` (e.g. `"costumes/05/s00_1"`). Validates the
-   complete JSON document before accepting any claim. */
-static bool manifest_claims_rel(const char *manifest_path, const char *target_rel,
-    char *orig_out, size_t orig_size)
-{
-    enum { MAX_MANIFEST_BYTES = 65536 };
-    FILE *f = fopen(manifest_path, "rb");
-    if (f == NULL) return false;
-    if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return false; }
-    const long end = ftell(f);
-    if (end <= 0 || end > MAX_MANIFEST_BYTES || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return false; }
-    char *buf = malloc((size_t)end + 1u);
-    if (buf == NULL) { fclose(f); return false; }
-    const size_t n = fread(buf, 1u, (size_t)end, f);
-    fclose(f);
-    if (n != (size_t)end) { free(buf); return false; }
-    buf[n] = '\0';
-
-    size_t pos = 0u;
-    bool valid = false;
-    bool found = false;
-    char matched_stem[32];
-    matched_stem[0] = '\0';
-    if (json_skip_ws(buf, n, &pos) && buf[pos] == '{') {
-        ++pos;
-        if (json_skip_ws(buf, n, &pos)) {
-            if (buf[pos] == '}') {
-                ++pos;
-                valid = true;
-            } else {
-                for (;;) {
-                    char key[64];
-                    if (!json_read_string(buf, n, &pos, key, sizeof key)) break;
-                    if (!json_skip_ws(buf, n, &pos) || buf[pos] != ':') break;
-                    ++pos;
-                    if (strcmp(key, "stems") == 0) {
-                        if (!json_skip_ws(buf, n, &pos) || buf[pos] != '{') break;
-                        ++pos;
-                        if (!json_skip_ws(buf, n, &pos)) break;
-                        if (buf[pos] == '}') {
-                            ++pos;
-                        } else {
-                            bool stems_ok = false;
-                            for (;;) {
-                                char stem[32], rel[96];
-                                if (!json_read_string(buf, n, &pos, stem, sizeof stem)) break;
-                                if (!json_skip_ws(buf, n, &pos) || buf[pos] != ':') break;
-                                ++pos;
-                                if (!json_read_string(buf, n, &pos, rel, sizeof rel)) break;
-                                if (!found && stem[0] != '\0' && rel_path_equals_ci(rel, target_rel)) {
-                                    snprintf(matched_stem, sizeof matched_stem, "%s", stem);
-                                    found = true;
-                                }
-                                if (!json_skip_ws(buf, n, &pos)) break;
-                                if (buf[pos] == '}') {
-                                    ++pos;
-                                    stems_ok = true;
-                                    break;
-                                }
-                                if (buf[pos] != ',') break;
-                                ++pos;
-                            }
-                            if (!stems_ok) break;
-                        }
-                    } else if (!json_skip_value(buf, n, &pos, 0u)) {
-                        break;
-                    }
-                    if (!json_skip_ws(buf, n, &pos)) break;
-                    if (buf[pos] == '}') {
-                        ++pos;
-                        valid = true;
-                        break;
-                    }
-                    if (buf[pos] != ',') break;
-                    ++pos;
-                }
-            }
-        }
-    }
-    if (valid && json_skip_ws(buf, n, &pos)) valid = false;
-    free(buf);
-    if (!valid || !found) return false;
-    if (orig_out != NULL && orig_size > 0u) snprintf(orig_out, orig_size, "%s", matched_stem);
-    return true;
-}
-
 /* Prefix end of the mod's costumes directory, before <cc> in
    <mod>/costumes/<cc>/<stem>.<ext>, or NULL when the path has fewer separators. */
 static const char *costumes_dir_end(const char *path)
@@ -735,22 +526,19 @@ static RecompCostumeSource detect_manifest_source(const char *xpr_path, const ch
     char target_rel[64];
     snprintf(target_rel, sizeof target_rel, "costumes/%02u/%s", character, stem);
 
-    static const struct { const char *name; RecompCostumeSource source; } manifests[] = {
-        { "._doa1ps1_manifest.json", RECOMP_COSTUME_SOURCE_DOA1 },
-        { "._doa1_manifest.json", RECOMP_COSTUME_SOURCE_DOA1U },
-        { "._doa2hc_manifest.json", RECOMP_COSTUME_SOURCE_DOA2HC },
-        { "._doa3_manifest.json", RECOMP_COSTUME_SOURCE_DOA3 },
-        { "._doa4_manifest.json", RECOMP_COSTUME_SOURCE_DOA4 },
+    static const RecompCostumeSource sources[RECOMP_COSTUME_MANIFEST_COUNT] = {
+        RECOMP_COSTUME_SOURCE_DOA1, RECOMP_COSTUME_SOURCE_DOA1U, RECOMP_COSTUME_SOURCE_DOA2HC,
+        RECOMP_COSTUME_SOURCE_DOA3, RECOMP_COSTUME_SOURCE_DOA4,
     };
     char path[1024], orig[20] = {0};
     if (dir_len + 32u >= sizeof path) return RECOMP_COSTUME_SOURCE_UNKNOWN;
     RecompCostumeSource source = RECOMP_COSTUME_SOURCE_UNKNOWN;
-    for (unsigned i = 0u; i < sizeof manifests / sizeof manifests[0]; ++i) {
+    for (unsigned i = 0u; i < RECOMP_COSTUME_MANIFEST_COUNT; ++i) {
         char claimed[20] = {0};
-        snprintf(path, sizeof path, "%.*s/%s", (int)dir_len, xpr_path, manifests[i].name);
-        if (!manifest_claims_rel(path, target_rel, claimed, sizeof claimed)) continue;
+        snprintf(path, sizeof path, "%.*s/%s", (int)dir_len, xpr_path, recomp_costume_manifests[i]);
+        if (!recomp_costume_manifest_claims(path, target_rel, claimed, sizeof claimed)) continue;
         if (source != RECOMP_COSTUME_SOURCE_UNKNOWN) return RECOMP_COSTUME_SOURCE_UNKNOWN;
-        source = manifests[i].source;
+        source = sources[i];
         memcpy(orig, claimed, sizeof orig);
     }
     if (orig_out != NULL && orig_size > 0u) snprintf(orig_out, orig_size, "%s", orig);

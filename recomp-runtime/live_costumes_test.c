@@ -1,4 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#ifndef _WIN32
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include "live_costumes.h"
 
 #include "christie.h"
@@ -14,6 +17,7 @@
 #include "netplay_wire.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int failures;
@@ -511,8 +515,45 @@ static void test_suits(void)
     suits_on = false;
 }
 
+static void set_setting(const char *name, const char *value)
+{
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+}
+
+/* A player who turned added costumes and Christie off is not told to add them, only of custom ones. */
+static void test_turned_off(void)
+{
+    fill(theirs, 2u, 1000u, RECOMP_COSTUME_SOURCE_DOA4);
+    mine_count = 0u;
+    theirs_count = 2u;
+    my_christie = 0u;
+    their_christie = 7u;
+    for (unsigned off = 0u; off < 3u; ++off) {
+        set_setting("RECOMP_ADDED_COSTUMES", off != 0u ? "0" : "1");
+        set_setting("RECOMP_CHRISTIE", off != 0u ? "0" : "1");
+        if (off == 2u) theirs[0].source = RECOMP_COSTUME_SOURCE_UNKNOWN;
+        notice[0] = '\0';
+        start();
+        recomp_live_costumes_tick(now);
+        now += 300u;
+        recomp_live_costumes_tick(now);
+        if (off == 0u) CHECK(strstr(notice, "DOA4 costumes and Christie you don't") != NULL);
+        else if (off == 1u) CHECK(notice[0] == '\0');
+        else CHECK(strstr(notice, "has custom costumes you don't") != NULL);
+    }
+    set_setting("RECOMP_ADDED_COSTUMES", "1");
+    set_setting("RECOMP_CHRISTIE", "1");
+    their_christie = 0u;
+    notice[0] = '\0';
+}
+
 int main(void)
 {
+    test_turned_off();
     /* The other has three parts of DOA4 outfits; one part is lost and asked for again. */
     fill(mine, 2u, 100u, RECOMP_COSTUME_SOURCE_DOA3);
     fill(theirs, UNITS, 1000u, RECOMP_COSTUME_SOURCE_DOA4);

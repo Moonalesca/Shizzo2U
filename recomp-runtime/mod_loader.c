@@ -10,6 +10,7 @@
 #include "adx_decoder.h"
 #include "atomic_file.h"
 #include "big_xpr.h"
+#include "costume_manifest.h"
 #include "costume_pair.h"
 #include "extra_costumes.h"
 #include "host_spinlock.h"
@@ -388,6 +389,7 @@ typedef struct Walk {
     bool *failed;
     char folder[PATH_SIZE];   /* host path of the folder being walked */
     char relative[PATH_SIZE]; /* its key */
+    const RecompCostumeClaims *hidden; /* costumes left out below costumes/, or NULL */
 } Walk;
 
 /* A fighter model larger than the game's 2 MiB load slot is served as its
@@ -489,6 +491,27 @@ static bool disc_has_file(const char *disc_root, const char *key)
     return disc_path(disc_root, key, path, sizeof path) && is_file(path, NULL, NULL);
 }
 
+/* The launchers' Added Costumes: Off (RECOMP_ADDED_COSTUMES=0) leaves out the costumes an
+   importer owns, not the player's own, even beside them. */
+static bool added_costumes_off(void)
+{
+    const char *setting = getenv("RECOMP_ADDED_COSTUMES");
+    return setting != NULL && strcmp(setting, "0") == 0;
+}
+
+/* Only costumes/<cc>/<stem>.<ext> is a costume file. */
+static bool hidden_costume(const Walk *w, const char *key)
+{
+    if (w->hidden == NULL) return false;
+    char stem[PATH_SIZE];
+    snprintf(stem, sizeof stem, "%s", key);
+    char *file = strchr(stem + strlen("costumes/"), '/');
+    char *extension = file != NULL && strchr(file + 1, '/') == NULL ? strrchr(file, '.') : NULL;
+    if (extension == NULL) return false;
+    *extension = '\0';
+    return recomp_costume_claims_has(w->hidden, stem);
+}
+
 static void walk_entry(void *context, const char *name, bool directory);
 
 static void walk(Walk *w)
@@ -525,6 +548,14 @@ static void walk_entry(void *context, const char *name, bool directory)
         Walk inner = *w;
         snprintf(inner.folder, sizeof inner.folder, "%s", path);
         snprintf(inner.relative, sizeof inner.relative, "%s", key);
+        if (strcmp(key, "costumes") == 0 && added_costumes_off()) {
+            RecompCostumeClaims claims;
+            if (!recomp_costume_claims_load(path, &claims) && w->failed != NULL) *w->failed = true;
+            inner.hidden = &claims;
+            walk(&inner);
+            recomp_costume_claims_free(&claims);
+            return;
+        }
         walk(&inner);
         return;
     }
@@ -532,7 +563,7 @@ static void walk_entry(void *context, const char *name, bool directory)
         add_change(w->relative, lower_name, path, w->mod_index);
         return;
     }
-    add_change(key, "", path, w->mod_index);
+    if (!hidden_costume(w, key)) add_change(key, "", path, w->mod_index);
 }
 
 typedef struct ModList { char **names; unsigned count; bool failed; } ModList;
@@ -1158,7 +1189,7 @@ bool recomp_mod_loader_install(const char *mods_root, const char *disc_root)
         return false;
     }
     for (unsigned i = 0u; i < list.count && !list_failed; ++i) {
-        Walk w = {disc_root, i, &list_failed, "", ""};
+        Walk w = {disc_root, i, &list_failed, "", "", NULL};
         join(w.folder, sizeof w.folder, mods_root, list.names[i]);
         const unsigned before = change_count;
         walk(&w);

@@ -586,7 +586,7 @@ class LauncherForm : Form
     const int FooterY = H - 52, FooterH = 52, TaskBarH = 30, TaskBarY = FooterY - TaskBarH - 8;
     const int RowH = 32, RowGap = 2, GameRowH = 42, SectionH = 22, SectionGap = 8;
 
-    readonly Row gameRow, resolution, displayModeRow, msaa, smaa, sharpen, ao, lighting, screen, renderer, vrr, fps, surround, voiceSetting, voiceChat, textChat, intro, unlock, cpuCostumes, freeCamera, uiUpscale, mainMenu, swimsuits, startFavorite, dedication, stageSelect, textureDump, keyboardPort, chooseGame, updateRow, checkAtStart, advancedRow;
+    readonly Row gameRow, resolution, displayModeRow, msaa, smaa, sharpen, ao, lighting, screen, renderer, vrr, fps, surround, voiceSetting, voiceChat, textChat, intro, unlock, cpuCostumes, addedCostumes, christie, freeCamera, uiUpscale, mainMenu, swimsuits, startFavorite, dedication, stageSelect, textureDump, keyboardPort, chooseGame, updateRow, checkAtStart, advancedRow;
     readonly Page[] pages;
     // The menu cursor picks a page, the row cursor a visible row on it; focus is on that row, or on the nav rail when not inPage.
     int menu, row, scroll;
@@ -819,6 +819,8 @@ class LauncherForm : Form
             case "randomCpuCostumes":
             case "classicStageSelect":
             case "freeCamera":
+            case "addedCostumes":
+            case "christie":
             case "swimsuits":
             case "swimsuit_start_favorite":
             case "checkUpdates":
@@ -928,6 +930,8 @@ class LauncherForm : Form
         mainMenu = Choice("Main Menu", "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row", new[] { "Grouped", "Original" }, !Game.Bool(settings, "menuCategories", true), 0);
         unlock = Choice("Unlocks", "Earn offers only profile-earned items; Everything never overwrites your save", new[] { "Everything", "Earn" }, !Game.Bool(settings, "unlockAll", true), 0);
         cpuCostumes = Choice("CPU Costumes", "Random dresses CPU opponents in any unlocked costume; offline only", new[] { "Default", "Random" }, Game.Bool(settings, "randomCpuCostumes", false), 0);
+        addedCostumes = Choice("Added Costumes", "Off hides costumes imported from other DOA games and stops importing more; your own mods stay", new[] { "Off", "On" }, Game.Bool(settings, "addedCostumes", true), 1, true);
+        christie = Choice("Christie", "Off takes Christie off the roster, gives Random its slot back and stops importing her", new[] { "Off", "On" }, Game.Bool(settings, "christie", true), 1, true);
         dedication = Choice("Dedication Card", "Tomonobu Itagaki memorial card before the Story Mode credits", new[] { "Show", "Hide" }, !Game.Bool(settings, "dedicationCard", true), 0);
         stageSelect = Choice("Stage Select", "Wide Hero shows a large live preview and every stage; Original keeps the game's strip", new[] { "Wide Hero", "Original" }, Game.Bool(settings, "classicStageSelect", false), 0);
         freeCamera = Choice("Free Camera", "Press F1 or click the right stick to fly the camera and take screenshots", new[] { "Off", "On" }, Game.Bool(settings, "freeCamera", false), 0, true, "Tools");
@@ -962,7 +966,7 @@ class LauncherForm : Form
                     new Row { Label = "Voice Editor", Info = "Pick each fighter's hit and KO clips and tune how often they play", Action = "voice-editor" },
                     voiceChat, textChat } },
             new Page { Name = "Gameplay", HasDefaults = true, Info = GameplayHint,
-                Rows = new[] { intro, mainMenu, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort,
+                Rows = new[] { intro, mainMenu, unlock, cpuCostumes, addedCostumes, christie, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort,
                     new Row { Label = "Key Bindings", Info = "View and change the keyboard keys bound to each controller button", Action = "key-bindings" } } },
             new Page { Name = "Jukebox", Info = JukeboxStatus(), Rows = new[] {
                 new Row { Label = "Music Folder", Section = "Custom Music", Info = "Open the user_music folder for your own MP3, WAV and FLAC songs; they appear in the Jukebox as USER", Action = "music" },
@@ -979,7 +983,7 @@ class LauncherForm : Form
             { "uiUpscale", uiUpscale }, { "vulkan", renderer }, { "vrr", vrr }, { "surround", surround },
             { "hitVoiceVolume", voiceSetting }, { "voiceChat", voiceChat }, { "textChat", textChat },
             { "skipIntro", intro }, { "menuCategories", mainMenu }, { "unlockAll", unlock },
-            { "randomCpuCostumes", cpuCostumes }, { "dedicationCard", dedication }, { "classicStageSelect", stageSelect },
+            { "randomCpuCostumes", cpuCostumes }, { "addedCostumes", addedCostumes }, { "christie", christie }, { "dedicationCard", dedication }, { "classicStageSelect", stageSelect },
             { "freeCamera", freeCamera }, { "swimsuits", swimsuits }, { "swimsuit_start_favorite", startFavorite },
             { "textureDump", textureDump }, { "keyboardPort", keyboardPort }, { "checkUpdates", checkAtStart } })
             ApplySchema(schema, pair.Key, pair.Value, settings);
@@ -1062,7 +1066,7 @@ class LauncherForm : Form
     bool IsRowVisibleForTitle(Row r)
     {
         if (!Doa1uSelected || r == null) return true;
-        if (r == voiceSetting || r == intro || r == mainMenu || r == unlock || r == cpuCostumes
+        if (r == voiceSetting || r == intro || r == mainMenu || r == unlock || r == cpuCostumes || r == addedCostumes || r == christie
             || r == dedication || r == stageSelect || r == freeCamera || r == swimsuits || r == startFavorite
             || r == textureDump || r == importRow)
             return false;
@@ -1274,6 +1278,8 @@ class LauncherForm : Form
         merged["unlockAll"] = unlock.Index == 0;
         merged["freeCamera"] = freeCamera.Index == 1;
         merged["randomCpuCostumes"] = cpuCostumes.Index == 1;
+        merged["addedCostumes"] = addedCostumes.Index == 1;
+        merged["christie"] = christie.Index == 1;
         merged["swimsuits"] = swimsuits.Index == 1;
         merged["swimsuit_start_favorite"] = startFavorite.Index == 1;
         merged["dedicationCard"] = dedication.Index == 0;
@@ -1959,6 +1965,7 @@ class LauncherForm : Form
     {
         if (build != null || planningOptional || installing || detecting) return;
         if (Game.Python == null) { MessageBox.Show(this, Game.PythonMessage, Game.Title); return; }
+        if (!TrySaveSettings(false)) return;
         voiceReceiptBeforeBuild = ReadVoiceReceiptStamp();
         lock (buildLines) buildLines.Clear();
         hitVoicesEditedDuringTask = false;
@@ -2133,6 +2140,7 @@ class LauncherForm : Form
         if (build != null) { notice = "Wait for the " + (task != "build" ? "import" : "build") + " to finish"; return; }
         if (installing || detecting) { notice = "Wait for the current task to finish"; return; }
         if (Game.Python == null) { MessageBox.Show(this, Game.PythonMessage, Game.Title); return; }
+        if (!TrySaveSettings(false)) return; // the import reads Added Costumes and Christie
         lock (buildLines) buildLines.Clear();
         hitVoicesEditedDuringTask = false;
         buildStart = DateTime.Now;

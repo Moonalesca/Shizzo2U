@@ -200,6 +200,11 @@ leaves the match with a message; a spectator in the room gets that message
 instead of the fight's records, until the next fight or, for Christie, until
 the fighter's list shows the same files for her.
 
+The launchers' **Added Costumes** and **Christie** switches do not change the
+digest either. A player who turned one off meets the same players, and counts
+in all of the above as one who never imported them, but is not told to add what
+they turned off.
+
 DOAXBV swimsuits are only drawn, so they need no agreement. On the same channel
 (first byte 5) each runner sends the suit number each of its player's girls
 wears, on every change and once a second. The others draw it over that player's

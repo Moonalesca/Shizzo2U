@@ -16,6 +16,7 @@
 #include "netplay_wire.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* A list travels in parts that its reader asks for one at a time, so a lost
@@ -368,6 +369,13 @@ static void follow_fighters(void)
     memcpy(shown, now, sizeof shown);
 }
 
+/* The launchers' Added Costumes or Christie: Off (mod_loader.c, runner.cpp). */
+static bool turned_off(const char *name)
+{
+    const char *setting = getenv(name);
+    return setting != NULL && strcmp(setting, "0") == 0;
+}
+
 /* "DOA4 costumes and Christie": what the other player has and this one lacks.
    on_disc: some of it comes from a disc PC Settings imports (setup itself reads
    DOA1U's from the DOA2U disc, and the launcher imports DOA1's and Hardcore's).
@@ -396,6 +404,9 @@ static bool list_missing(const Peer *peer, bool differ, char *out, size_t size, 
     for (unsigned i = 0u; i < count; ++i) --more[mine[i].source < sizeof KIND_OF ? KIND_OF[mine[i].source] : CUSTOM];
     lacks[HER] = peer->christie != 0u && my_christie == 0u;
     for (unsigned k = 0u; k < KINDS; ++k) lacks[k] &= ((k == DOA3 || k == DOA4) && more[k] <= 0) == differ;
+    /* Nobody is told to add what they turned off. */
+    for (unsigned k = DOA1; k <= DOA4; ++k) lacks[k] &= !turned_off("RECOMP_ADDED_COSTUMES");
+    lacks[HER] &= !turned_off("RECOMP_CHRISTIE");
     unsigned left = 0u, said = 0u;
     for (unsigned k = 0u; k < KINDS; ++k) left += lacks[k];
     *on_disc = lacks[DOA3] || lacks[DOA4] || lacks[HER];
