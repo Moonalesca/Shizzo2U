@@ -70,7 +70,7 @@ MP3, WAV or FLAC files in the user_music folder join it.
 Mods and texture packs: put each file mod in its own folder under mods, and
 replacement textures (PNG or DDS) in textures\replacement, then restart the
 game. For movesets, keep the original .bin and .mot names and put both files
-in mods\<mod>\DOA2\datahdd.afs\, not loose in mods\<mod>\. See the features
+in mods\MyMod\DOA2\datahdd.afs, not loose in mods\MyMod. See the features
 page below.
 
 With Unlocks on Everything (the default), every character and costume is
