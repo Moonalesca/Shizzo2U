@@ -100,6 +100,7 @@ class ErrorDialogTests(unittest.TestCase):
             ]) as tried:
                 show_error("doa2u", "text")
             self.assertEqual([call.args[0][0] for call in tried.call_args_list], [str(launcher), "zenity"])
+            self.assertEqual(tried.call_args.kwargs.get("errors"), "replace")
 
     def test_a_failed_game_shows_once_and_a_quit_or_soft_reset_does_not(self):
         with tempfile.TemporaryDirectory() as folder:

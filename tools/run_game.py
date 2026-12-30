@@ -559,7 +559,7 @@ def show_error(game, message):
     safe_message = message.replace("\x00", "\\x00")
     for command in dialog_commands(title, safe_message):
         try:
-            result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+            result = subprocess.run(command, stderr=subprocess.PIPE, text=True, errors="replace")
             if _dialog_shown(command, result):
                 return
         except OSError:
