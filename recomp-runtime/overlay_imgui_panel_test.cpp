@@ -292,6 +292,27 @@ int main()
         expect("swimsuit icon on idle row, selected row and docked browser header", icon);
         expect("single-side browser leaves active fighter portrait unobstructed", !ownPortraitCovered);
     }
+    /* An inactive COS. row with a non-empty hint renders the bottom variant hint bar (y = 449). */
+    {
+        RecompOverlayText idleHint{};
+        idleHint.suits[0].visible = true;
+        idleHint.suits[0].active = false;
+        idleHint.suits[0].browsing = false;
+        std::strcpy(idleHint.suits[0].title, "All costumes   Up from COS. 1");
+        auto hasBottomBar = [](const ImDrawData *dd) {
+            for (int i = 0; dd && i < dd->CmdListsCount; ++i)
+                for (const auto &v : dd->CmdLists[i]->VtxBuffer)
+                    if (v.pos.y >= 448.f && v.pos.y <= 472.f) return true;
+            return false;
+        };
+        ImDrawData *noHint = recomp_overlay_imgui_render(state, 640u, 480u, 4.f / 3.f, &idleHint,
+            stubInvalidateFonts, stubNewFrame, nullptr);
+        expect("idle COS. row without hint omits bottom hint bar", !hasBottomBar(noHint));
+        std::strcpy(idleHint.suits[0].hint, "< Left/Right >   COS. 2   1/4");
+        ImDrawData *withHint = recomp_overlay_imgui_render(state, 640u, 480u, 4.f / 3.f, &idleHint,
+            stubInvalidateFonts, stubNewFrame, nullptr);
+        expect("idle COS. row with non-empty hint renders bottom hint bar", hasBottomBar(withHint));
+    }
     suits.suits[0].browsing = false;
     std::strcpy(suits.suits[0].title, "DOAXBV   < Alpha >  1/307");
     suits.suits[1].visible = suits.suits[1].browsing = true;

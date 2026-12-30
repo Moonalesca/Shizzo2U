@@ -1688,6 +1688,34 @@ bool test_browser_filters()
         for (unsigned i = 0u; i < 4u; ++i) stubOutfitEntries[i].group = static_cast<uint8_t>(i);
     }
 
+    /* Native COS. list shows a Left/Right variant hint only on multi-variant rows. */
+    {
+        costume_select::reset();
+        hasDisc = false;
+        record(0)[0x12] = nextCharacter = 5u;
+        stubOutfitEntryCount = 4u;
+        stubOutfitEntries[0] = {0u, 0u, 0u, costume_select::OutfitSource::Doa2u, "COS. 1"};
+        stubOutfitEntries[1] = {1u, 0u, 1u, costume_select::OutfitSource::Doa2u, "COS. 2"};
+        stubOutfitEntries[2] = {1u, 1u, 80u, costume_select::OutfitSource::Doa3, "COS. 2/2"};
+        stubOutfitEntries[3] = {1u, 2u, 81u, costume_select::OutfitSource::Doa4, "COS. 2/3"};
+        const uint8_t hintSide = record(0)[0x18];
+        stubSelectedVariant[hintSide] = 0u;
+        record(0)[0] = 0u;
+        const auto single = stepList(0u).suits[1];
+        check(single.visible && !single.active && single.hint[0] == '\0',
+            "single-variant COS. row shows no Left/Right variant hint");
+        record(0)[0] = 1u;
+        const auto multi0 = stepList(0u).suits[1];
+        check(multi0.visible && !multi0.active &&
+            std::strcmp(multi0.hint, "< Left/Right >   COS. 2   1/3") == 0,
+            "multi-variant COS. row shows Left/Right count");
+        stubSelectedVariant[hintSide] = 2u;
+        const auto multi2 = stepList(0u).suits[1];
+        check(std::strcmp(multi2.hint, "< Left/Right >   COS. 2   3/3") == 0,
+            "multi-variant COS. hint tracks the selected variant");
+        stubSelectedVariant[hintSide] = 0u;
+    }
+
     costume_select::setOutfitProvider(nullptr);
     stubOutfitEntryCount = 0u;
     /* A background build can fail after its suit was picked. */

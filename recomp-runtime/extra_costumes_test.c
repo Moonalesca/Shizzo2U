@@ -38,7 +38,7 @@ RecompRuntime recomp_runtime;
 uint8_t *recomp_fast_ram;
 static uint8_t ram[0xe00000];
 static uint32_t cursor = 0x2000u, unlocked = 20u, unlocked_side1 = 0u;
-static bool mods = true;
+static bool mods = true, zack_child_mod = false;
 static const char *test_paths[5];
 static uint8_t pad_held_override;
 static bool stub_left, stub_right, stub_online, stub_online_apply, stub_confirm, stub_close, stub_up_down;
@@ -233,6 +233,8 @@ const char *recomp_mod_replacement(const char *key)
     }
     if (strcmp(key, "costumes/00/r02.xpr") == 0) return test_paths[2]; /* stock replacement for Zack raw ID 2 */
     if (strcmp(key, "costumes/00/r02.cat") == 0) return test_paths[3];
+    if (zack_child_mod && strcmp(key, "costumes/00/s05_0.xpr") == 0) return test_paths[0]; /* locked merge-child of Zack group 1 */
+    if (zack_child_mod && strcmp(key, "costumes/00/s05_0.cat") == 0) return test_paths[1];
     if (strcmp(key, "costumes/00/s07_0.xpr") == 0) return test_paths[0]; /* stock-attached variant on Zack Cos. 8 */
     if (strcmp(key, "costumes/00/s07_0.cat") == 0) return test_paths[1];
     if (strcmp(key, "costumes/00/s07_0h1.xpr") == 0) return test_paths[0]; /* hairstyle 1 of s07_0 */
@@ -918,9 +920,13 @@ int main(void)
     recomp_extra_costumes_set_online(true);
     CHECK(WORD(0x693b54u) != ZACK_PAIRS && WORD(WORD(0x693b54u) + 2u * 4u) == zack_pair2);
     recomp_extra_costumes_set_online(false);
-    /* In Earn mode (unlocked=3), Cos.6 & Cos.7 are still locked so Cos.2 stays width 1 and unlocked returns 3. */
+    /* In Earn mode (unlocked=3), Cos.6 & Cos.7 are still locked so Cos.2 stays width 1,
+       while stock-attached s07_0 (on locked stock group 7) stays selectable as promoted row 3. */
     unlocked = 3u;
-    CHECK(call(0x11e410u, 0u, 0u, 0u) == 3u && ram[WORD(0x6e0fa0u) + 1u] == 1u);
+    CHECK(call(0x11e410u, 0u, 0u, 0u) == 4u && ram[WORD(0x6e0fa0u) + 1u] == 1u && ram[WORD(0x6e0fa0u) + 3u] == 2u);
+    CHECK(ram[0x6e0ee8u] == 10u);
+    CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 0u);
+    CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0h1", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 1u);
     CHECK(recomp_extra_costume_resolve_stock(0u, 5u, 3u, &g_pos, &c_pos) == 0);
     /* Locked merged variant (id 5) is not substituted on preset return in Earn mode. */
     ram[STATE + 0x12u] = 0u;
@@ -933,6 +939,40 @@ int main(void)
     unlocked = 20u;
 
     test_share();
+
+    /* Earn mode with both a locked merge-child stock add-on (s05_0, merge parent group 1)
+       and a locked standalone-parent stock add-on (s07_0/h1, group 7): both stay selectable
+       and listed while stock group 5 and stock group 7 stay locked. */
+    WORD(IDS_AT) = IDS; WORD(WIDTHS_AT) = WIDTHS; WORD(PAIRS_AT) = PAIRS; WORD(VALUES_AT) = VALUES; ram[COUNT_AT] = 21u;
+    WORD(0x6e0f28u) = ZACK_IDS; WORD(0x6e0fa0u) = ZACK_WIDTHS; WORD(0x693b54u) = ZACK_PAIRS; WORD(0x6b2870u) = ZACK_VALUES;
+    ram[0x6e0ee8u] = 8u;
+    zack_child_mod = true;
+    recomp_extra_costumes_install();
+    recomp_extra_costumes_set_online(false);
+    unlocked = 3u;
+    CHECK(call(0x11e410u, 0u, 0u, 0u) == 4u);
+    CHECK(ram[0x6e0ee8u] == 11u);
+    CHECK(ram[WORD(0x6e0fa0u) + 1u] == 2u); /* stock id 1 + s05_0 (id 80), NOT locked stock id 5 */
+    CHECK(ram[WORD(0x6e0fa0u) + 3u] == 2u); /* promoted s07_0 (id 81) + s07_0h1 (id 82) */
+    CHECK(recomp_extra_costume_resolve_stock(0u, 5u, 3u, &g_pos, &c_pos) == 0);
+    CHECK(recomp_extra_costume_resolve_stem(0u, "s05_0", 3u, &g_pos, &c_pos) && g_pos == 1u && c_pos == 1u);
+    CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 0u);
+    CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0h1", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 1u);
+    {
+        RecompCostumeEntry earn_entries[8];
+        const unsigned earn_n = recomp_extra_costumes_list_entries(0u, 0u, earn_entries, 8u);
+        CHECK(earn_n == 5u);
+        CHECK(earn_entries[1].group == 1u && earn_entries[1].variant == 0u && earn_entries[1].raw_id == 1u);
+        CHECK(earn_entries[2].group == 1u && earn_entries[2].variant == 1u && earn_entries[2].raw_id == 80u);
+        CHECK(earn_entries[4].group == 3u && earn_entries[4].variant == 0u && earn_entries[4].raw_id == 81u);
+    }
+    /* Unlocking all 8 stock groups folds s05_0 after stock id 5 on group 1 and s07_0 onto group 5. */
+    unlocked = 8u;
+    CHECK(call(0x11e410u, 0u, 0u, 0u) == 6u);
+    CHECK(recomp_extra_costume_resolve_stem(0u, "s05_0", 8u, &g_pos, &c_pos) && g_pos == 1u && c_pos == 2u);
+    CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0", 8u, &g_pos, &c_pos) && g_pos == 5u && c_pos == 1u);
+    zack_child_mod = false;
+    unlocked = 20u;
 
     /* With mods disabled, retail Zack (8 stock groups matching stock_merges) must
        stay untouched on the stock tables rather than folding down to 6 rows. */

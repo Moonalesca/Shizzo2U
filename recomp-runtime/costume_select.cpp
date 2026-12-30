@@ -865,6 +865,15 @@ void draw(unsigned slot, unsigned group)
         if (p.notice) std::snprintf(out.title, sizeof out.title, "%s", p.notice);
         else std::snprintf(out.title, sizeof out.title, "%s   %s", p.hasSuits ? "DOAXBV" : "All costumes",
             group == 0 ? "Up from COS. 1" : "After last costume");
+        unsigned variants = 0u;
+        for (const auto &item : p.items)
+            if (item.kind == ItemKind::Costume && item.group == group) ++variants;
+        if (variants > 1u) {
+            unsigned cur = outfitProvider.selectedVariant != nullptr ? outfitProvider.selectedVariant(p.side) : 0u;
+            if (cur >= variants) cur = 0u;
+            std::snprintf(out.hint, sizeof out.hint, "< Left/Right >   COS. %u   %u/%u",
+                group + 1u, cur + 1u, variants);
+        }
     } else if (!p.browsing) {
         const char *scope = filterLabel(p.filter);
         if (p.matches.empty() || p.position < 0 || p.position >= static_cast<int>(p.matches.size())) {
