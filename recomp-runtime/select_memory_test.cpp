@@ -46,6 +46,7 @@ uint8_t sideInUse[4], sideSlots[4], padSlots[32];
 uint32_t pads[4][12]; /* held at 0, pressed at 2, repeating at 4 */
 bool hasDisc, starred[4], failedLoad, failStarSave;
 int failIndex = -1;
+int brokenLater = -1; /* failed by its background build, after it was selected */
 unsigned failMask = 0u;
 bool pickerActive[2];
 int chosen[2], confirmations, groupCount, loadAttempts;
@@ -271,6 +272,7 @@ void recomp_costume_menu_set_picker_active(unsigned team, bool active)
     if (team < 2) pickerActive[team] = active;
 }
 void recomp_costume_menu_reset_selection() { chosen[0] = chosen[1] = RECOMP_COSTUME_UNSET; }
+bool recomp_costume_menu_failed(int index) { return index >= 0 && index == brokenLater; }
 bool recomp_costume_menu_select(unsigned team, int girl, int index)
 {
     check(team < 2 && girl == 3 && index != 1, "only the right fighter's suits can be selected");
@@ -1688,6 +1690,58 @@ bool test_browser_filters()
 
     costume_select::setOutfitProvider(nullptr);
     stubOutfitEntryCount = 0u;
+    /* A background build can fail after its suit was picked. */
+    suitOrigins[2] = suitOrigins[3] = 0; /* one group with another suit to step to */
+    recomp_select_memory_install(nullptr, false);
+    costume_select::setOutfitProvider(nullptr);
+    openList(19);
+    const int picked = chosen[1];
+    brokenLater = failIndex = picked;
+    stepList(0);
+    const int fallback = chosen[1];
+    check(picked >= 0 && fallback >= 0 && fallback != picked, "a suit that fails after being picked steps on");
+    check(!stepList(0x200).suits[1].browsing && chosen[1] == fallback, "and Back closes the browser on the fallback");
+    const int confirmed = confirmations;
+    brokenLater = failIndex = fallback;
+    const auto swapped = stepList(0x100).suits[1];
+    check(swapped.active && confirmations == confirmed && chosen[1] >= 0 && chosen[1] != fallback,
+        "A pressed on a suit that just failed does not confirm its replacement");
+    brokenLater = chosen[1];
+    failMask = 0xffffffffu;
+    const auto none = stepList(0x100).suits[1];
+    check(!none.active && !none.browsing && confirmations == confirmed && chosen[1] == -1 &&
+        std::strstr(none.title, "Could not load suit") != nullptr, "with no suit left the picker goes back to stock");
+    failMask = 0u;
+    brokenLater = failIndex = -1;
+
+    /* The suit Back returns to can fail while another group's is worn, or none. */
+    suitOrigins[2] = 1;
+    costume_select::reset();
+    openList(19);
+    stepList(0x100); /* accept, so the row keeps to this suit's group */
+    stepList(0x400);
+    const int left = chosen[1];
+    for (int i = 0; i < 8 && chosen[1] != 2; ++i) stepList(RT);
+    brokenLater = failIndex = left;
+    const auto kept = stepList(0x200).suits[1];
+    check(kept.active && !kept.browsing && chosen[1] == 2 && std::strstr(kept.title, "Bravo") != nullptr,
+        "Back names the worn suit from another group");
+    brokenLater = failIndex = -1;
+    stubOutfitEntryCount = 1u;
+    recomp_select_memory_install(nullptr, false);
+#ifndef RECOMP_EXTRA_COSTUMES_HAS_SOURCE_METADATA
+    costume_select::setOutfitProvider(&provider);
+#endif
+    openList(19);
+    const int before = chosen[1];
+    for (int i = 0; i < 8 && chosen[1] >= 0; ++i) stepList(RT);
+    brokenLater = failIndex = before;
+    const auto stock = stepList(0x200).suits[1];
+    check(before >= 0 && !stock.active && !stock.browsing && chosen[1] == -1, "Back to a failed suit from stock stays on stock");
+    brokenLater = failIndex = -1;
+    stubOutfitEntryCount = 0u;
+    costume_select::setOutfitProvider(nullptr);
+
     nextPickSlot = 0xffffffffu;
     hasDisc = false;
     return failures == 0;
