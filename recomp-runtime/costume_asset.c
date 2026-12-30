@@ -424,7 +424,7 @@ RecompCostumeAsset *recomp_costume_cache_put(RecompCostumeCache *cache,
     }
     a->serial = ++cache->serial;
     for (uint32_t i = 0; i < a->texture_count; ++i)
-        a->textures[i].desc.data = texture_address((unsigned)slot, i);
+        a->textures[i].desc.data = texture_address(cache->first_slot + (unsigned)slot, i);
     const RecompSuitPackSuit *su = recomp_suit_pack_suit(pack, (uint32_t)index);
     const RecompSuitPackGirl *gi = recomp_suit_pack_girl(pack, su->girl);
     a->head_up = gi->head_up / 100.0f;

@@ -133,6 +133,7 @@ typedef struct RecompCostumeCache {
     } slots[RECOMP_COSTUME_CACHE_SLOTS];
     uint64_t clock;
     uint32_t serial;
+    unsigned first_slot; /* its first texture address range; caches must not share one */
 } RecompCostumeCache;
 
 /* The cached asset for pack[index], or NULL; never builds. */

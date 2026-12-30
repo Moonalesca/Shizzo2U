@@ -22,7 +22,8 @@ other supported fighter's body so all 328 DOAXBV swimsuits are available to each
 fighter.
 
 Swimsuits from _Dead or Alive Xtreme 2_ (Xbox 360) can be added too, with or
-without a DOAXBV disc: see [DOAX2 swimsuits](#doax2-swimsuits).
+without a DOAXBV disc: see
+[DOAX2 swimsuits and accessories](#doax2-swimsuits-and-accessories).
 
 ## Getting the swimsuits
 
@@ -58,13 +59,14 @@ disc the game is unchanged. If nothing happens on L3, the game log in
 `private/play-logs/` should show a `recomp costume inject: DOAXBV disc ...`
 line; "not usable" or "unset" there means the disc was not found.
 
-### DOAX2 swimsuits
+### DOAX2 swimsuits and accessories
 
 Choose or drop your DOAX2 `.iso` on **Game** > **Import Disc** in the launcher.
 In the game, **PC SETTINGS** > **Gameplay** > **Costumes & Christie** adds it at
 the next start. The import takes a minute or two and writes
-`private/doax2-suits.pack` (about 220 MB); the game no longer needs the disc
-after that. From a terminal:
+`private/doax2-suits.pack` (about 220 MB) and `private/doax2-accessories.pack`
+(about 90 MB); the game no longer needs the disc after that. An import from
+before accessories runs again by itself while its disc is still there. From a terminal:
 
 ```
 python tools/import_doax2_swimsuits.py <DOAX2 ISO or folder>
@@ -79,6 +81,13 @@ browser, and everything below works the same for them. One see-through style is
 left out. Suits are named by the disc's own code, their colour's number and
 their owner, such as _SP-E 1 Tina (DOAX2)_.
 
+The disc's 176 hats, hair ornaments, glasses, bracelets and shoes come with
+them, placed for each fighter. She can wear one each of **Headwear**,
+**Glasses**, **Wristwear** and **Footwear**. The first two go with any
+costume, and the last two only with a swimsuit, since they would cut through
+gloves and boots. Pick them on [Character Select](#on-character-select) or in the
+[L3 menu](#in-a-fight). What each fighter wears is kept until the game closes.
+
 The launcher saves two choices in `private/launcher.json`:
 
 | Key | Default | Effect |
@@ -92,7 +101,8 @@ Press **Down** from the last unlocked costume or **Up** from the first
 to open the costume browser: pages of 12 small pictures, one group at a time.
 The groups are **Favorites**, **DOA2U**, **DOA1/DOA1U**, **DOA2 Hardcore**,
 **DOA3**, **DOA4**, **Other**, then the swimsuits by the DOAXBV character who owns them
-(**Kasumi's suits** and so on) and **DOAX2**. Groups with nothing in them are skipped. The
+(**Kasumi's suits** and so on), **DOAX2**, and the accessories:
+**Headwear**, **Glasses**, **Wristwear** and **Footwear**. Groups with nothing in them are skipped. The
 first visit starts on the fighter's first favorite, or the first suit if there
 are no favorites. Later visits start on the last suit confirmed for that
 fighter and side during this session.
@@ -114,6 +124,9 @@ until a picture is ready.
 | Hide or show the browser list while browsing | LB | Q |
 | Accept the highlighted outfit or suit, then confirm the costume | A | Z |
 | Cancel browsing or back out of the costume list | B | X |
+
+Accepting an accessory puts it on, or takes it off again, and keeps the list
+open; what she wears is marked **(on)**. Accessories cannot be favorites.
 
 Picking a swimsuit closes the list and leaves the **DOAXBV** row highlighted.
 Confirm again to lock in your choice, or press **Up** or **Down** on that
@@ -159,6 +172,7 @@ panel shows both players' swimsuits.
 | Next / previous swimsuit | **LB** / **LT** | **RB** / **RT** |
 | Mark or unmark a favorite | **X** | **B** |
 | Browse only favorites, or every swimsuit again | **Y** | **Y** |
+| Change swimsuits, headwear, glasses, wristwear or footwear | **D-pad up / down** | **D-pad up / down** |
 
 On the keyboard these keys work as well:
 
@@ -187,7 +201,7 @@ fights until you leave DOA ONLINE.
 Everyone in the room who has a DOAXBV disc set sees it, spectators too: the
 games tell each other which suit is worn, never its files, and each draws it
 from its own disc. A player without a disc sees the costume under it. The same
-goes for DOAX2 suits and an imported DOAX2 disc.
+goes for DOAX2 suits and accessories and an imported DOAX2 disc.
 DOA TV viewers do not see the fighters' suits.
 
 ### In Free Camera
@@ -247,6 +261,15 @@ are refitted onto the other fighters' bodies at load time via `suit_refit.c`.
 `tools/costume_doax2.py` turns a body and a suit into the same `DXC1` image, and
 the pack holds those images whole, storing shared pieces once.
 
+A DOAX2 accessory is a rigid mesh on one bone with a placement for each girl.
+The converter moves head pieces from DOAX2's head to DOA2U's by their eyes, and
+makes hats a tenth larger to clear DOA2U's thicker hair. `costume_accessory.c`
+keeps what each girl of each team wears, and the injector draws it once the
+fighter's own draws are done, so lenses and veils blend over her face. Hats are
+drawn 3 cm nearer the camera, which hides hair just outside them. Heels come
+with the girl's own raised feet, drawn in place of the suit's flat ones, and her
+drawn legs are 4 cm shorter so that she still stands on the floor.
+
 The fighter's own head, hair and eyes stay DOA2U's, so the overlay joins them
 to the DOAXBV body at the neck. Tina, Lei Fang and Christie use DOA2U's live
 animated hands, re-seated onto the DOAXBV wrist in bone-local space
@@ -270,8 +293,9 @@ from.
 - Past about 30 degrees the neck can crease slightly at the throat.
 - Cloth highlights are a little strong under some stages' lights.
 - DOAX2 suits keep their rest shape: no moving ribbons, skirts or chest. Their
-  normal and highlight maps are not used, and the glasses, hats and jewellery
-  DOAX2 sells separately are not imported.
+  normal and highlight maps are not used.
+- Loose bangles do not swing, and long bangs or ribbons can still show through a
+  hat.
 
 ## Runtime options
 
@@ -280,6 +304,8 @@ from.
 | `RECOMP_DOAXBV_DISC` | The DOAXBV disc: an `.iso` or a folder with `datahdd.afs` and `datadvd.afs`. |
 | `RECOMP_COSTUME_PACK` | The unpacked recipe pack. `tools/run_game.py` unpacks `recipes/doaxbv-suits.pack.gz` into `private/`. |
 | `RECOMP_DOAX2_PACK` | The imported DOAX2 suits (`private/doax2-suits.pack`). |
+| `RECOMP_DOAX2_ACCESSORIES` | The imported DOAX2 accessories (`private/doax2-accessories.pack`). |
+| `RECOMP_COSTUME_START_ACCESSORIES=<id>,...` | Test: every fighter starts in these accessories. An ID is 2000 (headwear), 2500 (glasses), 3000 (wristwear) or 3500 (footwear) plus the item's place on the disc. |
 | `RECOMP_COSTUME_FAVORITES` | The favorites file. Default: `suit-favorites.txt` beside the recipe pack. |
 | `RECOMP_COSTUME_START_FAVORITE=1` | Each fighter starts in her first favorite (the launcher's **Start In Favorite**). |
 | `RECOMP_COSTUME_NATIVE_HANDS=0` | Uses DOAXBV's hands for every fighter. |

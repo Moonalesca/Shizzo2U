@@ -22,6 +22,17 @@ def make_cat(lists, padding=0):
     return b"CAT\0" + bytes(20) + data + b"\xff" * padding + struct.pack(">7I", *table) + bytes(16)
 
 
+def make_accessory_cat(placements):
+    """An accessory CAT whose placements are each slot's [(object, bone, 16 floats)]."""
+    base, lists, table = 24 + 40, b"", []
+    for entries in placements:
+        table.append(base + len(lists))
+        for obj, bone, matrix in entries:
+            lists += struct.pack(">2I16f", obj, bone, *matrix)
+        lists += struct.pack(">I", 0xFFFFFFFF)
+    return b"CAT\0" + struct.pack(">I2I2I", 8, 0x01000B00, 24, 0, 0) + struct.pack(">10I", *table) + lists
+
+
 def make_afs(names):
     """An AFS of empty entries."""
     count = len(names)
@@ -44,8 +55,8 @@ class FakeDisc:
 @unittest.skipIf(np is None, "NumPy is not installed")
 class ConverterTests(unittest.TestCase):
     def test_draw_lists_by_body_shape(self):
-        lists = {1: [0, 5, doax2.SPLIT_FOOT, 5, 9, 2, 7], 3: [0, 6]}
-        want = {1: [(0, 5, None), (5, 9, doax2.SPLIT_FOOT), (2, 7, None)], 3: [(0, 6, None)]}
+        lists = {1: [0, 5, doax2.HEEL_FOOT, 5, 9, 2, 7], 3: [0, 6]}
+        want = {1: [(0, 5, None), (5, 9, doax2.HEEL_FOOT), (2, 7, None)], 3: [(0, 6, None)]}
         for padding in (0, 8):  # some discs' lists are aligned
             self.assertEqual(doax2.draw_lists(make_cat(lists, padding)), want)
         # Exclusive CATs like vks_sk_f_m can point another shape at an empty -1 list and end in 0xFFFFFFFF.
@@ -173,7 +184,96 @@ class ConverterTests(unittest.TestCase):
         triangles.assert_not_called()
 
 
+    def test_accessory_placements_by_girl(self):
+        def at(x):
+            return [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1]
+
+        slots = [[(0, 1, at(slot / 10))] for slot in range(10)]
+        slots[3] = [(1, 1, at(0.3)), (2, 1, at(0.5))]
+        lists = doax2.accessory_lists(make_accessory_cat(slots), "hea")
+        self.assertEqual(tuple(lists), doax2.WEARERS)
+        self.assertEqual([(obj, bone) for obj, bone, _matrix in lists["vle"]], [(1, 1), (2, 1)])
+        self.assertAlmostEqual(float(lists["vco"][0][2][3, 0]), 0.8, places=6)
+
+        def broken(entry):
+            return make_accessory_cat([[entry]] * 10)
+
+        good = make_accessory_cat(slots)
+        for cat in (b"XXX\0" + good[4:], good[:60], good[:100], bytes(4), broken((0, 5, at(0))),
+                    broken((0, 1, at(float("nan")))), broken((0, 1, at(1e6))), broken((0, 1, [1] * 16)),
+                    make_accessory_cat([[]] * 10), make_accessory_cat([[(0, 1, at(0))] * 5] * 10),
+                    b"CAT\0" + struct.pack(">I2I", 8, 0, 0)):
+            with self.assertRaises(ValueError):
+                doax2.accessory_lists(cat, "hea")
+        with self.assertRaises(ValueError):
+            doax2.accessory_lists(good, "wri")  # a head bone cannot carry wristwear
+
+    def test_accessory_images_differ_only_in_their_placements(self):
+        def part(points):  # a one-bone part as Model._object writes it
+            rows = np.zeros((len(points), 8), "<f4")
+            rows[:, :3] = points
+            return struct.pack("<8I", 32, 0x112, 4, len(points), 0, 0, 16, 1) + bytes(68 + 72 + 12) + rows.tobytes()
+
+        matrix = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0.01, 0, 1]
+        glasses = [(-0.07, 0.05, 0.1), (0.07, 0.05, 0.1), (0, 0.05, 0.12)]
+        hat = [(-0.09, 0.2, 0), (0.09, 0.2, 0), (0, 0.24, 0)]
+        heel = [(0, -0.15, 0), (0.05, -0.09, 0), (0, -0.09, 0.1)]
+        shoe = [(0, -0.1, 0), (0.05, -0.09, 0), (0, -0.09, 0.1)]
+        covered = {3, 9}
+
+        def feet(code, first_texture):
+            return mock.Mock(textures=[f"{code}{first_texture}".encode()], parts=[b"foot"], covered_bones=covered)
+
+        for points, kind, bone, scale in ((shoe, "ank", 3, 1), (heel, "ank", 3, 1), (glasses, "fac", 1, 1),
+                                          (hat, "hea", 1, doax2.HAT_SCALE), (hat, "wri", 4, 1)):
+            class Model:
+                def __init__(self, *_args, **_options):
+                    self.textures, self.parts = [b"tex"], []
+
+                def _object(self, _bone, _obj, points=points):
+                    self.parts.append(part(points))
+
+            with mock.patch.object(doax2, "Xpr") as xpr, mock.patch.object(doax2, "Model", Model):
+                xpr.return_value.chunks.return_value = {"MdlGeo": mock.Mock(offs=[0])}
+                images = doax2.accessory(b"", make_accessory_cat([[(0, bone, matrix)]] * 10), kind, feet)
+                covered = {3}
+                if points is heel:
+                    with self.assertRaisesRegex(ValueError, "no feet"):
+                        doax2.accessory(b"", make_accessory_cat([[(0, bone, matrix)]] * 10), kind, feet)
+                covered = {3, 9}
+                with self.assertRaisesRegex(ValueError, "missing object"):
+                    doax2.accessory(b"", make_accessory_cat([[(1, bone, matrix)]] * 10), kind, feet)
+            self.assertEqual(set(images), set(doax2.GIRLS))
+            if points is heel:  # her own raised feet follow the shoes, with their texture after the shoes'
+                for code, chunks in images.items():
+                    self.assertEqual(struct.unpack_from("<4s5I", chunks[0])[3:5], (2, 2))
+                    self.assertEqual((chunks[2], chunks[-1]), (f"{code}1".encode(), b"foot"))
+                continue
+            for code, chunks in images.items():
+                magic, version, _hier, textures, parts, _ = struct.unpack("<4s5I", chunks[0])
+                self.assertEqual((magic, version, textures, parts, len(chunks)), (b"DXC1", 5, 1, 1, 5))
+                self.assertEqual(chunks[2] + chunks[4], images["vks"][2] + images["vks"][4])  # stored once
+                self.assertEqual(struct.unpack_from("<I", chunks[3])[0], bone)
+                placed = np.frombuffer(chunks[3], "<f4", 16, 4).reshape(4, 4)
+                self.assertAlmostEqual(float(placed[0, 0]), scale, places=6)
+                up = 0.01 + (doax2.FACES[code][0] / 100 if bone == 1 else 0)
+                self.assertAlmostEqual(float(placed[3, 1]), up if scale == 1 else 0.125 + (up - 0.125) * scale, places=6)
+
+
 class PackTests(unittest.TestCase):
+    def test_accessories_are_numbered_by_kind_and_place(self):
+        names = ["acc_hea_a_m"] * 2 + ["acc_ank_a_m"] * 2 + ["other"] * 2 + ["acc_hea_b_m"] * 2 + ["acc_wri_a_m", "acc_wri_b_m"]
+        opened = mock.patch.object(importer.AfsReader, "open_disc",
+                                   lambda source, name: importer.AfsReader(*source.open_file(name)[:1]))
+        with opened:
+            self.assertEqual(importer.list_accessories(FakeDisc({"itm.afs": make_afs(names)})), [
+                (2000, "itm.afs", 0, "Headwear 1"), (3501, "itm.afs", 2, "Footwear 1"), (2003, "itm.afs", 6, "Headwear 2")])
+            with self.assertRaisesRegex(ValueError, "more than"):
+                importer.list_accessories(FakeDisc({"itm.afs": make_afs(["acc_fac_a_m"] * 2 * (importer.KIND_IDS + 1))}))
+        with mock.patch.object(importer.AfsReader, "open_disc", side_effect=FileNotFoundError), \
+                self.assertRaisesRegex(ValueError, "itm.afs"):
+            importer.list_accessories(None)
+
     def test_suits_are_numbered_by_their_place_on_the_disc(self):
         pair = lambda stem: [stem, stem]
         disc = FakeDisc({
@@ -308,13 +408,20 @@ class PackTests(unittest.TestCase):
                     mock.patch.object(importer, "refuse_if_running", return_value=False), \
                     mock.patch.object(importer, "costume_publish_guard", started_guard), \
                     mock.patch.object(importer, "import_doax2",
-                                      lambda _src, out, _jobs, guard_root=None: importer.write_pack(
+                                      lambda _src, out, _jobs, accessories_out, guard_root=None: importer.write_pack(
                                           out, iter(converted), guard_root=guard_root) and 0), \
                     contextlib.redirect_stderr(err):
                 code = importer.main(["disc.iso", "--out", str(pack)])
             self.assertEqual(code, importer.RUNNING_EXIT)
             self.assertEqual(pack.read_bytes(), b"old-pack")
             self.assertEqual([p.name for p in pack.parent.iterdir()], [pack.name])
+
+    def test_one_file_cannot_hold_both_packs(self):
+        err = io.StringIO()
+        with mock.patch.object(importer, "refuse_if_running", return_value=False), contextlib.redirect_stderr(err):
+            self.assertEqual(importer.main(["disc.iso", "--out", f"private/../{importer.ACCESSORY_PACK_NAME}",
+                                            "--accessories-out", importer.ACCESSORY_PACK_NAME]), 1)
+        self.assertIn("different output files", err.getvalue())
 
 
 if __name__ == "__main__":

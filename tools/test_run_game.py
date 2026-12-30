@@ -805,9 +805,15 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     doax2 = root / "private/doax2-suits.pack"
                     doax2.touch()
                     self.assertEqual(swimsuit_env(), {**expected, "RECOMP_DOAX2_PACK": str(doax2)})
+                    accessories = root / "private/doax2-accessories.pack"
+                    accessories.touch()
+                    self.assertEqual(swimsuit_env()["RECOMP_DOAX2_ACCESSORIES"], str(accessories))
                 with patch("run_game.ROOT", root), patch("run_game.doaxbv_disc", return_value=None):
-                    self.assertEqual(swimsuit_env(), {"RECOMP_DOAX2_PACK": str(doax2)})
+                    self.assertEqual(swimsuit_env(), {"RECOMP_DOAX2_PACK": str(doax2),
+                                                      "RECOMP_DOAX2_ACCESSORIES": str(accessories)})
                     doax2.unlink()
+                    self.assertEqual(swimsuit_env(), {})  # the menu that wears them needs swimsuits
+                    accessories.unlink()
                 os.environ["RECOMP_COSTUME_PACK"] = "custom.pack"
                 with patch("run_game.ROOT", root), patch("run_game.doaxbv_disc", return_value=Path("xbv.iso")), \
                         patch("run_game.suit_pack") as unpack:
@@ -826,7 +832,8 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 self.assertTrue(swimsuits_enabled())
 
     def test_settings_env_applies_swimsuits_by_override_then_saved_choice(self):
-        suits = {"RECOMP_DOAXBV_DISC": "xbv.iso", "RECOMP_COSTUME_PACK": "pack", "RECOMP_DOAX2_PACK": "doax2"}
+        suits = {"RECOMP_DOAXBV_DISC": "xbv.iso", "RECOMP_COSTUME_PACK": "pack", "RECOMP_DOAX2_PACK": "doax2",
+                 "RECOMP_DOAX2_ACCESSORIES": "accessories"}
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "private").mkdir()
@@ -1308,6 +1315,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 def fake_import(cmd):
                     self.assertEqual(Path(cmd[1]).name, "import_doax2_swimsuits.py")
                     pack.write_bytes(make_doax2_pack(girls=7))
+                    (root / optional_discs.DOAX2_ACCESSORY_PACK).write_bytes(make_doax2_pack(girls=7))
                     return 0
 
                 with patch("run_game.subprocess.call", side_effect=fake_import) as call:

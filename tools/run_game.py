@@ -223,8 +223,8 @@ def suit_pack():
 
 def swimsuit_env():
     """Variables for the swimsuit switch: every DOA2U woman can wear her DOAXBV
-    swimsuits, built from the player's own DOAXBV disc, and the DOAX2 ones
-    tools/import_doax2_swimsuits.py converted."""
+    swimsuits, built from the player's own DOAXBV disc, and the DOAX2 ones and
+    accessories tools/import_doax2_swimsuits.py converted."""
     env = {}
     disc = doaxbv_disc()
     if disc is not None:
@@ -235,6 +235,9 @@ def swimsuit_env():
     doax2 = ROOT / "private" / "doax2-suits.pack"
     if doax2.is_file():
         env["RECOMP_DOAX2_PACK"] = str(doax2)
+    accessories = ROOT / "private" / "doax2-accessories.pack"
+    if env and accessories.is_file():
+        env["RECOMP_DOAX2_ACCESSORIES"] = str(accessories)
     if env and _launcher_json().get("swimsuit_start_favorite"):
         env["RECOMP_COSTUME_START_FAVORITE"] = "1"
     return env
@@ -277,12 +280,13 @@ def settings_env(env, cli, saved, swimsuits=None):
             env[name] = "0"
     use_swimsuits = swimsuits if swimsuits is not None else (saved and swimsuits_enabled())
     if swimsuits is False or (saved and not use_swimsuits):
-        for key in ("RECOMP_DOAXBV_DISC", "RECOMP_COSTUME_PACK", "RECOMP_DOAX2_PACK", "RECOMP_COSTUME_START_FAVORITE"):
+        for key in ("RECOMP_DOAXBV_DISC", "RECOMP_COSTUME_PACK", "RECOMP_DOAX2_PACK", "RECOMP_DOAX2_ACCESSORIES",
+                    "RECOMP_COSTUME_START_FAVORITE"):
             env.pop(key, None)
     elif use_swimsuits:
         env.pop("RECOMP_COSTUME_START_FAVORITE", None)
         for key, value in swimsuit_env().items():
-            if key in ("RECOMP_DOAXBV_DISC", "RECOMP_COSTUME_PACK", "RECOMP_DOAX2_PACK") and env.get(key):
+            if key != "RECOMP_COSTUME_START_FAVORITE" and env.get(key):
                 continue
             env[key] = value
     return env
@@ -450,8 +454,8 @@ def sync_pending_doax2_swimsuits():
     saved = optional_discs.remembered_discs(ROOT, needed=("doax2",)).get("doax2")
     if saved is None:
         if (ROOT / optional_discs.DOAX2_PACK).is_file():
-            print("DOAX2 swimsuit pack is from an older import; re-import your DOAX2 disc to include all seven "
-                  "fighters and every exclusive suit.", file=sys.stderr, flush=True)
+            print("DOAX2 swimsuits are from an older import; re-import your DOAX2 disc to include all seven "
+                  "fighters, every exclusive suit and the accessories.", file=sys.stderr, flush=True)
         return
     if optional_discs.doax2_swimsuits_failed(ROOT, saved):
         return

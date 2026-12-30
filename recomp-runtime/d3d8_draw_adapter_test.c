@@ -86,6 +86,15 @@ uint32_t recomp_kernel_allocate_pool(uint32_t size)
 }
 void recomp_kernel_free_pool(uint32_t address) { freed = address; }
 uint32_t recomp_d3d8_require_device(void) { return DEVICE; }
+void (*recomp_d3d8_intercept_flush_hook)(void);
+static unsigned flushes;
+static void count_flush(void) { ++flushes; }
+static bool never_taken(uint32_t vertex_data, const float world[16], const float view[16], const float projection[16],
+    const RecompD3dPresenterDrawCommand *draw, const float *material, const RecompD3d8SceneLights *lights)
+{
+    (void)vertex_data; (void)world; (void)view; (void)projection; (void)draw; (void)material; (void)lights;
+    return false;
+}
 static bool overlay_hidden;
 bool recomp_scene_freeze_overlay_hidden(void) { return overlay_hidden; }
 /* skippable: a hidden frame; back_buffer_kept: its back buffer flags are still set. */
@@ -428,6 +437,14 @@ static int draw_tests(void)
     *recomp_memory_u32(DEVICE + 0xf88u) = 0u;
     invoke(0x348240u, 2u, 2u, VERTICES, 20u);
     CHECK(submits == quads + 4u && submitted.data.draw.fvf == 0x44u && !submitted.data.draw.has_texture);
+    /* A 2D draw is not shown to the intercept, which first finishes what it held back. */
+    recomp_d3d8_set_draw_intercept(never_taken);
+    recomp_d3d8_intercept_flush_hook = count_flush;
+    invoke(0x348240u, 2u, 2u, VERTICES, 20u);
+    recomp_d3d8_intercept_flush_hook = NULL;
+    recomp_d3d8_set_draw_intercept(NULL);
+    CHECK(flushes == 1u && submits == quads + 5u);
+    --submits;
     /* The clean view leaves out a pretransformed fixed-function draw but still counts it. */
     const uint32_t counted = recomp_d3d8_draw_submitted();
     overlay_hidden = true;

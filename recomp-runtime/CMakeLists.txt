@@ -926,7 +926,7 @@ if(TEST recomp-runtime-input-host-sdl)
     add_test(NAME recomp-runtime-input-host-menu-keys COMMAND recomp_input_host_test menus)
     set_tests_properties(recomp-runtime-input-host-menu-keys PROPERTIES
         ENVIRONMENT "RECOMP_TEST_FOCUSED=1")
-    add_executable(recomp_costume_menu_test costume_menu.c costume_teams.c input_host_win32.c input_bindings.c overlay_text.c costume_menu_test.c)
+    add_executable(recomp_costume_menu_test costume_menu.c costume_accessory.c costume_teams.c input_host_win32.c input_bindings.c overlay_text.c costume_menu_test.c)
     target_compile_definitions(recomp_costume_menu_test PRIVATE RECOMP_INPUT_TEST_FOCUSED)
     target_link_libraries(recomp_costume_menu_test PRIVATE recomp_keyboard)
     recomp_use_sdl3(recomp_costume_menu_test)
@@ -1232,7 +1232,7 @@ if(RECOMP_BUILD_TESTS AND (WIN32 OR SDL3_FOUND))
     target_link_libraries(recomp_playstation_buttons_test PRIVATE recomp_texture_pack)
     recomp_use_sdl3(recomp_playstation_buttons_test)
     add_test(NAME recomp-runtime-playstation-buttons COMMAND recomp_playstation_buttons_test)
-    add_executable(recomp_costume_picture_test costume_picture.cpp costume_asset.c suit_refit.c costume_pose.c suit_recipe.c
+    add_executable(recomp_costume_picture_test costume_picture.cpp costume_accessory.c costume_teams.c costume_asset.c suit_refit.c costume_pose.c suit_recipe.c
         suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
         d3d_draw_model.c d3d_texture_model.c costume_picture_test.cpp)
     target_link_libraries(recomp_costume_picture_test PRIVATE recomp_texture_pack)
@@ -1745,7 +1745,7 @@ if(RECOMP_PROGRAM_DIR)
         ${RECOMP_GAME_DECOMP_SOURCES} game_render_state.c game_render_draw.c
         xvoice_menu_doa2u.c stage_select.c stage_variant_hud.c tag_stage.c
         synctest_modules_doa2u.c cpu_costume.c big_xpr.c combo_hud.c frame_data.c frame_data_view.c
-        costume_inject.c costume_asset.c suit_refit.c costume_picture.cpp costume_menu.c costume_select.cpp costume_pose.c costume_teams.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
+        costume_inject.c costume_accessory.c costume_asset.c suit_refit.c costume_picture.cpp costume_menu.c costume_select.cpp costume_pose.c costume_teams.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
         game_hud_text.c extra_costumes.c fighter_props.c multi_cloth.c multi_cloth_load.c
         hit_voice.c ko_replay.c hold_feedback.c frame_meter.c spectator_stage.c
         unlock_profile.c pc_settings.c pc_settings_text.c button_config.c rebind_art.c controller_names.c select_memory.cpp

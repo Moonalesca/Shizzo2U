@@ -2,6 +2,7 @@
 /* Unit tests for DOAXBV swimsuit hand and accessory handling in costume_inject.c. */
 #include "costume_inject.h"
 
+#include "costume_accessory.h"
 #include "costume_asset.h"
 #include "costume_menu.h"
 #include "costume_pose.h"
@@ -171,6 +172,7 @@ void recomp_costume_mat_mul(const float a[16], const float b[16], float out[16])
 
 bool recomp_costume_part_is_head(const RecompCostumePart *p) { return p->world_count == 1u && p->bones[0] == 1u; }
 bool recomp_costume_part_is_skin(const RecompCostumePart *p) { return (p->flags & 16u) == 0u && !recomp_costume_part_is_head(p); }
+bool recomp_costume_part_is_foot(const RecompCostumePart *p) { return (p->flags & 16u) == 0u && p->bones[0] == 3u; }
 void recomp_costume_pose_reset(RecompCostumeFighterPose *pose) { memset(pose, 0, sizeof *pose); }
 void recomp_costume_pose_free(RecompCostumeFighterPose *pose) { memset(pose, 0, sizeof *pose); }
 
@@ -206,6 +208,26 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
         }
     }
     memcpy(pose->hand_shift, pose_log.set_shift, sizeof pose->hand_shift);
+}
+
+/* What the fighter of each menu bank wears. */
+static RecompCostumeAsset *stub_accessories[4][RECOMP_ACCESSORY_KINDS];
+static unsigned accessory_asks;
+static struct { unsigned calls; float head_tx, wrist_tx; } accessory_pose;
+void (*recomp_d3d8_intercept_flush_hook)(void);
+bool recomp_accessory_enabled(void) { return true; }
+RecompCostumeAsset *recomp_accessory_asset(unsigned bank, int girl, int kind)
+{
+    (void)girl;
+    ++accessory_asks;
+    return bank < 4u ? stub_accessories[bank][kind] : NULL;
+}
+void recomp_costume_pose_accessory(RecompCostumeAsset *a, const float bank[RECOMP_COSTUME_DOAX_BONES][16])
+{
+    (void)a;
+    ++accessory_pose.calls;
+    accessory_pose.head_tx = bank[1][12];
+    accessory_pose.wrist_tx = bank[4][12];
 }
 
 static const float kIdentity[16] = {
@@ -1433,6 +1455,127 @@ static int test_live_hand_morph_channels_and_fallback(void)
     return 0;
 }
 
+static int test_accessories_follow_the_fighters_own_draws(void)
+{
+    set_env_var("RECOMP_COSTUME_NATIVE_HANDS", "");
+    recomp_costume_inject_install();
+    CHECK(recomp_d3d8_intercept_flush_hook == recomp_costume_inject_flush);
+    setup_slot0(0x05u, 0u, 1u, 2u, 8u, 20u);
+    const float head_x = 0.5f;
+    memcpy(recomp_memory(ADDR_BONE_MATRICES + 64u + 48u, 4u), &head_x, 4u);
+
+    /* The mesh rides the head bone, which must not hide it as a suit's head is. */
+    RecompCostumePart suit_parts[2], part;
+    float dummy_fist[9] = {0}, dummy_skinned[24] = {0};
+    uint16_t dummy_idx[3] = {0, 1, 2};
+    RecompCostumeAsset suit = make_suit_asset(suit_parts, dummy_fist, dummy_skinned, dummy_idx);
+    memset(&part, 0, sizeof part);
+    part.primitive = 4u;
+    part.vertex_count = part.index_count = 3u;
+    part.texture = -1;
+    part.world_count = 1u;
+    part.bones[0] = 1u;
+    part.skinned = dummy_skinned;
+    part.indices = dummy_idx;
+    RecompCostumeAsset item;
+    memset(&item, 0, sizeof item);
+    item.part_count = 1u;
+    item.parts = &part;
+    memset(stub_accessories, 0, sizeof stub_accessories);
+    for (unsigned k = 0u; k < RECOMP_ACCESSORY_KINDS; ++k) stub_accessories[0][k] = &item;
+    stub_asset = NULL;
+    uint8_t *before = malloc(TEST_RAM_SIZE);
+    CHECK(before != NULL);
+
+    const float verts[9] = {0};
+    const RecompD3dPresenterDrawCommand draw = make_draw(verts, 3u, dummy_idx, 3u);
+    float view[16];
+    memcpy(view, kIdentity, sizeof view);
+    view[14] = -2.0f; /* the camera at z = 2 */
+#define DRAW(object) (*recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = obj_addr(object), \
+        recomp_costume_inject_draw(0u, kIdentity, view, kIdentity, &draw, NULL, NULL))
+
+    /* Over a stock costume: its own draws stay, and the hat and glasses come after them, once. */
+    stub_swap_counter = 200u;
+    submitted.count = 0u;
+    memset(&accessory_pose, 0, sizeof accessory_pose);
+    CHECK(!DRAW(2u) && !DRAW(1u) && !DRAW(8u) && submitted.count == 0u);
+    memcpy(before, guest_ram, TEST_RAM_SIZE);
+    recomp_costume_inject_flush();
+    CHECK(memcmp(before, guest_ram, TEST_RAM_SIZE) == 0);
+    CHECK(submitted.count == 2u && accessory_pose.calls == 2u && accessory_pose.head_tx == 0.5f);
+    CHECK(submitted.draws[0].interp_source.vertex_address == 0xd0100000u);
+    CHECK(submitted.draws[1].interp_source.vertex_address == 0xd0200000u);
+    recomp_costume_inject_flush();
+    CHECK(submitted.count == 2u);
+    /* The hat is scaled towards the camera, so it moves nearer and keeps its pixels. */
+    const float *hat = submitted.draws[0].interp_world[0];
+    CHECK(hat[0] < 0.99f && hat[0] > 0.98f && approx(hat[14], 2.0f * (1.0f - hat[0])) && approx(hat[12], 0.0f));
+    CHECK(memcmp(submitted.draws[1].interp_world[0], kIdentity, sizeof kIdentity) == 0);
+
+    /* With a suit all four, after the suit; a draw no fighter owns lets them out. */
+    stub_asset = &suit;
+    stub_swap_counter = 201u;
+    submitted.count = 0u;
+    (void)DRAW(2u);
+    const unsigned worn = submitted.count;
+    CHECK(worn > 0u && (submitted.draws[worn - 1u].interp_source.vertex_address & 0x00f00000u) == 0u);
+    *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = 0u;
+    CHECK(!recomp_costume_inject_draw(0u, kIdentity, view, kIdentity, &draw, NULL, NULL));
+    CHECK(submitted.count == worn + 4u);
+    CHECK(submitted.draws[worn + 3u].interp_source.vertex_address == 0xd0400000u);
+
+    /* SyncTest draws the same present again and gets the same draws. */
+    recomp_costume_inject_reset_present_cache();
+    submitted.count = 0u;
+    (void)DRAW(2u);
+    recomp_costume_inject_flush();
+    CHECK(submitted.count == worn + 4u);
+    /* A replay dropped halfway leaves nothing for the next one. */
+    recomp_costume_inject_reset_present_cache();
+    (void)DRAW(2u);
+    recomp_costume_inject_reset_present_cache();
+    submitted.count = 0u;
+    recomp_costume_inject_flush();
+    CHECK(submitted.count == 0u);
+
+    /* Heels bring feet, which take the place of the suit's; flat shoes do not. */
+    RecompCostumePart shoe[2] = {part, part};
+    shoe[0].flags = 16u;
+    shoe[0].bones[0] = shoe[1].bones[0] = 3u;
+    RecompCostumeAsset shoes = item;
+    shoes.parts = shoe;
+    stub_accessories[0][RECOMP_ACCESSORY_FEET] = &shoes;
+    suit_parts[0].bones[0] = 3u;
+    for (unsigned count = 1u; count <= 2u; ++count) {
+        shoes.part_count = count;
+        ++stub_swap_counter;
+        submitted.count = 0u;
+        (void)DRAW(2u);
+        CHECK(submitted.count == worn + 1u - count);
+        recomp_costume_inject_flush();
+        CHECK(submitted.count == worn + 4u);
+    }
+    stub_accessories[0][RECOMP_ACCESSORY_FEET] = &item;
+    suit_parts[0].bones[0] = 0u;
+
+    /* The other fighter's first draw ends this one's. */
+    setup_slot(1u, 1u, 0x07u, 0u, 1u, 2u, 8u, 9u);
+    stub_asset = NULL;
+    stub_swap_counter = 210u;
+    submitted.count = 0u;
+    CHECK(!DRAW(2u) && submitted.count == 0u);
+    *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = slot_obj_addr(1u, 2u);
+    CHECK(!recomp_costume_inject_draw(0u, kIdentity, view, kIdentity, &draw, NULL, NULL));
+    CHECK(submitted.count == 2u);
+    recomp_costume_inject_flush();
+    CHECK(submitted.count == 2u);
+#undef DRAW
+    free(before);
+    memset(stub_accessories, 0, sizeof stub_accessories);
+    return 0;
+}
+
 int main(void)
 {
     guest_ram = calloc(1u, TEST_RAM_SIZE);
@@ -1449,6 +1592,7 @@ int main(void)
     if (test_synctest_replay_redraws_same_present() != 0) { free(guest_ram); return 1; }
     if (test_story_hand_props_passthrough() != 0) { free(guest_ram); return 1; }
     if (test_live_hand_morph_channels_and_fallback() != 0) { free(guest_ram); return 1; }
+    if (test_accessories_follow_the_fighters_own_draws() != 0) { free(guest_ram); return 1; }
     free(guest_ram);
     return 0;
 }

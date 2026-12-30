@@ -229,7 +229,7 @@ bool recomp_mod_overlay_read(const RecompModOverlay *, RecompModBaseRead, void *
 }
 const char *recomp_mod_overlay_big_xpr_at(const RecompModOverlay *, uint64_t, bool *) { return nullptr; }
 /* One untextured emissive-white square on bone 0 inside a DXP1 v2 pack. */
-File makeDoax2Pack(const char *girlName, uint32_t suitId)
+File makeDoax2Pack(const char *girlName, uint32_t suitId, uint32_t bone = 2u)
 {
     File dxc;
     put(dxc, dxc.size(), 0x31435844u); /* DXC1 */
@@ -247,8 +247,8 @@ File makeDoax2Pack(const char *girlName, uint32_t suitId)
     put(dxc, dxc.size(), int32_t{-1});
     put(dxc, dxc.size(), uint32_t{0});
     put(dxc, dxc.size(), uint32_t{1});
-    /* World 0: bone 2 (hips) + identity matrix */
-    put(dxc, dxc.size(), uint32_t{2});
+    /* World 0: a bone, the hips by default, + identity matrix */
+    put(dxc, dxc.size(), bone);
     for (unsigned r = 0u; r < 16u; ++r)
         put(dxc, dxc.size(), (r % 5u == 0u) ? 1.0f : 0.0f);
     /* Material: present=1, 17 floats with opaque alpha and emissive white */
@@ -392,6 +392,20 @@ int main()
     suitPackPath.clear();
     recomp_costume_picture_shutdown();
 
+    /* An accessory fills the picture by itself, from its own pack. */
+    const std::string accessoryPath = (root / "accessories.pack").string();
+    save(accessoryPath, makeDoax2Pack("kasumi", 2000u, 1u));
+#ifdef _WIN32
+    _putenv_s("RECOMP_DOAX2_ACCESSORIES", accessoryPath.c_str());
+#else
+    setenv("RECOMP_DOAX2_ACCESSORIES", accessoryPath.c_str(), 1);
+#endif
+    check(draw(recomp_costume_picture_accessory_key(5u, 0u), &suitPic) == RECOMP_COSTUME_PICTURE_READY,
+        "an accessory is drawn");
+    check(pixel(suitPic, 1u, 1u) == 0x96a0b4ffu && pixel(suitPic, 64u, 111u) != 0x96a0b4ffu, "on a light backdrop");
+    check(draw(recomp_costume_picture_accessory_key(5u, 1u)) == RECOMP_COSTUME_PICTURE_FAILED, "past the pack's end");
+    recomp_costume_picture_shutdown();
+
     /* Damaged files: a failure or some picture, never a crash. */
     for (const bool model : {true, false}) {
         const File &whole = model ? xpr : cat;
@@ -435,7 +449,8 @@ int main()
     recomp_costume_picture_shutdown();
     check(draw(again) == RECOMP_COSTUME_PICTURE_READY, "so does the same list");
     recomp_costume_picture_shutdown();
-    fs::remove_all(root);
+    std::error_code ignored; /* Windows keeps accessories.pack, which the catalog holds open */
+    fs::remove_all(root, ignored);
     std::puts("costume picture tests passed");
     return 0;
 }

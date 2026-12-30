@@ -325,7 +325,9 @@ onto her own body), built on the fly from your own DOAXBV Xbox
 disc (an `.iso` or its extracted `datahdd.afs` / `datadvd.afs`). Swimsuits from
 your own _Dead or Alive Xtreme 2_ (Xbox 360) disc can be imported for all seven
 fighters as well (with every exclusive suit refitted onto each fighter's body)
-and appear in their own **DOAX2** browser group. Each keeps
+and appear in their own **DOAX2** browser group. The disc's hats, hair ornaments,
+glasses, bracelets and shoes come with them, in the **Headwear**, **Glasses**,
+**Wristwear** and **Footwear** groups. Each suit keeps
 DOA2U's animated head, face and hair physics; Tina, Lei Fang and Christie keep
 its live animated hands, while Kasumi, Helena, Ayane and Hitomi use the suit's
 own morph-driven bare hands so stock gloves, hand armor and wrist bands do not
@@ -341,13 +343,15 @@ show.
 - **Online.** **L3** on Character Select dresses your own fighter (disabled for
   active fighters during online fights so an accidental stick click cannot
   interrupt a match). Everyone in the room with a DOAXBV disc sees DOAXBV suits,
-  and everyone with an imported DOAX2 pack sees DOAX2 suits.
+  and everyone with an imported DOAX2 pack sees DOAX2 suits. Seeing accessories
+  takes this version or later and an import made with it.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
   netplay and SyncTest, on Direct3D 11 and SDL_GPU.
 - **Controls.** In a fight, **L3** (pad) opens and closes the menu;
   **LB / LT** P1 suit, **RB / RT** P2 suit, **X / B** favorite, **Y**
-  favorites-only. Keyboard: **1** / **2** (or **F5** / **F6**, **Shift** goes
+  favorites-only. **D-pad up / down** moves from the suits to a DOAX2 accessory
+  row, where the same **LB / LT** and **RB / RT** change what is worn. Keyboard: **1** / **2** (or **F5** / **F6**, **Shift** goes
   back), **F** favorite (**Shift+F** for P2), **G** favorites-only. In Free
   Camera, **D-Pad Left** selects the next fighter and **LB + D-Pad Left/Right**
   browses that selected fighter's suit.
@@ -577,7 +581,7 @@ saved `private/launcher.json` settings.
 - **All platforms:** **Game** (Start Game, Title, Disc 2 ISO, Import Disc; choosing or
   dropping Disc 2 starts the build, choosing or dropping a DOA3, DOA4, DOAXBV,
   or Dimensions disc imports its soundtrack and supported extras, and choosing
-  or dropping a DOAX2 disc imports its swimsuits), **Video**
+  or dropping a DOAX2 disc imports its swimsuits and accessories), **Video**
   (Resolution, Display Mode, Aspect Ratio, Frame Rate, MSAA, SMAA, Sharpening,
   Ambient Occlusion, Lighting, UI Upscaling, VRR), **Audio** (Output, Hit Voices,
   Voice Chat, Text Chat), **Gameplay**

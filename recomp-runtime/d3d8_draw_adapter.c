@@ -2467,6 +2467,8 @@ static void submit_draw(uint32_t primitive, uint32_t count, uint32_t vertices,
             ++draw_submitted;
             return;
         }
+    } else if (recomp_d3d8_intercept_flush_hook != NULL) {
+        recomp_d3d8_intercept_flush_hook();
     }
     /* After the intercept, which knows the costume draws by their original vertices.
        A draw uses at most index_count of them, so this always drops over half. */

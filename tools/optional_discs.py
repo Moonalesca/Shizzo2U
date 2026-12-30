@@ -231,6 +231,7 @@ def _has_doa3_costumes(root):
 
 
 DOAX2_PACK = "private/doax2-suits.pack"
+DOAX2_ACCESSORY_PACK = "private/doax2-accessories.pack"  # beside it, where the importer puts it
 # import_doax2_swimsuits.py's PACK_HEAD + 7-girl count: older 5-girl packs or a new layout import again.
 DOAX2_PACK_HEAD = struct.pack("<4s2I", b"DXP1", 2, 7)
 FAILED_DOAX2_SWIMSUITS = "private/doax2-swimsuits-failed.txt"
@@ -616,9 +617,13 @@ def _note_doax2_import(root, disc_path, code):
 
 
 def _has_doax2_swimsuits(root):
+    """Whether both packs of the DOAX2 importer are there; an import from before accessories runs again."""
     if not (Path(root) / "tools" / "import_doax2_swimsuits.py").is_file():
         return True
-    pack_path = Path(root) / DOAX2_PACK
+    return all(_valid_doax2_pack(Path(root) / pack) for pack in (DOAX2_PACK, DOAX2_ACCESSORY_PACK))
+
+
+def _valid_doax2_pack(pack_path):
     try:
         file_size = pack_path.stat().st_size
         if file_size < 24:
@@ -739,7 +744,7 @@ OPTIONAL_DISCS = (
     {
         "id": "doax2",
         "title": "Dead or Alive Xtreme 2",
-        "summary": "DOAX2 swimsuits for Kasumi, Ayane, Hitomi, Lei Fang, Helena, Tina and Christie",
+        "summary": "DOAX2 swimsuits and accessories for Kasumi, Ayane, Hitomi, Lei Fang, Helena, Tina and Christie",
         "settings_key": "doax2_source",
         "assets": (("swimsuits", "DOAX2 swimsuits", _has_doax2_swimsuits, _import_doax2_swimsuits),),
     },
