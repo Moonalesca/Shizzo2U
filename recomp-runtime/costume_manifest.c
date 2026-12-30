@@ -143,8 +143,9 @@ static bool rel_path_equals_ci(const char *a, const char *b)
 typedef void (*StemVisitor)(void *context, const char *stem, const char *rel);
 
 /* Calls visit for each `"stems"` entry. False if the JSON document is not valid as a
-   whole; the caller must then drop what was visited. */
-static bool visit_stems(const char *manifest_path, StemVisitor visit, void *context)
+   whole; the caller must then drop what was visited. Sets *out_of_memory, unless NULL,
+   if that is why. */
+static bool visit_stems(const char *manifest_path, StemVisitor visit, void *context, bool *out_of_memory)
 {
     enum { MAX_MANIFEST_BYTES = 65536 };
     FILE *f = fopen(manifest_path, "rb");
@@ -153,7 +154,11 @@ static bool visit_stems(const char *manifest_path, StemVisitor visit, void *cont
     const long end = ftell(f);
     if (end <= 0 || end > MAX_MANIFEST_BYTES || fseek(f, 0, SEEK_SET) != 0) { fclose(f); return false; }
     char *buf = malloc((size_t)end + 1u);
-    if (buf == NULL) { fclose(f); return false; }
+    if (buf == NULL) {
+        fclose(f);
+        if (out_of_memory != NULL) *out_of_memory = true;
+        return false;
+    }
     const size_t n = fread(buf, 1u, (size_t)end, f);
     fclose(f);
     if (n != (size_t)end) { free(buf); return false; }
@@ -233,7 +238,7 @@ bool recomp_costume_manifest_claims(const char *manifest_path, const char *targe
     char *orig_out, size_t orig_size)
 {
     FindClaim find = {target_rel, false, ""};
-    if (!visit_stems(manifest_path, find_claim, &find) || !find.found) return false;
+    if (!visit_stems(manifest_path, find_claim, &find, NULL) || !find.found) return false;
     if (orig_out != NULL && orig_size > 0u) snprintf(orig_out, orig_size, "%s", find.stem);
     return true;
 }
@@ -269,7 +274,7 @@ bool recomp_costume_claims_load(const char *costumes_dir, RecompCostumeClaims *c
         const int length = snprintf(path, sizeof path, "%s/%s", costumes_dir, recomp_costume_manifests[i]);
         if (length < 0 || (size_t)length >= sizeof path) continue;
         const size_t before = claims->count;
-        if (!visit_stems(path, add_claim, claims)) claims->count = before;
+        if (!visit_stems(path, add_claim, claims, &claims->failed)) claims->count = before;
     }
     if (claims->count > 1u) qsort(claims->rels, claims->count, sizeof *claims->rels, compare_claims);
     return !claims->failed;

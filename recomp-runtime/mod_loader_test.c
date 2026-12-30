@@ -1059,14 +1059,15 @@ static void test_added_costumes_off(const char *root)
     snprintf(disc, sizeof disc, "%s/off-disc", root); make_dir(disc);
     snprintf(mods, sizeof mods, "%s/off-mods", root); make_dir(mods);
     static const char *const FOLDERS[] = {"doa3-disc", "doa3-disc/costumes", "doa3-disc/costumes/05", "doa3-disc/doa2",
-        "own", "own/costumes", "own/costumes/06"};
+        "doa3-disc/costumes/05/00.backup", "own", "own/costumes", "own/costumes/06"};
     for (unsigned i = 0u; i < sizeof FOLDERS / sizeof FOLDERS[0]; ++i) {
         snprintf(path, sizeof path, "%s/%s", mods, FOLDERS[i]); make_dir(path);
     }
     static const char *const FILES[] = {"doa3-disc/costumes/._doa3_manifest.json", "doa3-disc/costumes/05/00.cat",
         "doa3-disc/costumes/05/00.xpr", "doa3-disc/costumes/05/01.cat", "doa3-disc/doa2/movie.sfd", "own/costumes/06/00.cat",
         "doa3-disc/costumes/05/02.cat", "doa3-disc/costumes/05/0.cat", "doa3-disc/costumes/05/03.cat",
-        "doa3-disc/costumes/05/04.cat", "doa3-disc/costumes/._doa4_manifest.json", "doa3-disc/costumes/._doa1_manifest.json"};
+        "doa3-disc/costumes/05/04.cat", "doa3-disc/costumes/._doa4_manifest.json", "doa3-disc/costumes/._doa1_manifest.json",
+        "doa3-disc/costumes/05/00", "doa3-disc/costumes/05/00.backup/notes"};
     for (unsigned i = 0u; i < sizeof FILES / sizeof FILES[0]; ++i) {
         snprintf(path, sizeof path, "%s/%s", mods, FILES[i]); write_file(path, "{}", 2u);
     }
@@ -1087,6 +1088,8 @@ static void test_added_costumes_off(const char *root)
         CHECK((recomp_mod_replacement("costumes/05/02.cat") != NULL) == (i == 0u)); /* an escaped digit */
         CHECK((recomp_mod_replacement("costumes/05/04.cat") != NULL) == (i == 0u)); /* a second manifest */
         CHECK(recomp_mod_replacement("costumes/05/0.cat") != NULL);
+        CHECK(recomp_mod_replacement("costumes/05/00") != NULL); /* neither is a costume file */
+        CHECK(recomp_mod_replacement("costumes/05/00.backup/notes") != NULL);
         CHECK(recomp_mod_replacement("costumes/05/01.cat") != NULL); /* only a damaged manifest lists it */
         CHECK(recomp_mod_replacement("costumes/05/03.cat") != NULL);
         CHECK(recomp_mod_replacement("costumes/06/00.cat") != NULL);

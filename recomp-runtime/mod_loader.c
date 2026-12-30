@@ -495,13 +495,16 @@ static bool added_costumes_off(void)
     return setting != NULL && strcmp(setting, "0") == 0;
 }
 
+/* Only costumes/<cc>/<stem>.<ext> is a costume file. */
 static bool hidden_costume(const Walk *w, const char *key)
 {
     if (w->hidden == NULL) return false;
     char stem[PATH_SIZE];
     snprintf(stem, sizeof stem, "%s", key);
-    char *extension = strrchr(stem, '.');
-    if (extension != NULL) *extension = '\0';
+    char *file = strchr(stem + strlen("costumes/"), '/');
+    char *extension = file != NULL && strchr(file + 1, '/') == NULL ? strrchr(file, '.') : NULL;
+    if (extension == NULL) return false;
+    *extension = '\0';
     return recomp_costume_claims_has(w->hidden, stem);
 }
 
