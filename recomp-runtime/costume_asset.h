@@ -107,6 +107,7 @@ typedef struct RecompCostumeAsset {
     RecompCostumeAssetSkirt *skirts;
     uint32_t chain_count;
     RecompCostumeAssetChain *chains;
+    struct McSlot *cloth; /* multi_cloth_internal.h: its writes name parts; NULL for none */
 } RecompCostumeAsset;
 
 #ifdef __cplusplus

@@ -5,6 +5,7 @@
 #include "suit_refit.h"
 
 #include "d3d_draw_model.h"
+#include "multi_cloth_internal.h"
 
 #include <float.h>
 #include <math.h>
@@ -1258,32 +1259,49 @@ static float jacobian_axis_scale(const float J[3][3], unsigned axis)
     return (s > 0.25f && s < 4.0f) ? s : 1.0f;
 }
 
+static void warp_collider(RecompSuitSkirtCollider *k, const RbfWarp *warp,
+    const float rest_src[RECOMP_COSTUME_DOAX_BONES][3],
+    const float rest_dst[RECOMP_COSTUME_DOAX_BONES][3])
+{
+    float J[3][3];
+    if (k->type == 3u) {
+        const unsigned ax = (unsigned)k->p[0] > 2u ? 1u : (unsigned)k->p[0];
+        const unsigned o1 = ax == 0u ? 2u : 0u;
+        const unsigned o2 = ax == 1u ? 2u : 1u;
+        float c0[3] = {0}, c1[3] = {0}, mid[3] = {0}, w0[3], w1[3], wmid[3];
+        c0[o1] = c1[o1] = mid[o1] = k->p[1];
+        c0[o2] = c1[o2] = mid[o2] = k->p[2];
+        c0[ax] = k->p[4];
+        c1[ax] = k->p[5];
+        mid[ax] = 0.5f * (k->p[4] + k->p[5]);
+        warp_bone_point(warp, k->bone, rest_src, rest_dst, c0, w0, NULL);
+        warp_bone_point(warp, k->bone, rest_src, rest_dst, c1, w1, NULL);
+        warp_bone_point(warp, k->bone, rest_src, rest_dst, mid, wmid, J);
+        k->p[1] = 0.5f * (w0[o1] + w1[o1]);
+        k->p[2] = 0.5f * (w0[o2] + w1[o2]);
+        k->p[3] *= 0.5f * (jacobian_axis_scale(J, o1) + jacobian_axis_scale(J, o2));
+        k->p[4] = w0[ax] < w1[ax] ? w0[ax] : w1[ax];
+        k->p[5] = w0[ax] > w1[ax] ? w0[ax] : w1[ax];
+    } else if (k->type == 4u) {
+        float c0[3] = {k->p[0], k->p[1], k->p[2]}, wc[3];
+        warp_bone_point(warp, k->bone, rest_src, rest_dst, c0, wc, J);
+        memcpy(k->p, wc, 12);
+        k->p[3] *= (jacobian_axis_scale(J, 0u) + jacobian_axis_scale(J, 1u) + jacobian_axis_scale(J, 2u)) / 3.0f;
+    } else if (k->type == 5u) {
+        float c0[3] = {k->p[0], k->p[1], k->p[2]}, wc[3];
+        warp_bone_point(warp, k->bone, rest_src, rest_dst, c0, wc, J);
+        memcpy(k->p, wc, 12);
+        for (unsigned c = 0; c < 3u; ++c) k->p[3u + c] *= jacobian_axis_scale(J, c);
+    }
+}
+
 static void warp_chain_shape(RecompSuitChainShape *sh, const RbfWarp *warp,
     const float rest_src[RECOMP_COSTUME_DOAX_BONES][3],
     const float rest_dst[RECOMP_COSTUME_DOAX_BONES][3])
 {
     if (warp->identity || sh->bone == 1u || sh->bone == 17u || sh->bone == 21u) return;
     warp_bone_point(warp, sh->bone, rest_src, rest_dst, sh->root, sh->root, NULL);
-    for (uint32_t i = 0; i < sh->collider_count; ++i) {
-        RecompSuitChainCollider *k = &sh->collider[i];
-        const unsigned ax = k->axis > 2u ? 1u : k->axis;
-        const unsigned ia = ax == 0u ? 2u : 0u;
-        const unsigned ib = ax == 2u ? 1u : (ax == 0u ? 1u : 2u);
-        float c0[3] = {0}, c1[3] = {0}, mid[3] = {0}, w0[3], w1[3], wmid[3], J[3][3];
-        c0[ia] = c1[ia] = mid[ia] = k->a;
-        c0[ib] = c1[ib] = mid[ib] = k->b;
-        c0[ax] = k->low;
-        c1[ax] = k->high;
-        mid[ax] = 0.5f * (k->low + k->high);
-        warp_bone_point(warp, k->bone, rest_src, rest_dst, c0, w0, NULL);
-        warp_bone_point(warp, k->bone, rest_src, rest_dst, c1, w1, NULL);
-        warp_bone_point(warp, k->bone, rest_src, rest_dst, mid, wmid, J);
-        k->a = 0.5f * (w0[ia] + w1[ia]);
-        k->b = 0.5f * (w0[ib] + w1[ib]);
-        k->low = w0[ax] < w1[ax] ? w0[ax] : w1[ax];
-        k->high = w0[ax] > w1[ax] ? w0[ax] : w1[ax];
-        k->radius *= 0.5f * (jacobian_axis_scale(J, ia) + jacobian_axis_scale(J, ib));
-    }
+    for (uint32_t i = 0; i < sh->collider_count; ++i) warp_collider(&sh->collider[i], warp, rest_src, rest_dst);
 }
 
 static void warp_skirt_shape(RecompSuitSkirtShape *sh, const RbfWarp *warp,
@@ -1327,38 +1345,39 @@ static void warp_skirt_shape(RecompSuitSkirtShape *sh, const RbfWarp *warp,
             for (uint32_t r = 0; r < sh->rows && r < RECOMP_SUIT_SKIRT_MAX; ++r)
                 sh->spacing[r] *= ratio;
     }
-    for (uint32_t i = 0; i < sh->collider_count; ++i) {
-        RecompSuitSkirtCollider *k = &sh->collider[i];
-        float J[3][3];
-        if (k->type == 3u) {
-            const unsigned ax = (unsigned)k->p[0] > 2u ? 1u : (unsigned)k->p[0];
-            const unsigned o1 = ax == 0u ? 1u : 0u;
-            const unsigned o2 = ax == 2u ? 1u : 2u;
-            float c0[3] = {0}, c1[3] = {0}, mid[3] = {0}, w0[3], w1[3], wmid[3];
-            c0[o1] = c1[o1] = mid[o1] = k->p[1];
-            c0[o2] = c1[o2] = mid[o2] = k->p[2];
-            c0[ax] = k->p[4];
-            c1[ax] = k->p[5];
-            mid[ax] = 0.5f * (k->p[4] + k->p[5]);
-            warp_bone_point(warp, k->bone, rest_src, rest_dst, c0, w0, NULL);
-            warp_bone_point(warp, k->bone, rest_src, rest_dst, c1, w1, NULL);
-            warp_bone_point(warp, k->bone, rest_src, rest_dst, mid, wmid, J);
-            k->p[1] = 0.5f * (w0[o1] + w1[o1]);
-            k->p[2] = 0.5f * (w0[o2] + w1[o2]);
-            k->p[3] *= 0.5f * (jacobian_axis_scale(J, o1) + jacobian_axis_scale(J, o2));
-            k->p[4] = w0[ax] < w1[ax] ? w0[ax] : w1[ax];
-            k->p[5] = w0[ax] > w1[ax] ? w0[ax] : w1[ax];
-        } else if (k->type == 4u) {
-            float c0[3] = {k->p[0], k->p[1], k->p[2]}, wc[3];
-            warp_bone_point(warp, k->bone, rest_src, rest_dst, c0, wc, J);
-            memcpy(k->p, wc, 12);
-            k->p[3] *= (jacobian_axis_scale(J, 0u) + jacobian_axis_scale(J, 1u) + jacobian_axis_scale(J, 2u)) / 3.0f;
-        } else if (k->type == 5u) {
-            float c0[3] = {k->p[0], k->p[1], k->p[2]}, wc[3];
-            warp_bone_point(warp, k->bone, rest_src, rest_dst, c0, wc, J);
-            memcpy(k->p, wc, 12);
-            for (unsigned c = 0; c < 3u; ++c) k->p[3u + c] *= jacobian_axis_scale(J, c);
+    for (uint32_t i = 0; i < sh->collider_count; ++i) warp_collider(&sh->collider[i], warp, rest_src, rest_dst);
+}
+
+static void warp_cloth(McLayer *l, const RbfWarp *warp,
+    const float rest_src[RECOMP_COSTUME_DOAX_BONES][3],
+    const float rest_dst[RECOMP_COSTUME_DOAX_BONES][3])
+{
+    if (warp->identity) return;
+    for (uint32_t i = 0; i < l->node_count; ++i)
+        warp_bone_point(warp, l->target_bone, rest_src, rest_dst, l->nodes[i].rest, l->nodes[i].rest, NULL);
+    for (uint32_t i = 0; i < l->pin_count; ++i)
+        warp_bone_point(warp, l->pins[i].bone, rest_src, rest_dst, l->pins[i].local, l->pins[i].local, NULL);
+    for (uint32_t i = 0; i < l->edge_count; ++i)
+        l->edges[i].rest_len = sqrtf(dist2_3(l->nodes[l->edges[i].a].rest, l->nodes[l->edges[i].b].rest));
+    for (uint32_t i = 0; i < l->thread_link_count; ++i)
+        l->thread_links[i].rest_len = sqrtf(dist2_3(l->nodes[l->thread_links[i].parent].rest,
+            l->nodes[l->thread_links[i].child].rest));
+    for (uint32_t i = 0; i < l->collider_count; ++i) {
+        McCollider *k = &l->colliders[i];
+        float p0[3], J[3][3], scale[3], tip[3];
+        warp_bone_point(warp, k->bone, rest_src, rest_dst, k->p0, p0, J);
+        for (unsigned c = 0; c < 3u; ++c) scale[c] = jacobian_axis_scale(J, c);
+        k->radius *= (scale[0] + scale[1] + scale[2]) / 3.0f;
+        if (k->type == MC_COLLIDER_CAPSULE) {
+            for (unsigned c = 0; c < 3u; ++c) tip[c] = k->p0[c] + k->p1[c];
+            warp_bone_point(warp, k->bone, rest_src, rest_dst, tip, tip, NULL);
+            for (unsigned c = 0; c < 3u; ++c) k->p1[c] = tip[c] - p0[c];
+        } else if (k->type == MC_COLLIDER_ELLIPSOID) {
+            for (unsigned c = 0; c < 3u; ++c) k->p1[c] *= scale[c];
+        } else if (k->type == MC_COLLIDER_OBB) { /* p1 is its axis */
+            for (unsigned c = 0; c < 3u; ++c) k->p2[c] *= scale[c];
         }
+        memcpy(k->p0, p0, sizeof p0);
     }
 }
 
@@ -1382,6 +1401,9 @@ static bool sort_parts_and_remap(RecompCostumeAsset *a)
     for (uint32_t i = 0; i < a->chain_count; ++i)
         for (uint32_t r = 0; r < a->chains[i].ref_count; ++r)
             a->chains[i].ref[r].part = remap[a->chains[i].ref[r].part];
+    for (uint32_t i = 0; a->cloth && i < a->cloth->layer_count; ++i)
+        for (uint32_t w = 0; w < a->cloth->layers[i].write_count; ++w)
+            a->cloth->layers[i].writes[w].obj = (uint16_t)remap[a->cloth->layers[i].writes[w].obj];
     free(remap);
     return true;
 }
@@ -1418,6 +1440,8 @@ static void cleanup_partial_asset(RecompCostumeAsset *a)
         for (uint32_t i = 0; i < a->chain_count; ++i) free(a->chains[i].ref);
         free(a->chains);
     }
+    if (a->cloth) mc_free(a->cloth);
+    free(a->cloth);
     memset(a, 0, sizeof *a);
 }
 
@@ -1596,6 +1620,23 @@ bool recomp_suit_refit_compose(const RecompCostumeAsset *body_src,
                 free(kd->ref);
                 kd->ref = NULL;
             }
+        }
+    }
+
+    if (ok && suit_src->cloth) {
+        out->cloth = mc_clone(suit_src->cloth);
+        ok = out->cloth != NULL;
+        for (uint32_t i = 0; ok && i < out->cloth->layer_count; ++i) {
+            McLayer *l = &out->cloth->layers[i];
+            uint32_t kept = 0u;
+            for (uint32_t w = 0; w < l->write_count; ++w) {
+                const uint32_t part = suit_part_map[l->writes[w].obj];
+                if (part == UINT32_MAX || part > UINT16_MAX) continue;
+                l->writes[kept] = l->writes[w];
+                l->writes[kept++].obj = (uint16_t)part;
+            }
+            l->write_count = kept;
+            warp_cloth(l, warp, rest_src, rest_dst);
         }
     }
 

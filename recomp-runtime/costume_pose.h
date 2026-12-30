@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Pure DOAXBV skeleton retargeting, CPU skinning, neck carriage, wrist shift,
-   and breast/skirt/chain simulation. No DOA2U guest RAM, D3D8, or UI deps. */
+   and breast/skirt/chain/cloth simulation. No DOA2U guest RAM, D3D8, or UI deps. */
 #ifndef DOA2U_RECOMP_COSTUME_POSE_H
 #define DOA2U_RECOMP_COSTUME_POSE_H
 
@@ -50,6 +50,9 @@ typedef struct RecompCostumeFighterPose {
     uint32_t skirt_serial;
     const RecompCostumeAsset *skirt_asset;
     uint32_t skirt_count, chain_count;
+    struct McSlot *cloth; /* this fighter's own copy of cloth_asset's */
+    const RecompCostumeAsset *cloth_asset;
+    uint32_t cloth_serial;
     float *normal_scratch;
     size_t normal_scratch_cap;
     RecompCostumeHandMap hand_map[2];
@@ -83,7 +86,7 @@ void recomp_costume_pose_reset(RecompCostumeFighterPose *pose);
 void recomp_costume_pose_free(RecompCostumeFighterPose *pose);
 
 /* Poses asset a from DOA2U's 32-bone palette into CPU-skinned part buffers,
-   stepping soft/skirt/chain physics and updating pose->hand_shift. When
+   stepping soft/skirt/chain/cloth physics and updating pose->hand_shift. When
    hand_morph is non-NULL, live DOA2U hand morph clouds drive DOAXBV's bare
    hand meshes when they match closely enough, falling back to
    hand_fist/hand_flat when absent, collapsed, or poorly matched. */

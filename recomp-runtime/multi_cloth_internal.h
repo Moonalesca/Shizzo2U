@@ -121,6 +121,7 @@ typedef struct McLayer {
 
 typedef struct McSlot {
     uint32_t generation;
+    bool fitted; /* the skirts' colliders match the body worn, so they need no padding */
     uint32_t layer_count;
     uint32_t layer_link_count;
     McLayerLink *layer_links;
@@ -129,6 +130,16 @@ typedef struct McSlot {
 
 extern McSlot mc_slots[RECOMP_MULTI_CLOTH_SLOTS];
 extern bool mc_any_loaded;
+
+/* The solver and its data on plain memory, for any owner of a zeroed McSlot. */
+bool mc_load(McSlot *slot, const uint8_t *data, size_t size);
+McSlot *mc_clone(const McSlot *slot);
+void mc_free(McSlot *slot); /* the slot's contents */
+/* One 60 Hz tick on row-vector bone matrices and their inverses. */
+void mc_step(McSlot *slot, const float bone_fwd[MC_BONE_COUNT][16], const float bone_inv[MC_BONE_COUNT][16],
+    bool force_reset, bool paused);
+/* A written vertex's position and normal through `inverse`; false when they are not finite. */
+bool mc_vertex(const McLayer *layer, const McWrite *write, const float inverse[16], float out[6]);
 
 void mc_clear_slot(unsigned slot);
 bool mc_load_mcl_file(unsigned slot, const char *path);

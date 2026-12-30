@@ -34,12 +34,24 @@ int main(void)
 
     /* A vertical capsule (axis y, centre x 0.05 z 0.08, radius 0.04) round the hanging tassel. */
     shape.collider_count = 1;
-    RecompSuitChainCollider *k = &shape.collider[0];
-    k->bone = 0; k->axis = 1; k->a = 0.05f; k->b = 0.08f; k->radius = 0.04f; k->low = -0.2f; k->high = -0.02f;
+    shape.collider[0] = (RecompSuitSkirtCollider){0, 3, {1.0f, 0.05f, 0.08f, 0.04f, -0.2f, -0.02f}};
     for (unsigned t = 0; t < 60u; ++t) recomp_suit_chain_step(&c, &shape, identity, (const float (*)[16])bones, -1e9f);
     recomp_suit_chain_frames(&c, &shape, identity, frame);
     const float dx = frame[3][12] - 0.05f, dz = frame[3][14] - 0.08f;
     CHECK(sqrtf(dx * dx + dz * dz) > 0.039f);
+
+    /* A capsule along x lists its centre as z, then y: it holds the tassel off in front. */
+    shape.collider[0] = (RecompSuitSkirtCollider){0, 3, {0.0f, 0.08f, -0.12f, 0.04f, -0.2f, 0.2f}};
+    for (unsigned t = 0; t < 60u; ++t) recomp_suit_chain_step(&c, &shape, identity, (const float (*)[16])bones, -1e9f);
+    recomp_suit_chain_frames(&c, &shape, identity, frame);
+    CHECK(hypotf(frame[3][13] + 0.12f, frame[3][14] - 0.08f) > 0.039f);
+
+    /* So does an ellipsoid. */
+    shape.collider[0] = (RecompSuitSkirtCollider){0, 5, {0.05f, -0.12f, 0.08f, 0.05f, 0.05f, 0.04f}};
+    for (unsigned t = 0; t < 60u; ++t) recomp_suit_chain_step(&c, &shape, identity, (const float (*)[16])bones, -1e9f);
+    recomp_suit_chain_frames(&c, &shape, identity, frame);
+    const float ex = (frame[3][12] - 0.05f) / 0.05f, ey = (frame[3][13] + 0.12f) / 0.05f, ez = (frame[3][14] - 0.08f) / 0.04f;
+    CHECK(ex * ex + ey * ey + ez * ez > 0.97f);
 
     if (failures) return 1;
     puts("suit chain: ok");

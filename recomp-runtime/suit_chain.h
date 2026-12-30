@@ -1,6 +1,8 @@
 #ifndef DOA3_RECOMP_SUIT_CHAIN_H
 #define DOA3_RECOMP_SUIT_CHAIN_H
 
+#include "suit_skirt.h"
+
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -15,7 +17,7 @@ extern "C" {
    pendulum: it keeps INERTIA of its direction as its parent moves, picks
    up the parent's acceleration, falls, and is pushed by a rest force that
    fades down the chain; then it is kept at its length and its tip is
-   pushed out of the chain's capsules. Each node then carries a small
+   pushed out of the chain's colliders. Each node then carries a small
    frame (along the chain, rolled about the bone's x axis) and places its
    group of the mesh's vertices at their offsets in it.
 
@@ -26,17 +28,12 @@ extern "C" {
 
 enum { RECOMP_SUIT_CHAIN_NODES = 16, RECOMP_SUIT_CHAIN_COLLIDERS = 8 };
 
-/* A capsule (DOAXBV's chain shape 3) in a bone's frame: its axis (0 x,
-   1 y, 2 z), its centre across the axis (axis 0: z then y; axis 1: x then
-   z; axis 2: x then y), radius, and extent along the axis. */
-typedef struct RecompSuitChainCollider { uint32_t bone, axis; float a, b, radius, low, high; } RecompSuitChainCollider;
-
 typedef struct RecompSuitChainShape {
     uint32_t bone, nodes;
     float length, gravity, inertia, damping, decay, follow;
     float root[3], force[3]; /* bone frame */
     uint32_t collider_count;
-    RecompSuitChainCollider collider[RECOMP_SUIT_CHAIN_COLLIDERS];
+    RecompSuitSkirtCollider collider[RECOMP_SUIT_CHAIN_COLLIDERS];
 } RecompSuitChainShape;
 
 /* A mesh vertex a node places: at `point` in the node's frame. */

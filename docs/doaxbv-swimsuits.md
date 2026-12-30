@@ -64,9 +64,9 @@ line; "not usable" or "unset" there means the disc was not found.
 Choose or drop your DOAX2 `.iso` on **Game** > **Import Disc** in the launcher.
 In the game, **PC SETTINGS** > **Gameplay** > **Costumes & Christie** adds it at
 the next start. The import takes a minute or two and writes
-`private/doax2-suits.pack` (about 220 MB) and `private/doax2-accessories.pack`
+`private/doax2-suits.pack` (about 270 MB) and `private/doax2-accessories.pack`
 (about 90 MB); the game no longer needs the disc after that. An import from
-before accessories runs again by itself while its disc is still there. From a terminal:
+before accessories or moving skirts runs again by itself while its disc is still there. From a terminal:
 
 ```
 python tools/import_doax2_swimsuits.py <DOAX2 ISO or folder>
@@ -261,6 +261,14 @@ are refitted onto the other fighters' bodies at load time via `suit_refit.c`.
 `tools/costume_doax2.py` turns a body and a suit into the same `DXC1` image, and
 the pack holds those images whole, storing shared pieces once.
 
+`tools/costume_doax2_physics.py` adds what moves on a DOAX2 suit. Ribbons and
+skirts are DOAXBV's chain and skirt records, big-endian and a little rearranged,
+and the freest pieces are DOA4 `MULTI_CLOTH` meshes. The suit's draw list leaves
+out what a chain or skirt moves, so the converter draws those meshes too.
+`costume_pose.c` steps the cloth with the solver DOA4 costumes use
+(`multi_cloth_solve.c`), on a copy for each fighter that never touches the game's
+memory, and `suit_refit.c` moves its rest shape and colliders to the body worn.
+
 A DOAX2 accessory is a rigid mesh on one bone with a placement for each girl.
 The converter moves head pieces from DOAX2's head to DOA2U's by their eyes, and
 makes hats a tenth larger to clear DOA2U's thicker hair. `costume_accessory.c`
@@ -292,8 +300,10 @@ from.
   draw rigid pieces at their nodes keep their rest shape.
 - Past about 30 degrees the neck can crease slightly at the throat.
 - Cloth highlights are a little strong under some stages' lights.
-- DOAX2 suits keep their rest shape: no moving ribbons, skirts or chest. Their
-  normal and highlight maps are not used.
+- DOAX2 suits do not move the chest, and their normal and highlight maps are not
+  used. Cords tied between two points (DL-L, VS-A, VS-B) and one loose piece
+  (ON-M) are not drawn, and ribbons on the head (CS-A, ON-M) go with DOAX2's
+  head, which DOA2U's own replaces.
 - Loose bangles do not swing, and long bangs or ribbons can still show through a
   hat.
 

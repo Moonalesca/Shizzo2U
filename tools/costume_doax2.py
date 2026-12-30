@@ -9,6 +9,7 @@ import struct
 
 import costume_doa4_x360 as x360
 from costume_doa4_x360 import Chunk, Xpr2, buffers, decls, u32s
+import costume_doax2_physics as physics
 from costume_format import np, require_numpy
 
 # Archive code -> (name in costume_menu.c, body shape, head up, head forward in cm).
@@ -230,9 +231,10 @@ MAX_MODEL_INDICES = 1 << 20
 class Model:
     """One body shape's textures and DXC1 parts from an XPR2 and its CAT."""
 
-    def __init__(self, xpr, draw_list, skeleton, *, cloth, first_texture=0, hands=None, rest=None):
+    def __init__(self, xpr, draw_list, skeleton, *, cloth, first_texture=0, first_part=0, hands=None, rest=None):
         require_numpy()
-        self.xpr, self.cloth, self.first_texture = xpr, cloth, first_texture
+        self.xpr, self.cloth, self.first_texture, self.first_part = xpr, cloth, first_texture, first_part
+        self.physics = b""
         self.textures, self.parts, self.slots = [], [], {}
         self.covered_bones = set()
         self.total_indices = 0
@@ -241,8 +243,12 @@ class Model:
         self.geometry, self.info = chunks["MdlGeo"], chunks["MdlInfo"]
         self.vertex_buffers, self.index_buffers = buffers(xpr, b"VBUF"), buffers(xpr, b"IBUF")
         self.rest, self.skeleton = rest_positions(xpr) if rest is None else rest, skeleton
+        # For costume_doa4_cloth.py: objects' bones and vertices as the disc has them, and
+        # {object: {disc vertex: [(part, its vertex)]}} once the parts have dropped repeats.
+        self.name, self.sources, self.base = "suit", [xpr], 1 << 16
+        self.bone, self.vertices, self.placed = {}, {}, {}
         for bone, obj, _mark in draw_list:
-            self._object(BONES[bone], obj)
+            self.add_object(BONES[bone], obj)
 
     def _bone(self, node):
         """The bone at a palette node: joints share their bone's rest position."""
@@ -259,7 +265,7 @@ class Model:
             self.textures.append(struct.pack("<9I", fmt, width, height, 1, TEXTURE_BITS[fmt], 0, 0, len(data), 0) + data)
         return self.slots[number]
 
-    def _object(self, own_bone, obj):
+    def add_object(self, own_bone, obj):
         d = self.xpr.d
         geometry = Chunk(d, self.geometry.offs[obj])
         info = self.info.offs[obj]
@@ -281,6 +287,9 @@ class Model:
             worlds += struct.pack("<I", UPPER_ARMS.get(bone, bone)) + offset.astype("<f4").tobytes()
         sources = decls(d, geometry)
         before_parts = len(self.parts)
+        starts = np.cumsum([0] + [entry[2] for entry in sources])
+        self.bone[obj], self.placed[obj] = own_bone, {}
+        self.vertices[obj] = np.zeros((starts[-1], 3), np.float32)
         for material in geometry.offs:
             _, _, source, _, first, length, stages, stage_at, colors_at = u32s(d, material, 9)
             index_buffer, _, vertex_count, vertex_buffer, stride, elements = sources[source]
@@ -306,6 +315,7 @@ class Model:
             if indices.max() >= vertex_count:
                 raise ValueError(f"DOAX2 object {obj} indexes past its vertices")
             rows = _vertices(self.xpr, address, vertex_count, stride, elements, bones, rigid)
+            self.vertices[obj][starts[source]:starts[source + 1]] = rows[:, :3]
             width = rows.shape[1]
             if obj in self.hands:
                 vertices, fist, flat = self.hands[obj]
@@ -316,6 +326,8 @@ class Model:
             used, indices = np.unique(indices, return_inverse=True)
             rows, welded = np.unique(rows[used], axis=0, return_inverse=True)
             indices = welded.ravel()[indices]
+            for vertex, kept in zip((used + starts[source]).tolist(), welded.ravel().tolist()):
+                self.placed[obj].setdefault(vertex, []).append((self.first_part + len(self.parts), kept))
             if obj in self.hands:
                 self.hand_offsets.append(struct.pack("<3I", len(self.parts), own_bone, len(rows))
                                          + rows[:, width:width + 3].astype("<f4").tobytes()
@@ -359,22 +371,24 @@ def heel_feet(code, xpr_bytes, cat, first_texture):
                  first_texture=first_texture)
 
 
-def suit(xpr_bytes, cat, shape, skeleton, first_texture):
+def suit(xpr_bytes, cat, shape, skeleton, first_texture, first_part):
     """Model of a suit's meshes for one body shape, or None when it has none.
 
     A suit that covers neither chest nor hips is refused: the body is never drawn bare."""
     draw_list = draw_lists(cat).get(shape)
     if draw_list is None:
         return None
-    model = Model(Xpr(xpr_bytes), draw_list, skeleton, cloth=True, first_texture=first_texture)
+    model = Model(Xpr(xpr_bytes), draw_list, skeleton, cloth=True, first_texture=first_texture,
+                  first_part=first_part)
     if not {0, 2} <= model.covered_bones or not model.parts:
         raise ValueError("DOAX2 suit has no chest or hip piece")
+    model.physics = physics.sections(cat, shape, model)
     return model
 
 
 def header(skeleton, texture_count, part_count):
     """DXC1's magic, counts and skeleton."""
-    out = struct.pack("<4s4I", b"DXC1", 7, len(RELATIVE), texture_count, part_count)
+    out = struct.pack("<4s4I", b"DXC1", 10, len(RELATIVE), texture_count, part_count)
     for bone, parent in RELATIVE:
         matrix = np.eye(4, dtype=np.float32)
         matrix[3, :3] = skeleton[bone] - skeleton[parent]
@@ -387,13 +401,13 @@ def header(skeleton, texture_count, part_count):
 
 def image_chunks(body_model, suit_model, skeleton):
     """A DXC1 image as chunks, so a pack stores the body and textures the suits share once."""
-    if suit_model.first_texture != len(body_model.textures):
-        raise ValueError("DOAX2 suit texture base does not match its body's texture count")
+    if (suit_model.first_texture, suit_model.first_part) != (len(body_model.textures), len(body_model.parts)):
+        raise ValueError("DOAX2 suit does not follow its body's textures and parts")
     textures = body_model.textures + suit_model.textures
     parts = body_model.parts + suit_model.parts
-    # No joints, then the hand parts, then two unfitted legs and no leg parts.
+    # No joints, then the hand parts, two unfitted legs and no leg parts, and what moves on the suit.
     hands = struct.pack("<2I", 0, len(body_model.hand_offsets)) + b"".join(body_model.hand_offsets)
-    return [header(skeleton, len(textures), len(parts)), *textures, *parts, hands + bytes(2 * 68 + 4)]
+    return [header(skeleton, len(textures), len(parts)), *textures, *parts, hands + bytes(2 * 68 + 4), suit_model.physics]
 
 
 def accessory_lists(cat, kind):
@@ -463,7 +477,7 @@ def accessory(xpr_bytes, cat, kind, feet):
             models[objects] = model, []
             for obj in objects:
                 first = len(model.parts)
-                model._object(HEAD, obj)
+                model.add_object(HEAD, obj)
                 models[objects][1].append(model.parts[first:])
         model, meshes = models[objects]
         if not model.parts:
