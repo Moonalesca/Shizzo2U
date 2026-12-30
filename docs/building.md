@@ -145,11 +145,14 @@ Debian 13 the same packages are:
 
 ```bash
 sudo apt install build-essential clang cmake ninja-build git python3-venv \
-    libshaderc1 libvulkan1 mesa-vulkan-drivers \
+    libarchive-tools libshaderc1 libvulkan1 mesa-vulkan-drivers \
     libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxss-dev \
     libxkbcommon-dev libwayland-dev libegl-dev libasound2-dev libpulse-dev \
     libpipewire-0.3-dev libudev-dev libdbus-1-dev libxtst-dev
 ```
+
+`libarchive-tools` provides `bsdtar`, which unpacks Gultigargar's costume pack;
+without it the build skips that pack.
 
 When no `extract-xiso` is on `PATH`, the build downloads upstream's pinned
 Linux release into `private/` and checks its SHA-256. That binary needs
@@ -228,7 +231,8 @@ or `RECOMP_UPDATE_CHECK=0` turns that off.
 
 For a source checkout, pull into the same clone and rebuild with `--update`;
 the build reuses the disc in `private/play-disc`, keeps Capstone pinned,
-imports any missing DOA3 Booster Pack costumes, and leaves your saves there.
+imports any missing DOA3 Booster Pack costumes and mod costume packs, and
+leaves your saves there.
 Check out the latest release tag (e.g. `git checkout v0.8.1`) if you want a
 clone to match release players in online matchmaking:
 

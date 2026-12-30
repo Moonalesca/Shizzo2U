@@ -721,6 +721,15 @@ Booster Pack costumes and DOA4 do not have. Hayate's are on Ein. Bass's blue
 one is too large to import. Add `--include-duplicates` for Kasumi's DOA3
 versions of outfits DOA2U already has.
 
+Setup also downloads two DOA3 mod costume packs from their authors (about
+220 MB): 73 costumes by Gultigargar in `mods/doa3-gultigargar` and 26 by usagiZ
+in `mods/doa3-usagiz`. It leaves out costumes DOA2U or the other imports already
+have and ones that do not convert. A pack that fails to download is skipped and
+tried again on the next build. To leave a pack out, rename its folder to start
+with `_`; a deleted folder is downloaded again. The packs fill 18 of Kasumi's 48
+extra slots. Online, a player without them is told to add DOA3 costumes, but a
+DOA3 disc does not have these.
+
 The DOA1U import adds the 35 costumes DOA2U has no version of, in
 `mods/doa1u-costumes`. Setup runs it once, unless a mod folder, active or
 turned off, already has them; an active folder left empty is retried. After an
