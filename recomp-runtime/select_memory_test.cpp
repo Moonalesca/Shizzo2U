@@ -1714,6 +1714,34 @@ bool test_browser_filters()
     failMask = 0u;
     brokenLater = failIndex = -1;
 
+    /* The suit Back returns to can fail while another group's is worn, or none. */
+    suitOrigins[2] = 1;
+    costume_select::reset();
+    openList(19);
+    stepList(0x100); /* accept, so the row keeps to this suit's group */
+    stepList(0x400);
+    const int left = chosen[1];
+    for (int i = 0; i < 8 && chosen[1] != 2; ++i) stepList(RT);
+    brokenLater = failIndex = left;
+    const auto kept = stepList(0x200).suits[1];
+    check(kept.active && !kept.browsing && chosen[1] == 2 && std::strstr(kept.title, "Bravo") != nullptr,
+        "Back names the worn suit from another group");
+    brokenLater = failIndex = -1;
+    stubOutfitEntryCount = 1u;
+    recomp_select_memory_install(nullptr, false);
+#ifndef RECOMP_EXTRA_COSTUMES_HAS_SOURCE_METADATA
+    costume_select::setOutfitProvider(&provider);
+#endif
+    openList(19);
+    const int before = chosen[1];
+    for (int i = 0; i < 8 && chosen[1] >= 0; ++i) stepList(RT);
+    brokenLater = failIndex = before;
+    const auto stock = stepList(0x200).suits[1];
+    check(before >= 0 && !stock.active && !stock.browsing && chosen[1] == -1, "Back to a failed suit from stock stays on stock");
+    brokenLater = failIndex = -1;
+    stubOutfitEntryCount = 0u;
+    costume_select::setOutfitProvider(nullptr);
+
     nextPickSlot = 0xffffffffu;
     hasDisc = false;
     return failures == 0;

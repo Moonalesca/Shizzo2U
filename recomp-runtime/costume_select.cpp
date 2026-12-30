@@ -735,13 +735,15 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
                 p.suitIndex = p.beforeBrowseSuit;
                 p.activeItem = findSuitItem(p, p.suitIndex);
             }
-            if (!p.hasSuits) { // no DOAXBV row to go back to
+            if (p.suitIndex < 0) { // stock: no DOAXBV row to go back to
                 leave(slot);
                 return true;
             }
             p.browsing = p.peeking = false;
             p.search.clear();
             p.filter = p.beforeBrowseFilter;
+            // A suit kept in place of a failed one can be outside that scope.
+            if (!matchesItem(p, p.items[p.activeItem])) p.filter = Filter::All;
             filter(p);
             return true;
         }
