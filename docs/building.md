@@ -47,6 +47,13 @@ which compiles the boot shaders for every resolution, MSAA count and frame
 generation choice without opening a window or a GPU device, so the first
 launch after a build or update compiles nothing during play. A failed pass
 only warns; the game then compiles those shaders at boot as before.
+The SDL_GPU presenter also keeps a small `.pipeline` record there for each
+graphics pipeline a game draw needed, except those whose vertex program is not
+one of the boot shaders. The next start with the same backend, resolution, MSAA
+and depth format builds the recorded ones in the background at boot, so fewer
+first draws stall. A draw still waits for a pipeline that is being built then,
+and builds one itself that the background pass has not reached or that has no
+record.
 `RECOMP_SHADER_CACHE` names a different folder.
 
 ## Build from the launcher

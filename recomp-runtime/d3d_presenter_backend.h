@@ -71,6 +71,9 @@ void d3d_backend_replay_draw(
    whose geometry did not fit SDL_GPU's packet geometry, draws that took the
    previous draw's resolution (SDL_GPU) and draws that took cached constants. */
 void d3d_backend_replay_counts(uint64_t counts[5]);
+/* For tests, SDL_GPU only: after the boot precompile, pipelines draws have used,
+   and those built from an earlier run's records that no draw has taken yet. */
+void d3d_backend_pipeline_counts(RecompD3dPresenter *presenter, unsigned &drawn, unsigned &waiting);
 /* Sends the frame's recorded GPU work before the presenter holds a PRESENT. */
 void d3d_backend_flush(RecompD3dPresenter *presenter);
 /* Ends a frame without a flip: sends its other work (offscreen draws, copies,
