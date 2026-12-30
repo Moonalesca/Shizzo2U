@@ -391,6 +391,24 @@ static void launch_new_image(void)
     recomp_stop(2, "xapi:launch-new-image:%s", name);
 }
 
+/* CRI's middleware thread runs this once per vblank, and each run asks the disc
+   for at most one block, so a load took a frame per block however fast the disc.
+   Offline, run it again while blocks arrive. The thread sleeps in each read, so
+   the other guest threads, audio refills included, run as before. On the frame
+   clock the count would follow host timing, so netplay keeps one per frame. */
+static void stream_middleware_tick(void)
+{
+    enum { MAX_TICKS = 32 }; /* leaves the thread for the vblank even with a cached disc */
+    extern void sub_002FD990(void);
+    const uint32_t entry = recomp_runtime.registers.esp;
+    for (unsigned i = 0u; i < MAX_TICKS; ++i) {
+        const unsigned reads = recomp_kernel_file_reads();
+        recomp_runtime.registers.esp = entry;
+        sub_002FD990();
+        if (recomp_xapi_frame_clock_enabled() || recomp_kernel_file_reads() == reads) break;
+    }
+}
+
 static void file_queue_start_read(void)
 {
     recomp_extra_costumes_start_read_with_fallback(recomp_christie_lookup_manual(0x000d6f60u));
@@ -413,8 +431,7 @@ static void fighter_physics_init_dispatch(void)
 static void fighter_render_task_dispatch(void)
 {
     /* Always chain live_fight's 0x8000 hidden-frame skip-draw wrapper into
-       multi_cloth so hidden rollback reruns skip GPU draw while still stepping
-       deterministic cloth physics identically to visible frames. */
+       multi_cloth, which steps the host-side cloth on the frames that draw it. */
     recomp_multi_cloth_render_task_with_base(recomp_live_fight_lookup(0x0005a740u));
 }
 
@@ -458,6 +475,7 @@ RecompFunction recomp_lookup_manual(uint32_t guest_address)
     if (recomp_skip_intro && guest_address == 0x000d9300u) return skip_startup_logo;
     if (recomp_skip_intro && guest_address == 0x00069180u) return movie_scene_tick;
     if (guest_address == 0x002bab9du) return launch_new_image;
+    if (guest_address == 0x002fd990u) return stream_middleware_tick;
     if (guest_address == 0x002a6bd0u) return voice_is_talking;
     if (guest_address == 0x002a8760u) return lobby_voice_icon;
     if (guest_address == 0x002d6250u) return voice_codec_cpu_check;

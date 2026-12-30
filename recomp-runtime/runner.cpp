@@ -1058,10 +1058,9 @@ int main(int argc, char **argv)
         return 1;
     }
     xbe = &parsed;
-    std::uint8_t *memory = recomp_guest_ram_allocate(RECOMP_XBOX_RAM_SIZE, &guestRamWriteWatch);
-    guestRam = memory;
-    if (memory == nullptr) {
-        std::cerr << "recomp runner: guest RAM allocation failed\n";
+    guestRam = recomp_guest_window_allocate(RECOMP_XBOX_RAM_SIZE + XBOX_STAGE_SCRATCH_SIZE, &guestRamWriteWatch);
+    if (guestRam == nullptr) {
+        std::cerr << "recomp runner: guest RAM allocation at 0x" << std::hex << XBOX_RAM_HOST_BASE << " failed\n";
         return 1;
     }
     if (!loadImage()) return 1;
@@ -1090,10 +1089,9 @@ static void bootGuest()
         std::cerr << "recomp runner: save recovery failed; guest not started\n";
         std::exit(2);
     }
-    alignas(4096) static uint8_t stageScratch[XBOX_STAGE_SCRATCH_SIZE];
     static RecompMemoryRegion regions[2];
     regions[0] = {0u, RECOMP_XBOX_RAM_SIZE, guestRam};
-    regions[1] = {XBOX_STAGE_SCRATCH_BASE, sizeof stageScratch, stageScratch};
+    regions[1] = {XBOX_STAGE_SCRATCH_BASE, XBOX_STAGE_SCRATCH_SIZE, guestRam + XBOX_STAGE_SCRATCH_BASE};
     recomp_runtime_init(regions, 2u, nullptr, 0u, nullptr, 0u);
     recomp_runtime_set_lookup(recomp_program_lookup);
     if (!recomp_netplay_session_read_env()) {
@@ -1112,9 +1110,8 @@ static void bootGuest()
     recomp_xapi_frame_clock_reset(); // a boot starts guest time at zero
     if (recomp_synctest_enabled() || rollbackEnabled) {
         frameClockWanted = recomp_xapi_frame_clock_wanted();
-        // Page snapshots cover the game's 64 MB. The big_xpr module restores
-        // displaced models above it from copies shared by saved frames.
-        recomp_synctest_set_guest_ram(guestRam, XBOX_MOD_RAM_BASE, guestRamWriteWatch);
+        // Page snapshots cover the game's 64 MB, and the memory above it as far as big_xpr has placed models.
+        recomp_synctest_set_guest_ram(guestRam, RECOMP_XBOX_RAM_SIZE, guestRamWriteWatch);
         recomp_synctest_install_default_modules();
         if (!rollbackEnabled) {
             recomp_synctest_set_extra_state(sizeof inputPulses, saveInputPulses, restoreInputPulses);
