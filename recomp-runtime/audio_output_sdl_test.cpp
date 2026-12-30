@@ -24,12 +24,21 @@ extern "C" uint64_t recomp_audio_output_test_voice_bytes(uint32_t slot);
 extern "C" void recomp_audio_output_test_retry_now(void);
 extern "C" void recomp_audio_output_test_set_reverb_postmix_detached(int detached);
 extern "C" void recomp_audio_output_test_reverb_postmix(int channels, int freq, float *buffer, int bytes);
+extern "C" void recomp_audio_output_test_set_dump_postmix_detached(int detached);
+extern "C" void recomp_audio_output_test_fail_dump_read(int fail);
+extern "C" int recomp_audio_output_test_dump_converter_failed(void);
+extern "C" int recomp_audio_output_test_dump_converter_queued(void);
 extern "C" void recomp_audio_output_test_reattach_capture(int channels, int freq);
 extern "C" void recomp_audio_output_test_dump_postmix(int channels, int freq, float *buffer, int bytes);
 
 struct ReverbProbeGuard {
     ReverbProbeGuard() { recomp_audio_output_test_set_reverb_postmix_detached(1); }
     ~ReverbProbeGuard() { recomp_audio_output_test_set_reverb_postmix_detached(0); }
+};
+
+struct DumpProbeGuard {
+    DumpProbeGuard() { recomp_audio_output_test_set_dump_postmix_detached(1); }
+    ~DumpProbeGuard() { recomp_audio_output_test_set_dump_postmix_detached(0); }
 };
 
 static void check_fail(const char *expr, const char *file, int line)
@@ -398,7 +407,9 @@ int main()
     CHECK(!recomp_audio_output_ready());
 
     // Reopening capture on a different device format converts incoming blocks
-    // to the original WAV format instead of silently dropping them.
+    // to the original WAV format, flushes them in order when the original
+    // format returns without reattaching, and stops feeding a failed converter
+    // until it is replaced.
     recomp_audio_output_test_reset();
     char reopen_capture[] = "/tmp/recomp_reopen_capture_XXXXXX";
     const int reopen_fd = mkstemp(reopen_capture);
@@ -408,14 +419,45 @@ int main()
     setenv("RECOMP_AUDIO_CAPTURE", reopen_capture, 1);
     recomp_audio_output_initialize();
     CHECK(recomp_audio_output_enabled() != 0);
-    recomp_audio_output_test_reattach_capture(6, 44100);
-    std::vector<float> reopened_block(441 * 6, 0.0f);
-    for (size_t f = 0; f < 441; ++f) {
-        reopened_block[f * 6 + 0] = 0.5f;
-        reopened_block[f * 6 + 1] = 0.5f;
+    {
+        DumpProbeGuard dump_probe;
+        recomp_audio_output_test_reattach_capture(6, 44100);
+        std::vector<float> reopened_block(441 * 6, 0.0f);
+        for (size_t f = 0; f < 441; ++f) {
+            reopened_block[f * 6 + 0] = 0.5f;
+            reopened_block[f * 6 + 1] = 0.5f;
+        }
+        recomp_audio_output_test_dump_postmix(6, 44100, reopened_block.data(),
+            static_cast<int>(reopened_block.size() * sizeof(float)));
+        // Original format returns on the live callback without reattaching:
+        // pending converted frames flush first, then direct copy resumes.
+        std::vector<float> direct_block(240 * 2, -0.5f);
+        recomp_audio_output_test_dump_postmix(2, 48000, direct_block.data(),
+            static_cast<int>(direct_block.size() * sizeof(float)));
+        // A converter read failure stops feeding the failed converter until
+        // it is replaced, and reports the error once outside the callback.
+        recomp_audio_output_test_fail_dump_read(1);
+        recomp_audio_output_test_dump_postmix(6, 44100, reopened_block.data(),
+            static_cast<int>(reopened_block.size() * sizeof(float)));
+        recomp_audio_output_test_fail_dump_read(0);
+        CHECK(recomp_audio_output_test_dump_converter_failed() != 0);
+        CHECK(recomp_audio_output_test_dump_converter_queued() == 0);
+        recomp_audio_output_test_dump_postmix(6, 44100, reopened_block.data(),
+            static_cast<int>(reopened_block.size() * sizeof(float)));
+        CHECK(recomp_audio_output_test_dump_converter_failed() != 0);
+        CHECK(recomp_audio_output_test_dump_converter_queued() == 0);
+        recomp_audio_output_initialize();  // reports conversion error once on owner thread
+        recomp_audio_output_test_reattach_capture(6, 44100);  // replaces converter and clears failure
+        CHECK(recomp_audio_output_test_dump_converter_failed() == 0);
+        std::vector<float> recovered_block(441 * 6, 0.0f);
+        for (size_t f = 0; f < 441; ++f) {
+            recovered_block[f * 6 + 0] = 0.75f;
+            recovered_block[f * 6 + 1] = 0.75f;
+        }
+        recomp_audio_output_test_dump_postmix(6, 44100, recovered_block.data(),
+            static_cast<int>(recovered_block.size() * sizeof(float)));
+        CHECK(recomp_audio_output_test_dump_converter_failed() == 0);
     }
-    recomp_audio_output_test_dump_postmix(6, 44100, reopened_block.data(),
-        static_cast<int>(reopened_block.size() * sizeof(float)));
     recomp_audio_output_shutdown();
     unsetenv("RECOMP_AUDIO_CAPTURE");
     FILE *reopen_wav = std::fopen(reopen_capture, "rb");
@@ -428,13 +470,30 @@ int main()
     CHECK(reopen_channels == 2 && reopen_rate == 48000);
     std::fseek(reopen_wav, 44, SEEK_SET);
     float converted_frame[2];
-    int nonzero_converted = 0;
+    int first_converted = 0, direct_after_converted = 0, recovered_after_direct = 0;
+    int stage = 0;
     while (std::fread(converted_frame, sizeof converted_frame, 1, reopen_wav) == 1) {
-        if (converted_frame[0] > 0.1f && converted_frame[1] > 0.1f) ++nonzero_converted;
+        if (stage == 0) {
+            if (converted_frame[0] > 0.1f && converted_frame[1] > 0.1f) ++first_converted;
+            else if (first_converted > 200 && converted_frame[0] < -0.4f && converted_frame[1] < -0.4f) {
+                stage = 1;
+                ++direct_after_converted;
+            }
+        } else if (stage == 1) {
+            if (converted_frame[0] < -0.4f && converted_frame[1] < -0.4f) ++direct_after_converted;
+            else if (direct_after_converted >= 200 && converted_frame[0] > 0.2f && converted_frame[1] > 0.2f) {
+                stage = 2;
+                ++recovered_after_direct;
+            }
+        } else if (converted_frame[0] > 0.2f && converted_frame[1] > 0.2f) {
+            ++recovered_after_direct;
+        }
     }
     std::fclose(reopen_wav);
     unlink(reopen_capture);
-    CHECK(nonzero_converted > 200);
+    CHECK(first_converted > 200);
+    CHECK(direct_after_converted == 240);
+    CHECK(recovered_after_direct > 200);
 
     // Reset attempted flag for muted lifecycle test
     recomp_audio_output_test_reset();
