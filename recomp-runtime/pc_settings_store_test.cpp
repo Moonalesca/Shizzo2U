@@ -62,7 +62,7 @@ int main()
         c[RECOMP_PC_REMEMBER_PICKS] == 0u && c[RECOMP_PC_KEYBOARD_PORT] == 0u &&
         c[RECOMP_PC_FPS] == 0u && c[RECOMP_PC_VOICE_CHAT] == 0u && c[RECOMP_PC_TEXT_CHAT] == 0u &&
         c[RECOMP_PC_SPARRING_DUMMY] == 0u && c[RECOMP_PC_STAGE_SELECT] == 0u &&
-        c[RECOMP_PC_VERSUS_CPU] == 0u);
+        c[RECOMP_PC_VERSUS_CPU] == 0u && c[RECOMP_PC_DUMMY_PLAYBACK] == 0u);
 
     // A launcher's file, with keys the page does not own.
     write(path, "{\"height\":2160,\"msaa\":32,\"smaa\":false,\"sharpen\":\"medium\",\"lighting\":\"per-pixel\",\"widescreen\":true,\"screen\":\"2560:1080\","
@@ -148,6 +148,10 @@ int main()
     expect("fullscreen read", recomp_pc_settings_read(path, store, again) && again[RECOMP_PC_DISPLAY_MODE] == 2u);
     write(path, "{\"displayMode\":\"bogus\"}");
     expect("unknown display mode", recomp_pc_settings_read(path, store, again) && again[RECOMP_PC_DISPLAY_MODE] == 1u);
+    // What a launcher saves for DOA1U, which doa1u_runner.cpp applies.
+    write(path, "{\"game\":\"doa1u\",\"displayMode\":\"windowed\",\"voiceChat\":\"on\",\"textChat\":\"float\"}");
+    expect("doa1u launcher choices", recomp_pc_settings_read(path, store, again) &&
+        again[RECOMP_PC_DISPLAY_MODE] == 0u && again[RECOMP_PC_VOICE_CHAT] == 1u && again[RECOMP_PC_TEXT_CHAT] == 2u);
     // Netplay Stats is a boolean beside the other flags and off unless saved on.
     write(path, "{\"netplayStats\":true}");
     expect("netplay stats read", recomp_pc_settings_read(path, store, again) && again[RECOMP_PC_NETPLAY_STATS] == 1u);
@@ -232,6 +236,14 @@ int main()
     recomp_pc_settings_write(path, store, again);
     expect("sparring dummy saved", read(path).find("\"sparringDummy2P\":false") != std::string::npos);
     expect("sparring dummy read", recomp_pc_settings_read(path, store, again) && again[RECOMP_PC_SPARRING_DUMMY] == 0u);
+
+    // Dummy Playback is Once unless the file asks for the loop, and it round trips.
+    write(path, "{\"dummyPlaybackLoop\":true}");
+    expect("dummy playback loop read", recomp_pc_settings_read(path, store, again) && again[RECOMP_PC_DUMMY_PLAYBACK] == 1u);
+    again[RECOMP_PC_DUMMY_PLAYBACK] = 0u;
+    recomp_pc_settings_write(path, store, again);
+    expect("dummy playback saved", read(path).find("\"dummyPlaybackLoop\":false") != std::string::npos);
+    expect("dummy playback read", recomp_pc_settings_read(path, store, again) && again[RECOMP_PC_DUMMY_PLAYBACK] == 0u);
 
     // Stage Select is Wide Hero unless the file asks for the game's own, and it round trips.
     write(path, "{\"classicStageSelect\":true}");

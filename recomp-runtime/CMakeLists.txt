@@ -440,7 +440,9 @@ if(WIN32 OR SDL3_FOUND)
     # header for crisp native-resolution HUD typography across all platforms.
     set(_roboto_ttf "${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf")
     set(_roboto_hdr "${CMAKE_CURRENT_BINARY_DIR}/overlay_roboto_font.h")
+    set(_recomp_has_roboto_font FALSE)
     if(EXISTS "${_roboto_ttf}")
+        set(_recomp_has_roboto_font TRUE)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_roboto_ttf}")
         set(_roboto_regen FALSE)
         if(NOT EXISTS "${_roboto_hdr}" OR "${_roboto_ttf}" IS_NEWER_THAN "${_roboto_hdr}")
@@ -638,6 +640,8 @@ add_executable(recomp_christie_test
 add_test(NAME recomp-runtime-christie COMMAND recomp_christie_test)
 add_executable(recomp_sparring_dummy_test sparring_dummy.c sparring_dummy_test.c)
 add_test(NAME recomp-runtime-sparring-dummy COMMAND recomp_sparring_dummy_test)
+add_executable(recomp_sparring_record_test sparring_record.c sparring_dummy.c overlay_hud.c sparring_record_test.c)
+add_test(NAME recomp-runtime-sparring-record COMMAND recomp_sparring_record_test)
 add_executable(recomp_pc_settings_test pc_settings.c pc_settings_text.c button_config.c rebind_art.c controller_names.c runner_assets.c d3d_texture_model.c
     pc_settings_test.c)
 add_test(NAME recomp-runtime-pc-settings COMMAND recomp_pc_settings_test)
@@ -993,6 +997,9 @@ add_test(NAME recomp-runtime-live-client COMMAND recomp_live_client_test
 # player index and the fight hooks, over fake guest pages. netplay_session.cpp
 # and the game's own bodies are stubbed inside the test.
 add_executable(recomp_live_fight_test live_fight_rules.c live_fight.c game_state.c game_rollback_config.c guest_snapshot.c live_fight_test.c)
+if(NOT MSVC)
+    target_link_libraries(recomp_live_fight_test PRIVATE m)
+endif()
 add_test(NAME recomp-runtime-live-fight COMMAND recomp_live_fight_test)
 
 add_executable(recomp_doa1u_live_fight_test live_fight_rules.c doa1u_live_fight.c game_state.c
@@ -1048,6 +1055,11 @@ add_test(NAME recomp-runtime-unpaced COMMAND "${CMAKE_COMMAND}" -E env
     RECOMP_UNPACED=1 "$<TARGET_FILE:recomp_d3d_vblank_test>")
 add_executable(recomp_d3d_capture_test d3d_presenter_capture_test.cpp d3d_presenter_capture.cpp)
 add_test(NAME recomp-runtime-d3d-capture COMMAND recomp_d3d_capture_test)
+add_executable(recomp_d3d_window_events_test d3d_window_events_test.cpp)
+if(WIN32)
+    target_link_libraries(recomp_d3d_window_events_test PRIVATE user32)
+endif()
+add_test(NAME recomp-runtime-d3d-window-events COMMAND recomp_d3d_window_events_test)
 add_executable(recomp_d3d_capture_line_batch_test d3d_capture_line_batch_test.cpp d3d_presenter_capture.cpp)
 add_test(NAME recomp-runtime-d3d-capture-line-batch COMMAND recomp_d3d_capture_line_batch_test)
 add_executable(recomp_d3d_interp_test d3d_interp_test.cpp d3d_interp.cpp d3d_interp_math.cpp
@@ -1063,12 +1075,15 @@ set(RECOMP_PRESENTER_SHARED d3d_draw_shader.cpp d3d_vertex_program.cpp d3d_draw_
     d3d_texture_model.c d3d_vblank.cpp d3d_shader_cache.cpp d3d_interp.cpp d3d_interp_math.cpp
     d3d_interp_pacing.cpp d3d_interp_runner.cpp)
 # Both presenters draw the runtime's overlays, chat and save screenshots.
-add_library(recomp_live_chat STATIC live_chat.c netplay_names.c)
+add_library(recomp_live_chat STATIC live_chat.c host_notice.c netplay_names.c)
 target_include_directories(recomp_live_chat PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(recomp_live_chat PUBLIC recomp_keyboard)
 add_executable(recomp_live_chat_test live_chat_test.c)
 target_link_libraries(recomp_live_chat_test PRIVATE recomp_live_chat)
 add_test(NAME recomp-runtime-live-chat COMMAND recomp_live_chat_test)
+add_executable(recomp_host_notice_test host_notice_test.c)
+target_link_libraries(recomp_host_notice_test PRIVATE recomp_live_chat)
+add_test(NAME recomp-runtime-host-notice COMMAND recomp_host_notice_test)
 set(RECOMP_PRESENTER_SHARED ${RECOMP_PRESENTER_SHARED} overlay_imgui_panel.cpp
     overlay_hud_draw.cpp overlay_hud_frame_data.cpp overlay_hud_netplay.cpp
     overlay_stage_select.c overlay_stage_select_draw.cpp
@@ -1191,9 +1206,21 @@ if(WIN32)
     set_tests_properties(recomp-runtime-d3d-presenter-vulkan PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77
         RESOURCE_LOCK gpu)
     set_tests_properties(recomp-runtime-d3d-presenter PROPERTIES RESOURCE_LOCK gpu)
+    # Both presenters' real windows: the title-bar menu's message loop and screenshots.
+    add_executable(recomp_d3d_window_test d3d_presenter_window_test.cpp xapi_clock.cpp)
+    target_link_libraries(recomp_d3d_window_test PRIVATE recomp_d3d_presenter)
+    recomp_use_sdl3(recomp_d3d_window_test)
+    add_test(NAME recomp-runtime-d3d-window COMMAND recomp_d3d_window_test)
+    add_executable(recomp_d3d_window_vulkan_test d3d_presenter_window_test.cpp xapi_clock.cpp)
+    target_link_libraries(recomp_d3d_window_vulkan_test PRIVATE recomp_d3d_presenter_vulkan)
+    recomp_use_sdl3(recomp_d3d_window_vulkan_test)
+    recomp_use_shader_compiler(recomp_d3d_window_vulkan_test)
+    add_test(NAME recomp-runtime-d3d-window-vulkan COMMAND recomp_d3d_window_vulkan_test)
+    set_tests_properties(recomp-runtime-d3d-window recomp-runtime-d3d-window-vulkan
+        PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77 RESOURCE_LOCK gpu)
     add_executable(recomp_d3d_presenter_queue_test d3d_presenter_queue_test.cpp
         d3d_presenter_thread.cpp d3d_presenter_capture.cpp d3d_draw_model.c d3d_interp.cpp d3d_interp_math.cpp
-        d3d_interp_pacing.cpp d3d_interp_runner.cpp d3d_vblank.cpp xapi_clock.cpp screenshot.c)
+        d3d_interp_pacing.cpp d3d_interp_runner.cpp d3d_vblank.cpp xapi_clock.cpp screenshot.c overlay_hud.c)
     target_include_directories(recomp_d3d_presenter_queue_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(recomp_d3d_presenter_queue_test PRIVATE user32 shell32 ole32 uuid)
     add_test(NAME recomp-runtime-d3d-presenter-queue COMMAND recomp_d3d_presenter_queue_test)
@@ -1226,12 +1253,15 @@ if(TARGET recomp_imgui)
         overlay_text.c overlay_hud.c overlay_imgui_panel_test.cpp)
     target_include_directories(recomp_overlay_imgui_panel_test PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+    if(_recomp_has_roboto_font)
+        target_compile_definitions(recomp_overlay_imgui_panel_test PRIVATE RECOMP_HAS_ROBOTO_FONT=1)
+    endif()
     target_link_libraries(recomp_overlay_imgui_panel_test PRIVATE recomp_imgui recomp_live_chat)
     add_test(NAME recomp-runtime-overlay-imgui-panel COMMAND recomp_overlay_imgui_panel_test)
 endif()
 add_executable(recomp_scene_freeze_test scene_freeze.c scene_freeze_test.c)
 add_test(NAME recomp-runtime-scene-freeze COMMAND recomp_scene_freeze_test)
-add_executable(recomp_screenshot_test screenshot.c screenshot_test.c)
+add_executable(recomp_screenshot_test screenshot.c overlay_hud.c screenshot_test.c)
 add_test(NAME recomp-runtime-screenshot COMMAND recomp_screenshot_test)
 if(WIN32)
     # screenshot.c asks the shell for the Pictures folder.
@@ -1310,6 +1340,46 @@ set(RECOMP_DOA1U_PROGRAM_EBP_EXPECTED 0 CACHE STRING "Expected uninitialized gen
 if((RECOMP_DOA1U_PROGRAM_DIR AND NOT RECOMP_DOA1U_PROGRAM_MANIFEST_SHA256) OR
    (RECOMP_DOA1U_PROGRAM_MANIFEST_SHA256 AND NOT RECOMP_DOA1U_PROGRAM_DIR))
     message(FATAL_ERROR "RECOMP_DOA1U_PROGRAM_DIR and RECOMP_DOA1U_PROGRAM_MANIFEST_SHA256 must be supplied together")
+endif()
+
+# Public CI has no game to lift, so it builds both runners over a stand-in program: runner_stub_check.c
+# and a fail-loud stub for each game function the runtime names. It checks that they compile and link.
+option(RECOMP_BUILD_RUNNER_STUB_CHECK "Build the runners over a stub program, without game files" OFF)
+if(RECOMP_BUILD_RUNNER_STUB_CHECK)
+    if(RECOMP_PROGRAM_DIR OR RECOMP_DOA1U_PROGRAM_DIR)
+        message(FATAL_ERROR "RECOMP_BUILD_RUNNER_STUB_CHECK replaces the generated program; do not supply one")
+    endif()
+    file(GLOB _stub_runtime_sources CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.c" "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp")
+    set(_stub_references)
+    foreach(_path IN LISTS _stub_runtime_sources)
+        if(NOT _path MATCHES "_test\\.(c|cpp)$")
+            # live_fight.c's RECOMP_HIDDEN_DRAW_SKIP(address, ...) names its game function by pasting.
+            file(STRINGS "${_path}" _lines REGEX "void[ \t]+sub_[0-9A-Fa-f]+\\(void\\);|^RECOMP_HIDDEN_DRAW_SKIP\\([0-9A-Fa-f]")
+            string(REPLACE "RECOMP_HIDDEN_DRAW_SKIP(" "sub_" _lines "${_lines}")
+            string(REGEX MATCHALL "sub_[0-9A-Fa-f]+" _matches "${_lines}")
+            list(APPEND _stub_references ${_matches})
+        endif()
+    endforeach()
+    list(REMOVE_DUPLICATES _stub_references)
+    list(SORT _stub_references)
+    list(JOIN _stub_references "(void);\nvoid " _stub_declarations)
+    set(_stub_dir "${CMAKE_CURRENT_SOURCE_DIR}/../private/runner-stub-check")
+    foreach(_game IN ITEMS "" DOA1U_)
+        set(_dir "${_stub_dir}/${_game}program/generated")
+        file(CONFIGURE OUTPUT "${_dir}/recomp_0000.c"
+            CONTENT "#include \"recomp_funcs.h\"\nvoid ${_stub_declarations}(void);\n" @ONLY)
+        file(CONFIGURE OUTPUT "${_dir}/recomp_funcs.h" CONTENT "#pragma once\n#include \"recomp_types.h\"\n" @ONLY)
+        configure_file(runner_stub_check.c "${_dir}/recomp_dispatch.c" COPYONLY)
+        set(_manifest "")
+        foreach(_name IN ITEMS recomp_0000.c recomp_dispatch.c recomp_funcs.h)
+            file(SIZE "${_dir}/${_name}" _size)
+            file(SHA256 "${_dir}/${_name}" _sha256)
+            string(APPEND _manifest "${_name}\t${_size}\t${_sha256}\n")
+        endforeach()
+        string(SHA256 RECOMP_${_game}PROGRAM_MANIFEST_SHA256 "${_manifest}")
+        set(RECOMP_${_game}PROGRAM_DIR "${_dir}")
+        string(SHA256 RECOMP_${_game}XBE_SHA256 "stub")
+    endforeach()
 endif()
 
 function(recomp_setup_program_objects _arg_program_dir _arg_manifest_sha256 _arg_xbe_sha256 _arg_ebp_expected _arg_target _out_derived_dir _out_manifest _out_xbe)
@@ -1557,7 +1627,7 @@ if(RECOMP_PROGRAM_DIR)
         pc_settings_store.cpp settings_file.cpp runner_assets.c menu_quit.c menu_categories.c quit_icon.c jukebox.c user_music.cpp jukebox_import.c jukebox_toast.c
         language_settings.cpp
         fight_menu.c
-        story_roster.c vs_cpu.c sparring_dummy.c christie.c christie_cameras.c christie_ui.c christie_combat.c christie_records.c christie_online.c
+        story_roster.c vs_cpu.c sparring_dummy.c sparring_record.c christie.c christie_cameras.c christie_ui.c christie_combat.c christie_records.c christie_online.c
         netplay_profile.cpp netplay_session.cpp netplay_desync_dump.cpp game_state.c game_rollback_config.c milestones.c
         discord_presence.cpp overlay.c
         live_client.c live_tv_wire.c live_identity.c ed25519.c live_bridge.cpp

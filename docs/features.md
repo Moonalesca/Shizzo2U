@@ -6,6 +6,7 @@ Everything the native PC port adds or changes, in detail. See the
 ## Contents
 
 - [Platforms and setup](#platforms-and-setup)
+- [DOA1 Ultimate](#doa1-ultimate)
 - [Graphics and performance](#graphics-and-performance)
 - [Online play (DOA ONLINE)](#online-play-doa-online)
 - [Gameplay and menus](#gameplay-and-menus)
@@ -37,6 +38,23 @@ Everything the native PC port adds or changes, in detail. See the
 - **Saves and soft reset.** Profiles, saves and the disc cache stay in
   `private/play-disc`. Holding **Start + Back + LT + RT** performs the Xbox
   soft reset.
+
+---
+
+## DOA1 Ultimate
+
+Disc 2 also carries _Dead or Alive 1 Ultimate_. Setup builds it alongside
+DOA2 Ultimate; if the disc has no `Doa1.xbe` or it cannot be built, setup says
+so and DOA2 Ultimate still builds.
+
+- **Choosing it.** Set **Title** on the launcher's **Game** page to
+  **DOA1 Ultimate**. `DOA2U.exe` then starts the last chosen game. From a
+  checkout: `python tools/run_game.py --game doa1u --play`.
+- **Shared runtime.** It uses the same native graphics, audio and input. The
+  launcher hides settings and imports that only DOA2U honours.
+- **Online.** DOA1U's own Live pages use the same matchmaker and accounts, with
+  rollback netcode, voice chat and text chat. There is no DOA TV, and DOA1U and
+  DOA2U players do not share sessions ([details](xbox-live.md#dead-or-alive-1-ultimate)).
 
 ---
 
@@ -176,6 +194,9 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   meter, ping and jitter, active input delay and rollback window (or
   `LOCKSTEP`), last and 1-second peak rollback depth, and a 6-second rolling
   sparkline ([details](rollback-netcode.md#netplay-stats)).
+- **Desync banner**: if the two games stop agreeing, a banner says so, even with
+  Netplay Stats off; when detected before the result is written, the match stays
+  out of DOA2U's rankings (a result already written remains in rankings).
 - **Input Delay** (**PC Settings > HUD**): `Auto` (adapts to ping) or fixed
   `0 F` to `8 F` (saved as `netplayDelay` in `private/launcher.json`, unless
   `RECOMP_ROLLBACK_DELAY` is set). Applies on the next match without
@@ -332,6 +353,22 @@ and never alter match outcomes.
   (usually controller 2) takes over as soon as play resumes. Switch back to
   **CPU** at any time. With no free controller, the CPU takes over. The first
   player still picks both fighters, including on return to character select.
+- **Dummy record and playback (offline Sparring).** Press **F9**, or hold
+  **Back** and tap **LB**, to record: your controller moves the dummy and your
+  own fighter stands still. Press again to stop; a recording stops by itself
+  after 10 seconds (600 frames). Press **F2**, or hold **Back** and tap **RB**,
+  to play it back on the dummy while you fight; press again to stop. Pressing
+  play while recording saves and plays at once. **Dummy Playback** (`Once` /
+  `Loop`) in **PC Settings > HUD** or **Quick Settings > HUD** sets whether it
+  repeats. One controller or the keyboard is enough, and it takes the dummy
+  over from both **CPU** and **2P** until it ends. A pill shows `REC`, `PLAY`
+  or `SAVED` with the time.
+  - The recording keeps your exact inputs, so left and right are the same on
+    screen: it does not mirror if the fighters swap sides.
+  - Pausing freezes a recording or playback. Leaving the fight (character
+    select, menus or DOA ONLINE) erases it; it is never saved to disk.
+  - **Back** alone still resets both fighters' positions, as in the original
+    game, but when you let go of it instead of when you press it.
 - **Fight HUD (`Original` / `Damage` / `Stun Meter` / `Both`).** Outside
   Sparring (and online), displays combo damage under the hit counter and/or
   darkens remaining critical-stun threshold on the life bar, matching
@@ -387,7 +424,7 @@ control list.
   while keeping the game's foreground stage occlusion fades active.
 - **Clean screenshots:** **F12** (works even when free camera is off) or
   **D-pad Right** while flying saves a PNG without runtime overlays to
-  `Pictures/DOA2U` (or `RECOMP_SCREENSHOT_DIR`).
+  `Pictures/DOA2U` (or `RECOMP_SCREENSHOT_DIR`), then says so on screen.
 
 ---
 
@@ -519,15 +556,21 @@ update rebuilds from `private/play-disc` automatically). After setup,
 `DOA2U.exe` (or `./run_game.sh`) launches straight into the game with your
 saved `private/launcher.json` settings.
 
-- **All platforms:** **Game** (Start Game, Disc 2 ISO, Import Disc; choosing or
+- **All platforms:** **Game** (Start Game, Title, Disc 2 ISO, Import Disc; choosing or
   dropping Disc 2 starts the build, and choosing or dropping a DOA3, DOA4,
   DOAXBV, or Dimensions disc imports its soundtrack and supported extras), **Video**
   (Resolution, Display Mode, Aspect Ratio, Frame Rate, MSAA, SMAA, Sharpening,
-  Ambient Occlusion, Lighting, UI Upscaling, VRR), **Audio** (Output, Hit Voices), **Gameplay**
+  Ambient Occlusion, Lighting, UI Upscaling, VRR), **Audio** (Output, Hit Voices,
+  Voice Chat, Text Chat), **Gameplay**
   (Intro Movies, Main Menu, Unlocks, CPU Costumes, Dedication Card, Stage Select,
   Free Camera, Swimsuits, Start In Favorite, Texture Dump, Keyboard Player,
   Key Bindings), **Jukebox** (Music Folder), and **Updates** (Release Check,
   Check at Startup).
+- **DOA1 Ultimate:** has no PC Settings page, so set Display Mode, Voice Chat and
+  Text Chat in the launcher.
+- **Failed starts (macOS, Linux, Steam Deck):** when the game stops with an
+  error and no terminal shows it (or you started it from `launcher.sh`), a
+  dialog shows the end of the play log and its path.
 - **Windows extras:** **Video > Advanced** adds the graphics **Renderer**
   choice (Direct3D 11, Vulkan or Direct3D 12), and the standalone **Voice
   Editor** and **Jukebox > Track Editor** apps.
@@ -578,9 +621,11 @@ profile).
 | | Input Delay | Auto, 0 F–8 F | Next match |
 | | Text Chat | Left, Stretch, Float, Off | Immediately |
 | | Sparring Dummy | CPU, 2P | Immediately |
+| | Dummy Playback | Once, Loop | Immediately |
 | **Controllers** | P1–P4 | Live status (controller name / Keyboard / None) | Read-only |
 | | Keyboard | P1, P2, P3, P4 | Immediately |
 | | Rebind | Opens Button Config (hidden in Quick Settings) | Immediately |
+| | Shortcuts | Lists the port's hotkeys (hidden in Quick Settings) | Read-only |
 
 ---
 
@@ -599,6 +644,9 @@ game. Your disc files are never changed.
 
 - **Archive entries:** Use the entry's full name (`<name>.adx`) or its number
   (`10.adx`). If several archives hold the same entry, add it to each.
+- **Moveset mods:** Keep the original `.bin` and `.mot` names and put both
+  files together in `mods/<mod>/DOA2/datahdd.afs/`; files left loose in
+  `mods/<mod>/` are ignored.
 - **Music and sound:** A plain PCM WAV can replace an ADX entry. The game
   converts it once and keeps its loop points.
 - **Load order:** Mods load by name, and later mods win. To choose the order,
@@ -734,10 +782,14 @@ applies outside fights.
 | **P** | Freeze / resume scene (offline fights, when free camera is enabled) |
 | **F12** | Save clean PNG screenshot (works with free camera off too) |
 | **F4** / **F5** | Cycle Frame Data side (`1/3`, `2/3`, `3/3`) / freeze or release snapshot |
+| **F9** or **Back + LB** | Record the Sparring dummy / stop (offline Sparring fights) |
+| **F2** or **Back + RB** | Play the recorded dummy / stop (offline Sparring fights) |
 | **F7** | Mute / unmute voice chat microphone |
 | **T** / **F8** | Type Live session text chat / hide or show chat overlay |
 | Hold **Back** (2 s) | Offline quit-to-desktop prompt (**A** quits, **B** cancels) |
 | **Start + Back + LT + RT** | Xbox soft reset |
+
+**PC Settings > Controllers > Shortcuts** lists these keys in game.
 
 ### Rebinding controls
 
@@ -788,7 +840,7 @@ applies outside fights.
 
 ## Status and known issues
 
-Current release: **0.7.6**. Story, Watch, Sparring, every stage, every ending
+Current release: **0.8.3**. Story, Watch, Sparring, every stage, every ending
 and rollback online matches run in development testing, while several newer
 features and edge cases are verified in unit/presenter tests or disassembly and
 have not yet been exercised in full live playthroughs. Unhandled GPU draws stop
@@ -815,10 +867,11 @@ the runner with a diagnostic line in `private/play-logs`.
 | Controllers, keyboard & rebinding | Working; PlayStation prompts and the Rebind rows' PlayStation symbols verified in tests/disassembly (not yet tried on a real PlayStation pad) |
 | DOAXBV swimsuits | Six shared fighters (and Christie when present) draw all 328 suits each as a host overlay on Direct3D 11 and SDL_GPU; see [swimsuits](doaxbv-swimsuits.md) |
 | Free camera & Photo Mode | Working in attract demo on macOS; fight-mode gate and tightened near clip verified in tests/disassembly |
-| Frame Data, Frame Meter, Hold Feedback, Remember Picks, Sparring Dummy, Netplay Stats card | Verified against disassembly and synthetic/presenter tests; not yet fully verified in live Sparring or Live matches |
-| Online play (DOA ONLINE & rollback) | Local multi-runner Quick Match, lobbies, Team Battle rollback (no desync) and 3–4 runner spectating verified; friends, invites, rankings and cross-internet play tested in unit tests only ([Xbox Live](xbox-live.md)) |
-| DOA TV, Voice Chat (Opus + XHV) & Session Text Chat | Verified in unit tests; live multi-machine sessions not yet tested |
-| Hand-written game logic (decompilation) | In progress: 113 hot game/library functions hand-decompiled and bound across 15 tested groups (`RECOMP_DECOMP`), and ~47% of tracked registry functions decompiled/bound/tested (see [README](../README.md#decompilation-progress) and [decomp guide](decomp-guide.md)) |
+| Frame Data, Frame Meter, Hold Feedback, Remember Picks, Sparring Dummy, dummy record and playback, Netplay Stats card | Verified against disassembly and synthetic/presenter tests; not yet fully verified in live Sparring or Live matches |
+| Online play (DOA ONLINE & rollback) | Players have played matches over the internet. Formally verified only with multiple runners on one machine: Quick Match, lobbies, Team Battle rollback (no desync) and 3–4 runner spectating. Cross-machine and cross-platform play, friends, invites and rankings have no formal multi-machine verification ([Xbox Live](xbox-live.md)) |
+| DOA TV, Voice Chat (Opus + XHV) & Session Text Chat | Verified in unit tests (spectating also on one machine); no formal multi-machine verification yet |
+| DOA1 Ultimate | Builds from the same disc; a Live match and rematch verified between two scripted runners on one machine; offline modes not systematically verified |
+| Hand-written game logic (decompilation) | In progress: 109 game-owned functions (1.14%, 1.53% of game-owned code bytes) plus 4 library functions are replaced by hand-written, tested C (`RECOMP_DECOMP`). The rest runs as translated code ([README](../README.md#decompilation-progress), [decomp guide](decomp-guide.md)) |
 
 ### Scripted acceptance
 

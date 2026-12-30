@@ -12,6 +12,7 @@
 #include "fiber_adapter.h"
 #include "game_state.h"
 #include "guest_snapshot.h"
+#include "host_notice.h"
 #include "host_time.h"
 #include "input_adapter.h"
 #include "input_host_win32.h"
@@ -169,6 +170,7 @@ static void applyOnlineSwitch()
     const bool online = onlineRequested.load(std::memory_order_relaxed);
     if (online == onlineApplied) return;
     setOnlineMode(online);
+    if (online) recomp_host_notice_online(recomp_host_monotonic_ms_u64());
     std::fprintf(stderr, "recomp runner: %s\n",
         online ? "logged on to DOA ONLINE: online mode on" : "left DOA ONLINE: online mode off");
 }
@@ -212,6 +214,7 @@ static void onSwap(std::uint32_t presentCount)
     recomp_live_voice_pump(voiceNow);
     recomp_xvoice_poll_mute_key(recomp_input_keyboard_poll_key(0x76u), recomp_input_keyboard_text_wanted());
     recomp_live_chat_frame();
+    recomp_host_notice_frame(voiceNow);
     if (recomp_netplay_session_live() && !scriptedChats.empty()) {
         const std::uint64_t chatNow = recomp_host_monotonic_ms_u64();
         for (ScriptedChat &chat : scriptedChats) {
@@ -492,8 +495,8 @@ int main(int argc, char **argv)
             recomp_d3d_frame_boundary_hook = onFrameBoundary;
         }
     }
-    /* The keyboard player and the online rows of DOA2U's PC SETTINGS page. Both games share private/launcher.json,
-       so a player who turned voice or text chat off there gets neither here. */
+    /* The keyboard player, display mode and online rows of DOA2U's PC SETTINGS page. Both games share
+       private/launcher.json, so a player who turned voice or text chat off there gets neither here. */
     const char *launcherSettings = std::getenv("RECOMP_LAUNCHER_SETTINGS");
     std::uint8_t choices[RECOMP_PC_SETTING_COUNT];
     recomp_pc_settings_read(launcherSettings != nullptr ? launcherSettings : "", {}, choices);
@@ -502,6 +505,8 @@ int main(int argc, char **argv)
     recomp_live_chat_set_placement(choices[RECOMP_PC_TEXT_CHAT]);
     recomp_netplay_session_set_delay_choice(choices[RECOMP_PC_NETPLAY_DELAY]);
     recomp_netplay_stats_set_enabled(choices[RECOMP_PC_NETPLAY_STATS] == 1u);
+    // The renderer may not have a window yet; it keeps the mode until it has one.
+    recomp_d3d_presenter_set_display_mode(choices[RECOMP_PC_DISPLAY_MODE]);
     recomp_input_adapter_reset();
     recomp_input_host_set_pad_rebind_predicate(
         [] { return recomp_game_in_active_fight() && !recomp_quit_prompt_open(); });
