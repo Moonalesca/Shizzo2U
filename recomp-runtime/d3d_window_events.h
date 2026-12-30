@@ -40,6 +40,19 @@ struct RecompCursorIdle {
         if (moved_ms == 0u) moved_ms = now_ms;
         return focused && (fullscreen || now_ms - moved_ms >= kRestMs);
     }
+
+    // Apply a visibility transition only when the pointer is over the client area;
+    // a failed position query or outside pointer leaves hiding unchanged so later pumps retry.
+    template <class OverClient, class Apply>
+    bool applyRest(bool fullscreen, bool focused, uint64_t now_ms, OverClient &&over_client, Apply &&apply)
+    {
+        const bool hide = hidden(fullscreen, focused, now_ms);
+        if (hide == hiding) return false;
+        if (!over_client()) return false;
+        apply(hide);
+        hiding = hide;
+        return true;
+    }
 };
 
 #ifdef _WIN32
@@ -82,14 +95,15 @@ inline bool recompHideCursor(HWND window, LPARAM lparam, RecompCursorIdle &curso
    that has come to rest, and shows it again when the window loses the focus. */
 inline void recompRestCursor(HWND window, RecompCursorIdle &cursor, bool fullscreen)
 {
-    const bool hide = cursor.hidden(fullscreen, GetForegroundWindow() == window, GetTickCount64());
-    if (hide == cursor.hiding) return;
-    cursor.hiding = hide;
-    POINT at{};
-    RECT client{};
-    if (GetCursorPos(&at) && WindowFromPoint(at) == window && ScreenToClient(window, &at) &&
-        GetClientRect(window, &client) && PtInRect(&client, at))
-        SetCursor(hide ? nullptr : LoadCursor(nullptr, IDC_ARROW));
+    cursor.applyRest(
+        fullscreen, GetForegroundWindow() == window, GetTickCount64(),
+        [&]() {
+            POINT at{};
+            RECT client{};
+            return GetCursorPos(&at) && WindowFromPoint(at) == window && ScreenToClient(window, &at) &&
+                GetClientRect(window, &client) && PtInRect(&client, at);
+        },
+        [](bool hide) { SetCursor(hide ? nullptr : LoadCursor(nullptr, IDC_ARROW)); });
 }
 #endif
 

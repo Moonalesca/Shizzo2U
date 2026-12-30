@@ -30,6 +30,32 @@ static void testCursor()
     expect("fullscreen hides a moving pointer", cursor.hidden(true, true, start + 9000u));
     expect("unfocused fullscreen shows it", !cursor.hidden(true, false, start + 9000u));
     expect("leaving fullscreen shows a pointer that just moved", !cursor.hidden(false, true, start + 9000u));
+
+    // A failed cursor-position query (or pointer outside the client area) must not
+    // record the new state, so a subsequent pump retries once the query succeeds.
+    RecompCursorIdle rest_cursor;
+    int apply_calls = 0;
+    bool applied_hide = false;
+    auto apply = [&](bool hide) {
+        ++apply_calls;
+        applied_hide = hide;
+    };
+    expect("initial pump does not hide", !rest_cursor.applyRest(false, true, start, []() { return true; }, apply));
+    expect("transient query failure skips hiding and leaves state retryable",
+        !rest_cursor.applyRest(false, true, start + rest, []() { return false; }, apply) &&
+        !rest_cursor.hiding && apply_calls == 0);
+    expect("next pump retries and hides once query succeeds",
+        rest_cursor.applyRest(false, true, start + rest + 16u, []() { return true; }, apply) &&
+        rest_cursor.hiding && apply_calls == 1 && applied_hide);
+    expect("already hidden pointer does not reapply",
+        !rest_cursor.applyRest(false, true, start + rest + 32u, []() { return true; }, apply) &&
+        apply_calls == 1);
+    expect("transient query failure on unfocus stays retryable",
+        !rest_cursor.applyRest(false, false, start + rest + 48u, []() { return false; }, apply) &&
+        rest_cursor.hiding && apply_calls == 1);
+    expect("next pump shows pointer once query succeeds",
+        rest_cursor.applyRest(false, false, start + rest + 64u, []() { return true; }, apply) &&
+        !rest_cursor.hiding && apply_calls == 2 && !applied_hide);
 }
 
 #ifdef _WIN32
