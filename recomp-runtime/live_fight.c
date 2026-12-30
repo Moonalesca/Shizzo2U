@@ -1,12 +1,15 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 #include "live_fight.h"
 
+#include "game_guest_structs.h"
 #include "game_state.h"
 #include "kernel_abi.h"
 #include "live_fight_rules.h"
+#include "live_match_setup.h"
 #include "live_session.h"
 #include "runtime.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -53,10 +56,16 @@
      g_team_battle_rosters (0x87ad3c, 44 bytes) outside Team Battle (or its
      unused places 1..6 plus the companion team lists in 1v1 Team Battle);
      frontend_selection_copy_to_side_setup's scratch copy (0x87d3d0, 28 bytes);
-     the per-side fighter and pick-costume lists (0x87ae0c, 0x87d24c, 0x87d3b8)
-     in a Single match; and g_round_end_banner_id (0x87d492), which starts at
-     0x00 on a fresh boot until battle_round_end resets it to the 0xff
-     no-banner sentinel.
+     the unused places of the per-side fighter and pick-costume lists
+     (0x87ae0c, 0x87d24c, 0x87d3b8); and g_round_end_banner_id (0x87d492),
+     which starts at 0x00 on a fresh boot until battle_round_end resets it to
+     the 0xff no-banner sentinel.
+   - battle_online_start_sync 0xd0cf0 (cdecl) runs first in battle_start_fight
+     0xce050, before it loads either fighter; in a spectator it waits for the
+     fight's header. Before it, the two fighters agree on what both load
+     (live_match_setup.h). Doing that at the round start would be too late:
+     battle_start_fight writes the side records back from the fighters it
+     loaded, so by then a different costume byte is a different model.
    - online_lockstep_request_stop 0x293980 (cdecl) asks the game's lockstep to
      stop at the match end. In a session the request rides this side's next
      session pad and both sides reset the lockstep on that frame, so the stop
@@ -88,6 +97,14 @@
      17 Tag pair throws from bit 0 of g_video_mode_flags (0xe65a98). Clear
      bit 0 only across this call during an active Live session so 4:3 and 16:9
      peers keep the same camera side byte (0x87d49f).
+   - sphere_in_view_cone 0x286790 (ECX = sphere) decides when a thrown item
+     (0x53680, called from 0x53fb5) comes to rest: once it leaves the camera's
+     view, which clears the "item is out" byte (0x850508 + slot) that lets the
+     throw move start again. Both peers test the 4:3 view, for that call only.
+   - ranking_write_match_result 0xd08e0 and ranking_write_character_stats_board
+     0x297870 write the match's result. The match start (0xd07f0) already wrote
+     it as lost and unfinished, so after a desync the first restores the record
+     from before the match, instead of leaving that, and the second does nothing.
 
    - lockstep_set_requested_delay_batches 0x293a60 and
      lockstep_set_requested_batch_frames 0x293a90 (cdecl, 1 argument each)
@@ -105,8 +122,8 @@
    0x30-byte pads, slot 5 the local and slot 6 the remote fighter. */
 
 enum {
-    PAD_STATE = 0x00a94a70u,        /* g_pad_state */
-    PAD_BYTES = 0x30u,
+    PAD_STATE = GUEST_PAD_STATE,
+    PAD_BYTES = sizeof(GuestPad),
     LOCAL_PAD_SLOT = 5u,
     REMOTE_PAD_SLOT = 6u,
     LOCKSTEP_STALLED = 0x00f0a540u, /* g_lockstep_stalled */
@@ -117,15 +134,16 @@ enum {
     SESSION_KEY = 0x00f21cdcu,      /* two words */
     ONLINE_MATCH_SEQ = 0x00f19a57u, /* g_online_match_seq */
     LOCKSTEP_RESET = 0x002936a0u,   /* online_lockstep_reset */
-    MATCH_SIDE_SETUP = 0x0087ae30u, /* g_match_side_setup: 1 while human-controlled */
-    MATCH_SIDE_FIGHTER = 0x0087ae31u, /* side 0/1 character, then costume */
-    MATCH_SIDE_BANK_SLOT = 0x0087ae51u, /* side 0/1 active bank slot (+0x21 in fighter record) */
-    FIGHTER_STRIDE = 0x94u,
+    MATCH_SIDE_SETUP = GUEST_FIELD_AT(GUEST_MATCH_SIDES, 0, GuestMatchSide, human),
+    MATCH_SIDE_FIGHTER = GUEST_FIELD_AT(GUEST_MATCH_SIDES, 0, GuestMatchSide, character), /* then costume */
+    MATCH_SIDE_BANK_SLOT = GUEST_FIELD_AT(GUEST_MATCH_SIDES, 0, GuestMatchSide, bank_slot),
+    FIGHTER_STRIDE = sizeof(GuestMatchSide),
     VIDEO_MODE_FLAGS = 0x00e65a98u, /* g_video_mode_flags (bit 0 = widescreen) */
-    BATTLE_GAME_MODE = 0x0087cfa0u, /* g_battle_game_mode */
+    BATTLE_GAME_MODE = GUEST_BATTLE_GAME_MODE,
     BATTLE_MODE_6 = 6u, /* brings fighters in through slots 2 and 3 (battle_team_member_enter_mode6) */
     BATTLE_MODE_TEAM = 8u,
-    GAME_TAG_MATCH = 0x0087d49du,      /* g_game_tag_match */
+    MATCH_CONTINUES = 0x008a3b00u, /* set as a Survival or Team Battle goes on to its next pair */
+    GAME_TAG_MATCH = GUEST_GAME_TAG_MATCH,
     FIGHTER_BANK_LOADED = 0x0087ad74u, /* g_fighter_bank_loaded: one byte per fighter slot */
     FIGHTER_BANK_UNLOAD = 0x000d3ac0u, /* fighter_bank_unload (cdecl, 1 argument: the slot) */
     STACK_KEPT = 0x400u,               /* stack below ESP the unload call may write (it used 0x60) */
@@ -138,11 +156,26 @@ enum {
     TEAM_PICK_COSTUMES = 0x0087d3b8u,   /* 2 teams x 7 bytes */
     TEAM_SELECT_COPY = 0x0087d3d0u,     /* 2 teams x 7 x 2 bytes (frontend_selection_copy_to_side_setup scratch) */
     TEAM_SELECT_COPY_BYTES = 28u,
-    MATCH_WINNER_SIDE = 0x0087d23au,    /* g_match_winner_side: 2 when undecided */
+    MATCH_WINNER_SIDE = GUEST_MATCH_WINNER_SIDE,
     ROUND_END_BANNER = 0x0087d492u, /* g_round_end_banner_id: 0xff when no banner pending */
     LOCKSTEP_NEXT_DELAY = 0x00f0a734u,  /* the next start's delay in batches */
     LOCKSTEP_NEXT_FRAMES = 0x00f09a54u, /* the next start's frames per batch */
     FIGHTER_RENDER_OPTIONS = 0x008504ecu, /* g_fighter_render_options */
+    ITEM_VIEW_TEST_RETURN = 0x00053fbau, /* after 0x53680's call to 0x286790 */
+    VIEW_HALF_TAN_X = 0x00879bf4u, /* g_view_half_tan_x */
+    VIEW_HALF_SIN_X = 0x00877c6cu, /* g_view_half_sin_x */
+    VIEW_HALF_COS_X = 0x0087d228u, /* g_view_half_cos_x */
+    VIEW_HALF_TAN_Y = 0x00877e9cu, /* g_view_half_tan_y: the same at every picture shape */
+    LOCAL_PLAYER_SLOT = 0x00298f70u,   /* online_get_local_player_slot: -1 when watching */
+    GRADE_FROM_POINTS = 0x002980b0u,   /* ranking_grade_from_points(points) */
+    WRITE_GRADE_POINTS = 0x00297550u,  /* ranking_write_grade_points(points, grade) */
+    WRITE_WIN_STREAK = 0x0029b380u,    /* ranking_write_win_streak(streak) */
+    WRITE_BATTLE_TYPES = 0x00297700u,  /* ranking_write_all_battle_types(won, lost, unfinished) */
+    BROADCAST_GRADE = 0x0029bde0u,     /* ranking_broadcast_grade */
+    PROFILE_READ_START = 0x0029ba30u,  /* ranking_profile_page_read_start */
+    ONLINE_MATCH_TYPE = 0x00f19a4fu,   /* types 2 and 3 keep no win streak */
+    MATCH_START_POINTS = 0x008a3c9cu,  /* the player's points before the match (0xd07f0) */
+    MATCH_START_STREAK = 0x008a3ae8u,  /* and their win streak */
 };
 
 /* Zeroed at each match's round start, before the session's first save. */
@@ -173,10 +206,14 @@ static const struct { uint32_t address, bytes; } leftovers[] = {
 /* The program's own bodies, which every hook falls back to. */
 extern void sub_00298930(void); /* online_lockstep_frame */
 extern void sub_000D1000(void); /* battle_online_round_start */
+extern void sub_000D0CF0(void); /* battle_online_start_sync */
 extern void sub_00293980(void); /* online_lockstep_request_stop */
 extern void sub_00127A00(void); /* online_seed_random_from_session */
 extern void sub_00011810(void); /* fighter_should_crouch_after_move */
 extern void sub_000376D0(void); /* camera_pick_move_camera */
+extern void sub_00286790(void); /* sphere_in_view_cone */
+extern void sub_000D08E0(void); /* ranking_write_match_result */
+extern void sub_00297870(void); /* ranking_write_character_stats_board */
 extern void sub_00294C90(void); /* online_msg10_load_ring_record */
 extern void sub_00295250(void); /* online_msg10_stream_end */
 extern void sub_00295720(void); /* online_msg10_stream_end_match */
@@ -387,6 +424,7 @@ RecompLiveSeedInputs recomp_live_seed_inputs(void)
     in.token = *recomp_memory_u32(LOCKSTEP_TOKEN);
     in.batch = *recomp_memory_u32(LOCKSTEP_BATCH);
     memcpy(&in.match_seq, recomp_memory(ONLINE_MATCH_SEQ, 4u), 4u); /* unaligned */
+    in.setup = recomp_live_match_setup_hash();
     return in;
 }
 
@@ -430,7 +468,8 @@ static void unload_idle_partner_banks(void)
    console's own initial pick into unused team places 1..6, and
    frontend_selection_copy_to_side_setup copies all 7 entries into the active
    lists. Zero every place past each team's count (0x87d3d0 is cleared in
-   leftovers[] for all rollback modes). */
+   leftovers[] for all rollback modes), and give place 0 the fighter the side
+   loaded: battle_start_fight wrote it to place active >> 1, as below. */
 static void clear_unused_team_slots(void)
 {
     for (uint32_t team = 0u; team < 2u; ++team) {
@@ -445,6 +484,10 @@ static void clear_unused_team_slots(void)
         memset(recomp_memory(TEAM_ACTIVE_CHARS + team * TEAM_BATTLE_MAX_MEMBERS + count, unused), 0, unused);
         memset(recomp_memory(TEAM_ACTIVE_COSTUMES + team * TEAM_BATTLE_MAX_MEMBERS + count, unused), 0, unused);
         memset(recomp_memory(TEAM_PICK_COSTUMES + team * TEAM_BATTLE_MAX_MEMBERS + count, unused), 0, unused);
+        const uint8_t *fighter = recomp_memory(MATCH_SIDE_FIGHTER + team * FIGHTER_STRIDE, 2u);
+        *recomp_memory(roster + 1u, 1u) = *recomp_memory(TEAM_ACTIVE_CHARS + team * TEAM_BATTLE_MAX_MEMBERS, 1u) = fighter[0];
+        *recomp_memory(roster + 8u, 1u) = *recomp_memory(TEAM_ACTIVE_COSTUMES + team * TEAM_BATTLE_MAX_MEMBERS, 1u) =
+            *recomp_memory(TEAM_PICK_COSTUMES + team * TEAM_BATTLE_MAX_MEMBERS, 1u) = fighter[1];
     }
 }
 
@@ -452,10 +495,12 @@ static void clear_unused_team_slots(void)
    its lists, so in a Single match the written place follows each runner's bank
    slot and the other keeps an old value. The fight can read either place: e.g.
    0x10d850 checks the other place for character 4 during character 8's move
-   0x11b. Put the side's own fighter in both and clear the rest; also keep slot
+   0x11b. Put the side's own fighter in both and clear the rest: both sides loaded
+   the agreed one (live_match_setup.h), so this spreads no local pick. Keep slot
    0 of g_player_pick_costumes (0x87d3b8) synced to this side's costume and
    clear unused places 1..6, which select_setup_previous_picks_online leaves
-   behind. A Tag match keeps its partners there. */
+   behind. A Tag match keeps its partners in places 0 and 1
+   (normalize_tag_fighter_lists). */
 static void normalize_single_fighter_lists(void)
 {
     for (uint32_t side = 0u; side < 2u; ++side) {
@@ -470,6 +515,40 @@ static void normalize_single_fighter_lists(void)
         costumes[0] = costumes[1] = fighter[1];
         picks[0] = fighter[1];
     }
+}
+
+/* A Tag match's fighters and partners are places 0 and 1 of the lists; an
+   earlier Team Battle, Story or demo can leave the rest, and the pick costumes
+   are only where Character Select left them. */
+static void normalize_tag_fighter_lists(void)
+{
+    enum { PARTNERS = 2u, UNUSED = TEAM_BATTLE_MAX_MEMBERS - PARTNERS };
+    for (uint32_t side = 0u; side < 2u; ++side) {
+        const uint32_t at = side * TEAM_BATTLE_MAX_MEMBERS;
+        memset(recomp_memory(TEAM_ACTIVE_CHARS + at + PARTNERS, UNUSED), 0, UNUSED);
+        memset(recomp_memory(TEAM_ACTIVE_COSTUMES + at + PARTNERS, UNUSED), 0, UNUSED);
+        memcpy(recomp_memory(TEAM_PICK_COSTUMES + at, TEAM_BATTLE_MAX_MEMBERS),
+            recomp_memory(TEAM_ACTIVE_COSTUMES + at, TEAM_BATTLE_MAX_MEMBERS), TEAM_BATTLE_MAX_MEMBERS);
+    }
+}
+
+/* Survival (mode 6) and multi-member Team Battle (mode 8 with >1 member on
+   either team) swap fighters mid-match; only one side re-enters 0xd1000 at
+   a swap while the other restarts lockstep in place (0xd1570 / 0xd2070),
+   so those fights stay on the game's own lockstep from the start. Their
+   members can be more than the two players a setup exchange speaks for. */
+static bool fight_changes_fighters(void)
+{
+    const uint8_t mode = *recomp_memory(BATTLE_GAME_MODE, 1u);
+    return mode == BATTLE_MODE_6 || (mode == BATTLE_MODE_TEAM &&
+        (*recomp_memory(TEAM_BATTLE_ROSTERS, 1u) > 1u ||
+            *recomp_memory(TEAM_BATTLE_ROSTERS + TEAM_BATTLE_ROSTER_STRIDE, 1u) > 1u));
+}
+
+static void live_start_fight_online(void)
+{
+    if (!fight_changes_fighters() && *recomp_memory(MATCH_CONTINUES, 1u) == 0u) recomp_live_match_setup_agree();
+    sub_000D0CF0();
 }
 
 static void live_lockstep_frame(void)
@@ -515,16 +594,16 @@ static void live_round_start(void)
     /* Aborted (the peer left or the handshake failed): there is no fight to
        roll back, so leave the game to its own session messages. */
     if (recomp_runtime.registers.eax != 0u) return;
+    recomp_live_match_started();
     /* Survival (mode 6) and multi-member Team Battle (mode 8 with >1 member on
        either team) swap fighters mid-match; only one side re-enters 0xd1000 at
        a swap while the other restarts lockstep in place (0xd1570 / 0xd2070),
        so keep those fights on the game's own lockstep from the start. */
     const uint8_t mode = *recomp_memory(BATTLE_GAME_MODE, 1u);
-    const uint8_t team0 = *recomp_memory(TEAM_BATTLE_ROSTERS, 1u);
-    const uint8_t team1 = *recomp_memory(TEAM_BATTLE_ROSTERS + TEAM_BATTLE_ROSTER_STRIDE, 1u);
-    if (mode == BATTLE_MODE_6 || (mode == BATTLE_MODE_TEAM && (team0 > 1u || team1 > 1u))) {
+    if (fight_changes_fighters()) {
         fprintf(stderr, "recomp live: battle mode %u (%u vs %u) can change fighters; "
-            "the game keeps its own lockstep\n", mode, team0, team1);
+            "the game keeps its own lockstep\n", mode, *recomp_memory(TEAM_BATTLE_ROSTERS, 1u),
+            *recomp_memory(TEAM_BATTLE_ROSTERS + TEAM_BATTLE_ROSTER_STRIDE, 1u));
         return;
     }
     for (size_t i = 0u; i < sizeof leftovers / sizeof *leftovers; ++i)
@@ -533,6 +612,7 @@ static void live_round_start(void)
     if (mode != BATTLE_MODE_TEAM) {
         memset(recomp_memory(TEAM_BATTLE_ROSTERS, TEAM_BATTLE_ROSTERS_BYTES), 0, TEAM_BATTLE_ROSTERS_BYTES);
         if (*recomp_memory(GAME_TAG_MATCH, 1u) == 0u) normalize_single_fighter_lists();
+        else normalize_tag_fighter_lists();
     } else {
         clear_unused_team_slots();
     }
@@ -599,6 +679,73 @@ static void live_camera_pick_move_camera(void)
     *recomp_memory_u32(VIDEO_MODE_FLAGS) = saved;
 }
 
+static RecompFunction view_test_body = sub_00286790; /* or the decompiled body */
+
+void recomp_live_set_view_test_body(RecompFunction body)
+{
+    view_test_body = body != NULL ? body : sub_00286790;
+}
+
+/* The cone's height is the same at every picture shape, so the 4:3 width comes from it.
+   Drawing keeps this PC's own cone. */
+static void live_sphere_in_view_cone(void)
+{
+    if (*recomp_memory_u32(recomp_runtime.registers.esp) != ITEM_VIEW_TEST_RETURN || !synced_fight()) {
+        view_test_body();
+        return;
+    }
+    static const uint32_t addresses[3] = {VIEW_HALF_TAN_X, VIEW_HALF_SIN_X, VIEW_HALF_COS_X};
+    float saved[3], tan_y;
+    memcpy(&tan_y, recomp_memory(VIEW_HALF_TAN_Y, sizeof tan_y), sizeof tan_y);
+    const float tan_x = tan_y * (4.0f / 3.0f);
+    const float squared = tan_x * tan_x;
+    const float cos_x = 1.0f / sqrtf(1.0f + squared);
+    const float shared[3] = {tan_x, tan_x * cos_x, cos_x};
+    for (unsigned i = 0u; i < 3u; ++i) {
+        uint8_t *const value = recomp_memory(addresses[i], sizeof(float));
+        memcpy(&saved[i], value, sizeof(float));
+        memcpy(value, &shared[i], sizeof(float));
+    }
+    view_test_body();
+    for (unsigned i = 0u; i < 3u; ++i) memcpy(recomp_memory(addresses[i], sizeof(float)), &saved[i], sizeof(float));
+}
+
+static uint32_t call_guest(uint32_t address, const uint32_t *arguments, unsigned count)
+{
+    kernel_call_guest(address, arguments, count);
+    return recomp_runtime.registers.eax;
+}
+
+/* ranking_write_match_result (0xd08e0, cdecl, no arguments). The boards hold running totals,
+   so a write left out here would still count the match at the next one. */
+static void live_write_match_result(void)
+{
+    if (!recomp_live_match_voided()) {
+        recomp_live_match_result_written();
+        sub_000D08E0();
+        return;
+    }
+    if (call_guest(LOCAL_PLAYER_SLOT, NULL, 0u) != UINT32_MAX) {
+        const uint32_t points = *recomp_memory_u32(MATCH_START_POINTS);
+        const uint32_t grade = call_guest(GRADE_FROM_POINTS, &points, 1u);
+        call_guest(WRITE_GRADE_POINTS, (const uint32_t[]){points, grade}, 2u);
+        const uint8_t type = *recomp_memory(ONLINE_MATCH_TYPE, 1u);
+        if (type != 2u && type != 3u) call_guest(WRITE_WIN_STREAK, recomp_memory_u32(MATCH_START_STREAK), 1u);
+        call_guest(WRITE_BATTLE_TYPES, (const uint32_t[]){0u, 0u, UINT32_MAX}, 3u);
+        call_guest(BROADCAST_GRADE, NULL, 0u);
+        call_guest(PROFILE_READ_START, NULL, 0u);
+        fprintf(stderr, "recomp live: the match desynced; the rankings keep the record from before it\n");
+    }
+    kernel_return_caller_cleanup(0u);
+}
+
+/* ranking_write_character_stats_board (0x297870, cdecl, 2 arguments). */
+static void live_write_character_stats(void)
+{
+    if (recomp_live_match_voided()) kernel_return_caller_cleanup(0u);
+    else sub_00297870();
+}
+
 static void live_should_crouch_after_move(void)
 {
     if (synced_fight()) {
@@ -646,6 +793,7 @@ RecompFunction recomp_live_fight_lookup(uint32_t guest_address)
     if (recomp_netplay_session_live()) {
         switch (guest_address) {
         case 0x00298930u: return live_lockstep_frame;
+        case 0x000d0cf0u: return live_start_fight_online;
         case 0x000d1000u: return live_round_start;
         case 0x00293980u: return live_request_stop;
         case 0x00293a60u: return live_lockstep_set_delay;
@@ -653,6 +801,9 @@ RecompFunction recomp_live_fight_lookup(uint32_t guest_address)
         case 0x00127a00u: return live_seed_random;
         case 0x00011810u: return live_should_crouch_after_move;
         case 0x000376d0u: return live_camera_pick_move_camera;
+        case 0x00286790u: return live_sphere_in_view_cone;
+        case 0x000d08e0u: return live_write_match_result;
+        case 0x00297870u: return live_write_character_stats;
         case 0x00294c90u: return live_msg10_load_ring_record;
         case 0x00295250u: return live_msg10_end_a;
         case 0x00295720u: return live_msg10_end_b;

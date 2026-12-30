@@ -341,6 +341,37 @@ def rebuild_after_update(receipt_path):
                              " Report the build's warning")
 
 
+def start_update_check(env):
+    """Asks GitHub for a newer release on a daemon thread, so neither the game's start nor its exit waits for
+    the network, and returns the thread. The runner reads the version from the file and shows it
+    (recomp-runtime/host_notice.c). None in a source checkout or with the check turned off."""
+    version = installed_version(ROOT)
+    if version is None or env.get("RECOMP_UPDATE_CHECK") == "0" or _launcher_json().get("checkUpdates") is False:
+        return None
+    token = f"{os.getpid()}-{uuid.uuid4().hex[:12]}"
+    notice = ROOT / "private" / f"update-notice-{token}.txt"
+    partial = notice.with_suffix(".tmp")
+
+    def check():
+        try:
+            import update
+            release = update.newer(version, timeout=5)
+            if release is not None:
+                update.pick_asset(release["assets"])  # raises when the launcher has nothing to install here
+                partial.write_text(release["tag_name"], encoding="utf-8")
+                partial.replace(notice)
+        except Exception:  # offline, rate limited or an odd answer: the next start asks again
+            try:
+                partial.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+    env.update(RECOMP_VERSION=version, RECOMP_UPDATE_NOTICE=str(notice))
+    thread = threading.Thread(target=check, daemon=True)
+    thread.start()
+    return thread
+
+
 def _can_write_pending_mods(label):
     try:
         import game_process
@@ -450,13 +481,102 @@ def sync_pending_doa4_extras(disc):
                       file=sys.stderr, flush=True)
 
 
+def failure_message(headline, log_path=None):
+    """The dialog text, as the Windows launcher words it: the play log's last lines and where it is."""
+    headline = headline.replace("\x00", "\\x00")
+    if log_path is None:
+        return headline
+    try:
+        lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]
+    except OSError:
+        lines = []
+    sanitized = [line.replace("\x00", "\\x00")[:160] for line in lines]
+    return "\n".join([headline, "", *sanitized, "",
+                      f"Full log: {redact_private(str(log_path))}".replace("\x00", "\\x00")])
+
+
+def wants_dialog(gui_errors, play):
+    """A failure needs a window when no terminal shows it (Steam's Game Mode, a double-clicked
+    script) or a launcher asked. Never in CI or without a desktop; DOA2U.exe has its own."""
+    if sys.platform == "win32" or os.environ.get("CI"):
+        return False
+    if sys.platform != "darwin" and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        return False
+    return gui_errors or (play and (sys.stderr is None or not sys.stderr.isatty()))
+
+
+def dialog_commands(title, message):
+    """Command lines that show an error dialog, best first."""
+    if sys.platform == "darwin":
+        launchers = [ROOT / "private/launcher_macos"]
+    else:
+        launchers = [ROOT / "tools/artifacts/launcher-linux-x86_64", runner_path(ROOT).with_name("recomp_launcher")]
+    commands = []
+    for launcher in launchers:
+        try:
+            # One built before the flag existed would open its settings screen instead.
+            if b"--error-dialog" in launcher.read_bytes():
+                commands.append([str(launcher), "--error-dialog", title, message])
+        except OSError:
+            pass
+    if sys.platform == "darwin":
+        commands.append(["osascript", "-e", "on run argv",
+                         "-e", "display alert (item 1 of argv) message (item 2 of argv) as critical",
+                         "-e", "end run", title, message])
+    else:
+        commands.append(["zenity", "--error", "--no-markup", "--width=720", f"--title={title}", f"--text={message}"])
+        commands.append(["kdialog", "--title", title, "--error", message])
+    return commands
+
+
+_ZENITY_STARTUP_ERRORS = (
+    "cannot open display",
+    "failed to open display",
+    "unable to init server",
+    "could not connect",
+    "unknown option",
+    "this option is not available",
+    "error while loading shared libraries",
+)
+
+
+def _dialog_shown(command, result):
+    if result.returncode == 0:
+        return True
+    tool = Path(command[0]).name
+    if tool == "zenity" and result.returncode == 1:
+        # Zenity returns 1 both when the player dismisses the dialog and when GTK cannot open the display.
+        stderr = (result.stderr or "").lower() if isinstance(result.stderr, str) else ""
+        return not any(marker in stderr for marker in _ZENITY_STARTUP_ERRORS)
+    if tool == "kdialog" and result.returncode == 1:
+        stderr = (result.stderr or "").lower() if isinstance(result.stderr, str) else ""
+        return "could not connect" not in stderr and "cannot connect" not in stderr
+    return False
+
+
+def show_error(game, message):
+    title = "Dead or Alive 1 Ultimate" if game == "doa1u" else "Dead or Alive 2 Ultimate"
+    safe_message = message.replace("\x00", "\\x00")
+    for command in dialog_commands(title, safe_message):
+        try:
+            result = subprocess.run(command, stderr=subprocess.PIPE, text=True, errors="replace")
+            if _dialog_shown(command, result):
+                return
+        except OSError:
+            pass
+    print("No program could show the error dialog.", file=sys.stderr)
+
+
 def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), analog_polls=(),
         widescreen=None, msaa=None, smaa=None, sharpen=None, ao=None, resolution=None, story_finale=False,
         skip_intro=False, unlock_all=True, surround=None, vrr=None, vulkan=False, d3d12=False,
         free_camera=None, random_cpu_costumes=None, hide_dedication=False,
         dump_textures=None, lighting=None, fps=None, saved=False, swimsuits=None,
-        ui_upscale=None, menu_categories=None, game="doa2u"):
-    """saved: settings left as None take launcher.json's choices (settings_env)."""
+        ui_upscale=None, menu_categories=None, game="doa2u", analog_repeats=(), stop_milestone=None,
+        probe=1, input_from_menu=False, gui_errors=False):
+    """saved: settings left as None take launcher.json's choices (settings_env).
+    probe: which isolated play folder to use, so runners on one machine keep separate saves.
+    gui_errors: show a failed game in a dialog."""
     if game not in ("doa2u", "doa1u"):
         raise ValueError(f"Game must be doa2u or doa1u, not {game!r}")
     if seconds is not None and seconds <= 0:
@@ -504,6 +624,15 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
     if len(analog_polls) > 1024 or any(poll <= 0 or poll > 2**64 - 1 or index < 0 or index > 7
                                       for poll, index in analog_polls):
         raise ValueError("Analog polls require positive uint64 polls and indices 0..7, at most 1024")
+    if len(analog_repeats) > 8 or any(first <= 0 or period <= 0 or last < first or last > 2**64 - 1
+                                      or period > 2**64 - 1 or index < 0 or index > 7
+                                      for first, period, last, index in analog_repeats):
+        raise ValueError("Analog repeats require positive uint64 first, period and last polls, last not before"
+                         " first, and indices 0..7, at most 8")
+    if not 1 <= probe <= 8:
+        raise ValueError("Probe must be 1..8")
+    if game != "doa2u" and (stop_milestone is not None or input_from_menu):
+        raise ValueError("Milestones and input from the menu need Dead or Alive 2 Ultimate")
     program_dir = ROOT / ("private/program-doa1u" if game == "doa1u" else "private/program")
     receipt_path = program_dir / "receipt.json"
     if not receipt_path.is_file():
@@ -537,8 +666,8 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
     if sha256(runner) != expected:
         raise ValueError("Runner differs from its successful build receipt")
     # A finale run clears Story, so it keeps its unlocks out of the player's saves.
-    disc = ROOT / ("private/probe-disc" if isolated or (story_finale and game == "doa2u")
-                   else "private/play-disc")
+    disc = ROOT / ("private/probe-disc" + (f"-{probe}" if probe > 1 else "")
+                   if isolated or (story_finale and game == "doa2u") else "private/play-disc")
     prepare_disc(selected.parent, disc)
     if game == "doa2u":
         seed_hdd_cache(disc)
@@ -564,71 +693,92 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
     logs = ROOT / ("private/play-logs" if seconds is None else "private/boot-logs")
     logs.mkdir(exist_ok=True)
     log_path = logs / (uuid.uuid4().hex[:8] + ".log")
+    update_thread = None
     if seconds is None:
         print(f"Play session log={log_path}", flush=True)
-    with log_path.open("x", buffering=1, encoding="utf-8", errors="surrogateescape") as log:
-        log.write(f"runner_sha256={sha256(runner)}\nprogram_manifest={receipt['manifest_sha256']}\n")
-        log.flush()
-        try:
-            command = [str(runner), "--xbe", str(xbe), "--disc-root", str(disc)]
-            if isolated:
-                command.append("--input-script-only")
-            if game == "doa2u":
-                if story_finale:
-                    command.append("--story-finale")
-                if skip_intro:
-                    command.append("--skip-intro")
-                if not unlock_all:
-                    command.append("--no-unlock-all")
-            for poll in start_polls:
-                command.extend(["--input-start-pulse-at", str(poll)])
-            for poll in a_polls:
-                command.extend(["--input-a-pulse-at", str(poll)])
-            for poll, mask in buttons_polls:
-                command.extend(["--input-buttons-pulse-at", str(poll), str(mask)])
-            for poll, index in analog_polls:
-                command.extend(["--input-analog-pulse-at", str(poll), str(index)])
-            code = RELAUNCH
-            # The game's soft reset relaunches its own XBE; a fresh runner is that cold boot.
-            while code == RELAUNCH:
-                with contextlib.ExitStack() as launch_lock:
-                    try:
-                        launch_lock.enter_context(optional_discs.start_lock(ROOT))
-                    except OSError as error:
-                        print(f"Start lock skipped: {error}; the game still plays.", file=sys.stderr, flush=True)
-                    lock_error = None
-                    if game == "doa2u" and not isolated:
-                        with contextlib.ExitStack() as tried:  # the imports below take the lock themselves
-                            lock_error = _take_install_lock(tried)
-                        if lock_error is None:
-                            optional_discs.import_queued_extras(ROOT)
-                            sync_pending_doa3_costumes(disc)
-                            sync_pending_doa4_extras(disc)
-                    lock_error = lock_error or _take_install_lock(launch_lock)
-                    if lock_error is not None:
-                        import game_process
-                        if game_process.import_running(ROOT):
-                            raise ValueError("a disc import or build is still running, and the game could load its "
-                                             "unfinished files. Wait until it is done, then try again")
-                        print(f"Import lock skipped: {lock_error}; the game still plays. "
-                              "Unfinished disc imports wait for the next start.", file=sys.stderr, flush=True)
-                    child = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                             env=settings_env(env, cli, saved, False if game == "doa1u" else swimsuits),
-                                             encoding="utf-8", errors="surrogateescape")
-                with child:
-                    copy = threading.Thread(target=lambda: log.writelines(map(redact_private, child.stdout)))
-                    copy.start()
-                    try:
-                        code = child.wait(timeout=seconds)
-                    finally:
-                        child.kill()  # no-op once it has exited
-                        copy.join()
-                if seconds is not None:
-                    break
-        except subprocess.TimeoutExpired:
-            log.write("\nprobe timed out; child process terminated\n")
-            code = 124
+        if not isolated:
+            update_thread = start_update_check(env)
+    try:
+        with log_path.open("x", buffering=1, encoding="utf-8", errors="surrogateescape") as log:
+            log.write(f"runner_sha256={sha256(runner)}\nprogram_manifest={receipt['manifest_sha256']}\n")
+            log.flush()
+            try:
+                command = [str(runner), "--xbe", str(xbe), "--disc-root", str(disc)]
+                if isolated:
+                    command.append("--input-script-only")
+                if game == "doa2u":
+                    if story_finale:
+                        command.append("--story-finale")
+                    if skip_intro:
+                        command.append("--skip-intro")
+                    if not unlock_all:
+                        command.append("--no-unlock-all")
+                    if input_from_menu:
+                        command.append("--input-from-menu")
+                    if stop_milestone is not None:
+                        command.extend(["--stop-on-milestone", stop_milestone])
+                for poll in start_polls:
+                    command.extend(["--input-start-pulse-at", str(poll)])
+                for poll in a_polls:
+                    command.extend(["--input-a-pulse-at", str(poll)])
+                for poll, mask in buttons_polls:
+                    command.extend(["--input-buttons-pulse-at", str(poll), str(mask)])
+                for poll, index in analog_polls:
+                    command.extend(["--input-analog-pulse-at", str(poll), str(index)])
+                for repeat in analog_repeats:
+                    command.extend(["--input-analog-pulse-every", *map(str, repeat)])
+                code = RELAUNCH
+                # The game's soft reset relaunches its own XBE; a fresh runner is that cold boot.
+                while code == RELAUNCH:
+                    with contextlib.ExitStack() as launch_lock:
+                        try:
+                            launch_lock.enter_context(optional_discs.start_lock(ROOT))
+                        except OSError as error:
+                            print(f"Start lock skipped: {error}; the game still plays.", file=sys.stderr, flush=True)
+                        lock_error = None
+                        if game == "doa2u" and not isolated:
+                            with contextlib.ExitStack() as tried:  # the imports below take the lock themselves
+                                lock_error = _take_install_lock(tried)
+                            if lock_error is None:
+                                optional_discs.import_queued_extras(ROOT)
+                                sync_pending_doa3_costumes(disc)
+                                sync_pending_doa4_extras(disc)
+                        lock_error = lock_error or _take_install_lock(launch_lock)
+                        if lock_error is not None:
+                            import game_process
+                            if game_process.import_running(ROOT):
+                                raise ValueError("a disc import or build is still running, and the game could load its "
+                                                 "unfinished files. Wait until it is done, then try again")
+                            print(f"Import lock skipped: {lock_error}; the game still plays. "
+                                  "Unfinished disc imports wait for the next start.", file=sys.stderr, flush=True)
+                        child = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                                 env=settings_env(env, cli, saved, False if game == "doa1u" else swimsuits),
+                                                 encoding="utf-8", errors="surrogateescape")
+                    with child:
+                        copy = threading.Thread(target=lambda: log.writelines(map(redact_private, child.stdout)))
+                        copy.start()
+                        try:
+                            code = child.wait(timeout=seconds)
+                        finally:
+                            child.kill()  # no-op once it has exited
+                            copy.join()
+                    if seconds is not None:
+                        break
+            except subprocess.TimeoutExpired:
+                log.write("\nprobe timed out; child process terminated\n")
+                code = 124
+    finally:
+        if update_thread is not None and not update_thread.is_alive():
+            notice_path = env.get("RECOMP_UPDATE_NOTICE")
+            if notice_path:
+                try:
+                    Path(notice_path).unlink(missing_ok=True)
+                except OSError:
+                    pass
     print(f"exit={code} log={log_path}")
+    # -2 and -15 are Ctrl+C and Steam's Exit game, not failures; 124 is a probe's own deadline.
+    if gui_errors and code not in (0, RELAUNCH, 124, -2, -15):
+        show_error(game, failure_message(f"The game stopped with exit code {code}.", log_path))
     return code
 
 
@@ -682,6 +832,15 @@ if __name__ == "__main__":
                         help="Use separate probe saves and ignore physical input")
     parser.add_argument("--input-analog-pulse-at", type=int, nargs=2, action="append", default=[],
                         metavar=("POLL", "INDEX"), help="Press A/B/X/Y/Black/White/LTrig/RTrig (0..7)")
+    parser.add_argument("--input-analog-pulse-every", type=int, nargs=4, action="append", default=[],
+                        metavar=("FIRST", "PERIOD", "LAST", "INDEX"),
+                        help="Press that button at poll FIRST and every PERIOD polls through LAST")
+    parser.add_argument("--input-from-menu", action="store_true",
+                        help="Open the main menu first and count the scripted polls from there")
+    parser.add_argument("--stop-on-milestone", metavar="NAME[:COUNT]",
+                        help="Exit 0 when the game reaches this milestone, the COUNTth time (docs/bring-up.md)")
+    parser.add_argument("--probe", type=int, default=1, metavar="N",
+                        help="With --isolated: use separate probe save folder N (1..8)")
     parser.add_argument("--story-finale", action="store_true",
                         help="Debug: Story skips to its last fights with each CPU at 1 life")
     parser.add_argument("--skip-intro", action="store_true",
@@ -698,12 +857,17 @@ if __name__ == "__main__":
                         help="Use the choices saved by the launcher in private/launcher.json")
     parser.add_argument("--launcher", action="store_true",
                         help="Open the Linux settings screen first, then play with its choices")
+    parser.add_argument("--gui-errors", action="store_true",
+                        help="macOS and Linux: show a failed game in a dialog (launcher.sh passes this)")
     args = parser.parse_args()
+    gui_errors = wants_dialog(args.gui_errors or args.launcher, args.play)
+    game = args.game
     try:
         if args.launcher and not open_launcher():
             raise SystemExit(0)
         use_saved = args.saved or args.launcher
         saved = saved_settings() if use_saved else {}
+        game = args.game or saved.get("game", "doa2u")
         # run() merges the settings it forwards to the runner over launcher.json itself (settings_env).
         raise SystemExit(run(None if args.play else args.seconds, args.input_start_pulse_at,
                              args.input_a_pulse_at, args.isolated, args.input_buttons_pulse_at,
@@ -720,7 +884,11 @@ if __name__ == "__main__":
                              args.free_camera, args.random_cpu_costumes, args.no_dedication_card,
                              args.dump_textures, lighting=args.lighting, fps=args.fps, saved=use_saved,
                              swimsuits=args.swimsuits, ui_upscale=args.ui_upscale,
-                             menu_categories=args.menu_categories, game=args.game or saved.get("game", "doa2u")))
+                             menu_categories=args.menu_categories, game=game,
+                             analog_repeats=args.input_analog_pulse_every, stop_milestone=args.stop_on_milestone,
+                             probe=args.probe, input_from_menu=args.input_from_menu, gui_errors=gui_errors))
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"Cannot run game: {error}", file=sys.stderr)
+        if gui_errors:
+            show_error(game, f"Cannot run game: {redact_private(str(error))}")
         raise SystemExit(1)

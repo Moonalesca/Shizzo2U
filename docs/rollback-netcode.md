@@ -304,6 +304,45 @@ rerun frames so rewinding an open Friends or Players overlay does not resend
 duplicate backend requests. Loopback keeps its own order (its generated peer on
 port 0, the local port 1 empty).
 
+### Agreed match setup
+
+Each console works out both fighters for itself, from selection bytes that
+spectating, Story and the demos also write. In #781 a former spectator held
+costume 0 for its own fighter and the opponent held 80. `battle_start_fight`
+(`0xce050`) writes the side records back from the fighters it loaded, so by the
+round start a different costume byte is a different model, and copying either
+byte over the other would only hide it. So the two agree before either loads
+(`live_match_setup.c`), in a hook on `battle_online_start_sync` (`0xd0cf0`), the first call
+`battle_start_fight` makes online:
+
+- Each player's own side is what that player's runner says it is: one fighter
+  in a Single match or a two-player Team Battle, two in a Tag match. The lower
+  virtual address says the stage. Rounds, time and life already come from the
+  session's own settings.
+- The message is content kind 6, with its own version byte, over the same
+  datagram as the costume lists. It carries a nonce that is new for each fight
+  and echoes the other side's, so a late message of the last fight cannot settle
+  this one. It goes again every 50 ms, while frames run, and a side that is done
+  keeps answering.
+- A side whose bytes differ from the agreed setup logs `match setup here
+  differed` and rewrites its side records, lists, rosters and the header its
+  spectators load from. A side that already agrees writes nothing.
+- The wait ends when the game loses the match, or after 15 s without an answer.
+  The game's own picks then stay.
+
+The hash of the setup each side holds as the session starts is part of the
+rollback session id. If the two still differ, neither accepts the other's pads,
+so frame 0 never runs and the session ends as a timeout. The `RNG seed inputs`
+log line has the hash on both sides.
+
+Survival and larger Team Battles skip this: they have no rollback session, and
+their members can be more than two players. The round start then clears the list
+places a fight does not use, in Tag matches too.
+
+This is tested over synthetic guest RAM only (`live_fight_test.c`). It has not
+been played on two runners yet, and which code first writes the wrong pick in
+#781 is still not known.
+
 ## Netplay stats
 
 PC SETTINGS' **Netplay Stats** row, off by default, renders a native-resolution
@@ -344,6 +383,12 @@ counters; it writes no guest memory, input record or desync hash, so it is safe
 in a Live fight and applies at once online (the reworked ImGui card has been
 verified in unit and presenter tests, not yet in a live SyncTest run).
 
+A match that desyncs also shows a red banner at the top of the picture, `DESYNC
+DETECTED - MATCH WILL NOT COUNT`, whether the row is on or not, until its fight
+is left. Like the card, it is host output only. In DOA1U, whose ranking code is
+not hooked, and after a desync found once the result was already written, it
+says only `DESYNC DETECTED`.
+
 ## Transport and pacing
 
 `netplay.c` sends one UDP packet per frame, and repeats the newest one every
@@ -357,7 +402,7 @@ repeated pads compress tightly and the next packet covers a lost one without
 resends. Packets from any address other than the
 configured peer are dropped, and a malformed packet changes nothing. The
 session id is a hash of the values that seed the match's RNG, which both sides
-hold (`recomp_netplay_session_id`). Every session packet carries it, so a late
+hold, and of the agreed match setup (`recomp_netplay_session_id`). Every session packet carries it, so a late
 packet of the last match cannot end or feed the next one. A runner of another
 version is refused before a match, by the build digest.
 
@@ -559,7 +604,9 @@ Limits of the transport:
   half a second, then sends `D2EN` (the session ended, the player stays in the
   match) or `D2BY` (the player leaves) six times over half a second. A side that
   gets a normal `D2EN` before its own stop frame still runs up to it on the pads
-  it holds, and does not wait there for the last ack. When neither the ack nor a
+  it holds, and does not wait there for the last ack. A side that already ran
+  ahead of those pads on guesses, as when the other player picks Pause and Quit,
+  hands the fight back to the game with no dump and no `FALLBACK` mark. When neither the ack nor a
   `D2EN` comes, a side holding every pad finishes after 2 s. For 15 s after a
   session ends, the transport answers an opponent that still sends with this
   side's last pads and goodbye (`answer_ended` in `live_transport.c`), so a
@@ -594,7 +641,16 @@ side ends first); writes guest RAM to
 `RECOMP_ROLLBACK_DUMP` when that is set (as of the frame that found it, a
 few frames after the checked one); and marks the netplay card with `DESYNC`.
 The session goes on with rollback, and later checks of that match stay quiet.
-So a false alarm costs a log line and a dump, not the match. Loopback runs
+
+The match no longer counts in DOA2U's rankings, on either side. The game writes
+a match as lost and unfinished when it starts (`0xd07f0`) and writes the result
+over that when it ends (`0xd08e0`), as running totals. Blocking only the last
+write would leave both players with the loss, and the next match would upload the
+desynced one anyway. So the match-end hook (`live_fight.c`) writes back the
+points, win streak and unfinished count from before the match, and the character
+board (`0x297870`) is left alone. The next match starts clean. A desync found
+only after the result was written cannot undo it. A false alarm costs the
+match's ranking result as well as a log line and a dump. Loopback runs
 make no desync checks. A side stalled on the other still compares. Every 20 matching checks
 the log says so, with the slowest check.
 
@@ -657,7 +713,11 @@ One camera byte is not local: `camera_pick_move_camera` (`0x376d0`) picks a
 move's camera side from the picture's shape, and `0x87d49f` holds the result,
 which the fight reads. A 16:9 and a 4:3 player could then play different
 fights. In a session the hook gives both the 4:3 answer, and the byte stays
-checked. With the whole of guest
+checked. A thrown accessory (`fighter_accessory_item_update`, `0x53680`) had the
+same problem: it comes to rest when it leaves the camera's view, and only then
+may the throw move start again. Its view test (`0x286790`, called from
+`0x53fb5`) now uses the 4:3 cone on both sides; drawing keeps each PC's own.
+With the whole of guest
 RAM hashed, the first live round failed its first check after the HUD
 appeared, at frame 1,500, and both sides' guest RAM at that frame differed in
 15 bytes, all of them HUD colours. SyncTest and the dumps still compare them.

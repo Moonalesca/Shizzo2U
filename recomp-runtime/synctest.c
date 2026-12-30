@@ -110,6 +110,11 @@ bool recomp_synctest_loop(void)
     return loop_mode;
 }
 
+bool recomp_synctest_replaying(void)
+{
+    return enabled && phase == PHASE_REPLAY;
+}
+
 void recomp_synctest_configure(bool on, unsigned frames, bool loop)
 {
     if (verbose < 0) verbose = getenv("RECOMP_SYNCTEST_VERBOSE") != NULL;
@@ -135,7 +140,7 @@ void recomp_synctest_set_modules(const RecompSyncTestModule *table, size_t count
             count, (unsigned)MAX_MODULES);
         exit(2);
     }
-    memcpy(modules, table, count * sizeof *table);
+    if (count != 0u) memcpy(modules, table, count * sizeof *table);
     module_count = count;
     allocated = false;
     ring_layout_changed = true;

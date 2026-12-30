@@ -8,6 +8,7 @@
 #include "dsound_api_adapter.h"
 #include "dsound_buffer_adapter.h"
 #include "dsound_stream_adapter.h"
+#include "host_notice.h"
 #include "host_time.h"
 #include "input_keyboard_win32.h"
 #include "live_client.h"
@@ -27,6 +28,7 @@
 #include "jukebox.h"
 #include "jukebox_import.h"
 #include "jukebox_toast.h"
+#include "milestones.h"
 #include "mod_loader.h"
 #include "ko_replay.h"
 #include "big_xpr.h"
@@ -42,6 +44,7 @@
 #include "language_settings.h"
 #include "select_memory.h"
 #include "sparring_dummy.h"
+#include "sparring_record.h"
 #include "stage_variant_hud.h"
 #include "vs_cpu.h"
 #include "button_config.h"
@@ -145,10 +148,15 @@ static void filterHostPad(std::uint32_t port, RecompInputGamepad *gamepad, bool 
     quitPrompt(port, sampled ? gamepad : nullptr);
     if (!sampled) {
         recomp_live_tv_filter_pad(port, nullptr, 0u);
+        recomp_sparring_record_filter_pad(port, nullptr);
         recomp_rebind_release(port); // an unplugged pad cannot let go of a button
         return;
     }
-    if (recomp_quit_prompt_open()) return;
+    if (recomp_quit_prompt_open()) {
+        recomp_sparring_record_filter_pad(port, nullptr); // the held Back was the prompt's
+        return;
+    }
+    recomp_sparring_record_filter_pad(port, gamepad);
     const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
     recomp_live_tv_filter_pad(port, gamepad, static_cast<std::uint64_t>(now));
@@ -293,7 +301,9 @@ static void pcSettingChanged(unsigned setting, unsigned choice, void *)
     case RECOMP_PC_FPS: recomp_d3d_presenter_set_fps(recomp_pc_fps_value(choice)); break;
     case RECOMP_PC_FIGHT_HUD: if (!pcHudLocked) recomp_combo_hud_set_choice(choice); break;
     case RECOMP_PC_JUKEBOX_TOAST: recomp_jukebox_toast_set_enabled(choice == 1u); break;
-    case RECOMP_PC_REMEMBER_PICKS: recomp_select_memory_set_enabled(choice == 1u); break;
+    case RECOMP_PC_REMEMBER_PICKS:
+        recomp_select_memory_set_enabled(!scriptedInputOnly && choice == 1u);
+        break;
     case RECOMP_PC_KEYBOARD_PORT: recomp_input_host_set_keyboard_port(choice); break;
     case RECOMP_PC_FRAME_DATA:
         if (!pcHudLocked) recomp_combo_hud_set_frame_data(hudScopeEnabled(choice, onlineApplied));
@@ -301,10 +311,17 @@ static void pcSettingChanged(unsigned setting, unsigned choice, void *)
     case RECOMP_PC_NETPLAY_STATS: recomp_netplay_stats_set_enabled(choice == 1u); break;
     case RECOMP_PC_NETPLAY_DELAY: recomp_netplay_session_set_delay_choice(choice); break;
     case RECOMP_PC_VOICE_CHAT: recomp_voice_capture_set_chat(choice); break;
+    case RECOMP_PC_CHAT_VOLUME: recomp_live_voice_set_volume(choice * RECOMP_PC_CHAT_VOLUME_STEP); break;
+    case RECOMP_PC_MICROPHONE:
+        recomp_voice_capture_set_device(choice != 0u ? pcStore.microphones[choice - 1u].c_str() : "");
+        break;
     case RECOMP_PC_TEXT_CHAT: recomp_live_chat_set_placement(choice); break;
     case RECOMP_PC_SPARRING_DUMMY: recomp_sparring_dummy_set_enabled(choice == 1u); break;
+    case RECOMP_PC_DUMMY_PLAYBACK: recomp_sparring_record_set_loop(choice == 1u); break;
     case RECOMP_PC_STAGE_SELECT: applyStageSelect(choice); break;
     case RECOMP_PC_VERSUS_CPU: recomp_vs_cpu_set_level(choice); break;
+    case RECOMP_PC_SOCD: recomp_input_host_set_socd(choice); break;
+    case RECOMP_PC_STICK_DEADZONE: recomp_input_host_set_stick_deadzone(RECOMP_PC_DEADZONES[choice]); break;
     case RECOMP_PC_DISPLAY_MODE: recomp_d3d_presenter_set_display_mode(choice); break;
     case RECOMP_PC_RESOLUTION:
     case RECOMP_PC_MSAA:
@@ -330,6 +347,23 @@ static const char *hostPadName(unsigned port)
     return port < RECOMP_INPUT_PORT_COUNT && recomp_input_host_pad_name(port, names[port]) ? names[port] : nullptr;
 }
 static const char *pcPadName(unsigned port, void *) { return hostPadName(port); }
+static const char *pcMicrophone(unsigned index, void *)
+{
+    return index < pcStore.microphones.size() ? pcStore.microphones[index].c_str() : nullptr;
+}
+
+/* The Microphone row's devices, and the saved one while it is unplugged.
+   shortcut: listed at boot, so one plugged in later shows at the next start; list again as the page opens if players ask. */
+static void listMicrophones(const std::string &saved)
+{
+    const auto add = [](const char *name, void *) {
+        std::vector<std::string> &names = pcStore.microphones;
+        if (name[0] != '\0' && names.size() < 32u && std::find(names.begin(), names.end(), name) == names.end())
+            names.emplace_back(name);
+    };
+    add(saved.c_str(), nullptr);
+    recomp_voice_capture_devices(add, nullptr);
+}
 
 static void pcSettingsClosed(void *)
 {
@@ -428,6 +462,8 @@ static void installPcSettings(bool online)
     if (height > 0) pcStore.primaryHeight = height;
     if (width * 9 > height * 16 && width < height * 3) pcStore.ultrawideShape = std::to_string(width) + ":" + std::to_string(height);
 #endif
+    const std::string microphone = recomp_pc_settings_microphone(launcherSettings);
+    listMicrophones(microphone);
     std::uint8_t choices[RECOMP_PC_SETTING_COUNT];
     recomp_pc_settings_read(launcherSettings, pcStore, choices);
     // The rows that apply at once show what is running. Online turns the free camera
@@ -447,23 +483,28 @@ static void installPcSettings(bool online)
     recomp_hold_feedback_set_enabled(hudScopeEnabled(choices[RECOMP_PC_HOLD_FEEDBACK], online));
     recomp_combo_hud_set_choice(choices[RECOMP_PC_FIGHT_HUD]);
     recomp_jukebox_toast_set_enabled(choices[RECOMP_PC_JUKEBOX_TOAST] == 1u);
-    recomp_select_memory_set_enabled(choices[RECOMP_PC_REMEMBER_PICKS] == 1u);
+    recomp_select_memory_set_enabled(!scriptedInputOnly && choices[RECOMP_PC_REMEMBER_PICKS] == 1u);
     recomp_sparring_dummy_set_online(online);
     recomp_sparring_dummy_set_enabled(choices[RECOMP_PC_SPARRING_DUMMY] == 1u);
+    recomp_sparring_record_set_loop(choices[RECOMP_PC_DUMMY_PLAYBACK] == 1u);
     recomp_vs_cpu_set_online(online);
     recomp_vs_cpu_set_level(choices[RECOMP_PC_VERSUS_CPU]);
     applyStageSelect(choices[RECOMP_PC_STAGE_SELECT]);
     recomp_input_host_set_keyboard_port(choices[RECOMP_PC_KEYBOARD_PORT]);
+    recomp_input_host_set_socd(choices[RECOMP_PC_SOCD]);
+    recomp_input_host_set_stick_deadzone(RECOMP_PC_DEADZONES[choices[RECOMP_PC_STICK_DEADZONE]]);
     recomp_combo_hud_set_frame_data(hudScopeEnabled(choices[RECOMP_PC_FRAME_DATA], online));
     /* Host text over a rollback fight: no guest state, so it applies at once, online too. */
     recomp_netplay_stats_set_enabled(choices[RECOMP_PC_NETPLAY_STATS] == 1u);
     recomp_netplay_session_set_delay_choice(choices[RECOMP_PC_NETPLAY_DELAY]);
+    recomp_voice_capture_set_device(microphone.c_str());
     recomp_voice_capture_set_chat(choices[RECOMP_PC_VOICE_CHAT]);
+    recomp_live_voice_set_volume(choices[RECOMP_PC_CHAT_VOLUME] * RECOMP_PC_CHAT_VOLUME_STEP);
     recomp_live_chat_set_placement(choices[RECOMP_PC_TEXT_CHAT]);
     const RecompPcSettingsHost host{pcSettingChanged, pcSettingsClosed, nullptr,
         recomp_fight_menu_plate, recomp_fight_menu_title, recomp_fight_menu_text,
-        recomp_fight_menu_description, recomp_fight_menu_buttons, recomp_fight_menu_sound, pcPadName,
-        recomp_extras_import_confirm, recomp_extras_import_status};
+        recomp_fight_menu_description, recomp_fight_menu_buttons, recomp_fight_menu_sound, pcPadName, pcMicrophone,
+        recomp_extras_import_confirm, recomp_extras_import_status, recomp_input_host_step_port};
     recomp_pc_settings_install(&host, choices);
     // The renderer may not have a window yet; it keeps the mode until it has one.
     recomp_d3d_presenter_set_display_mode(choices[RECOMP_PC_DISPLAY_MODE]);
@@ -724,12 +765,32 @@ static void applyOnlineSwitch()
     const bool online = onlineRequested.load(std::memory_order_relaxed);
     if (online == onlineApplied) return;
     setOnlineMode(online);
+    if (online) recomp_host_notice_online(recomp_host_monotonic_ms_u64());
     std::fprintf(stderr, "recomp runner: %s\n",
         online ? "logged on to DOA ONLINE: online mode on" : "left DOA ONLINE: online mode off");
 }
 
+/* Ends a scripted run at its --stop-on-milestone; see milestones.h. */
+static void stopAtMilestone(const char *milestone)
+{
+    if (milestone != nullptr) recomp_stop(0, "milestone:%s", milestone);
+}
+
+/* --input-from-menu: START and A by turns open the main menu, past whatever
+   dialogs the saves bring up, and the input schedule counts its polls from
+   there. The pause rides in inputPulses, so a SyncTest rewind restores it. */
+static void openMenu(std::uint32_t frame)
+{
+    if (!inputPulses.paused) return;
+    if (recomp_game_progress() == RECOMP_GAME_PROGRESS_MENU) inputPulses.paused = false;
+    else if (frame % 64u == 0u) recomp_input_pulse_source_press_buttons(&inputPulses, RECOMP_INPUT_BUTTON_START);
+    else if (frame % 64u == 32u) recomp_input_pulse_source_press_analog(&inputPulses, RECOMP_INPUT_ANALOG_A);
+}
+
 static void onSwap(std::uint32_t frame)
 {
+    stopAtMilestone(recomp_milestones_frame(frame));
+    openMenu(frame);
     applyOnlineSwitch();
     recomp_ko_replay_frame(); // steers the replay before hit_voice listens to it
     if (recomp_hit_voice_wants_hints()) {
@@ -759,7 +820,9 @@ static void onSwap(std::uint32_t frame)
     recomp_live_voice_pump(voice_now);
     recomp_xvoice_poll_mute_key(recomp_input_keyboard_poll_key(0x76u), recomp_input_keyboard_text_wanted());
     recomp_live_chat_frame();
+    recomp_host_notice_frame(voice_now);
     recomp_stage_variant_hud_on_frame();
+    recomp_sparring_record_frame(padRebindActive() && !recomp_synctest_enabled());
     recomp_overlay_stage_select_on_frame();
     updateButtonPrompts(true);
     if (!cardPending) return;
@@ -784,6 +847,7 @@ static void onFrameBoundary(std::uint32_t frame)
     const RecompSyncTestResult result = recomp_synctest_frame(frame);
     if (result == RECOMP_SYNCTEST_MISMATCH) recomp_stop(2, "synctest:mismatch");
     if (result == RECOMP_SYNCTEST_SKIP) recomp_stop(3, "synctest:skip");
+    if (result == RECOMP_SYNCTEST_MATCH) stopAtMilestone(recomp_milestones_synctest_match(frame));
     if (result == RECOMP_SYNCTEST_MATCH && !recomp_synctest_loop())
         recomp_stop(0, "synctest:match");
 }
@@ -854,6 +918,10 @@ int main(int argc, char **argv)
         if (argument == "--input-script-only") {
             scriptedInputOnly = true;
             inputPulses.base = nullptr;
+            continue;
+        }
+        if (argument == "--input-from-menu") {
+            inputPulses.paused = true;
             continue;
         }
         if (argument == "--story-finale") {
@@ -946,6 +1014,13 @@ int main(int argc, char **argv)
             }
             continue;
         }
+        if (argument == "--stop-on-milestone" && i + 1 < argc) {
+            if (!recomp_milestones_stop_on(argv[++i])) {
+                std::cerr << "recomp runner: unknown milestone or bad count: " << argv[i] << '\n';
+                return 64;
+            }
+            continue;
+        }
         if ((argument != "--xbe" && argument != "--disc-root" &&
              argument != "--expect-stop" && argument != "--milestone-log") || i + 1 >= argc) {
             std::cerr << "usage: recomp_program_runner --xbe <path> [--disc-root <path>]"
@@ -954,8 +1029,8 @@ int main(int argc, char **argv)
                 " [--input-buttons-pulse-at <poll> <decimal-mask>]"
                 " [--input-analog-pulse-at <poll> <button-index>]"
                 " [--input-analog-pulse-every <first-poll> <period> <last-poll> <button-index>]"
-                " [--input-script-only] [--story-finale] [--skip-intro] [--no-unlock-all]"
-                " [--precompile-shaders]\n";
+                " [--input-script-only] [--input-from-menu] [--story-finale] [--skip-intro] [--no-unlock-all]"
+                " [--precompile-shaders] [--stop-on-milestone <name>[:<count>]]\n";
             return 64;
         }
         const std::string value = argv[++i];
@@ -1067,7 +1142,8 @@ static void bootGuest()
     recomp_costume_inject_install();
     /* Christie plays once tools/import_christie.py has put her files in private/christie (installMods). */
     recomp_christie_set_enabled(true);
-    recomp_select_memory_install((privateFolder() + "/last-picks.json").c_str(), online);
+    /* Scripted isolated runs leave private/last-picks.json untouched while still reading launcher.json. */
+    recomp_select_memory_install(scriptedInputOnly ? nullptr : (privateFolder() + "/last-picks.json").c_str(), online);
     recomp_language_settings_install(recomp_disc_root_path, online);
     installHitVoices();
     recomp_ko_replay_install(online);
