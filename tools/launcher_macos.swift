@@ -212,8 +212,10 @@ enum SchemaValue {
             guard let num = raw as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() else { return false }
             return num.boolValue == expected
         case .int(let expected):
-            guard let num = raw as? NSNumber, CFGetTypeID(num) != CFBooleanGetTypeID() else { return false }
-            return num.intValue == expected && num.doubleValue == Double(expected)
+            guard let num = raw as? NSNumber,
+                  CFGetTypeID(num) != CFBooleanGetTypeID(),
+                  !CFNumberIsFloatType(num) else { return false }
+            return num.intValue == expected
         case .string(let expected):
             return (raw as? String) == expected
         }
