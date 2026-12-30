@@ -280,15 +280,21 @@ def expected_replaced_table(game_text):
 
 
 def check_readme_block(root, start_marker, end_marker, expected):
-    """Return True unless README.md has the marked block and it differs."""
+    """Return True unless README.md has an incomplete or stale marked block."""
     readme_path = root / "README.md"
     if not readme_path.is_file():
         return True
     text = readme_path.read_text(encoding="utf-8")
-    if start_marker not in text or end_marker not in text:
+    has_start = start_marker in text
+    has_end = end_marker in text
+    if not has_start and not has_end:
         return True
+    if not (has_start and has_end):
+        return False
     start = text.index(start_marker) + len(start_marker)
-    end = text.index(end_marker, start)
+    end = text.find(end_marker, start)
+    if end == -1:
+        return False
     return text[start:end].strip() == expected.strip()
 
 

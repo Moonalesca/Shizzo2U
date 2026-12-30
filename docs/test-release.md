@@ -45,9 +45,10 @@ launch copies about 700 MB of the game's disc archives into its hard-disk
 cache, which takes a few seconds. Saves and the cache live in
 private\play-disc. Start + Back + both triggers resets the game.
 
-In-game settings: SETTINGS > PC SETTINGS on the main menu, or QUICK SETTINGS
-in an offline pause menu, changes display, graphics, audio, gameplay, HUD and
-controller settings.
+In-game settings (DOA2 Ultimate only): SETTINGS > PC SETTINGS on the main menu,
+or QUICK SETTINGS in an offline pause menu, changes display, graphics, audio,
+gameplay, HUD and controller settings. DOA1 Ultimate reads shared chat and
+netplay settings from DOA2 Ultimate's PC SETTINGS page.
 
 Optional discs: after the build, choose GAME > Import Disc, or drop a disc
 image or folder on Launcher.exe. Each comes from your own copy:
@@ -63,8 +64,8 @@ image or folder on Launcher.exe. Each comes from your own copy:
 - DOA2: Hardcore (PS2, USA) and Dead or Alive (PlayStation, USA; choose the
   .cue): extra costumes.
 
-BONUS > JUKEBOX on the main menu swaps in-game music, and MP3, WAV or FLAC
-files in the user_music folder join it.
+In DOA2 Ultimate, BONUS > JUKEBOX on the main menu swaps in-game music, and
+MP3, WAV or FLAC files in the user_music folder join it.
 
 Mods and texture packs: put each file mod in its own folder under mods, and
 replacement textures (PNG or DDS) in textures\replacement, then restart the
@@ -98,9 +99,11 @@ On Windows, allow the game through the firewall when asked.
 - DOA TV (DOA2 Ultimate only): the DOA TV icon on the DOA ONLINE menu watches
   public lobbies without taking a player slot.
 - Voice chat: 48 kHz Opus. It starts Muted: you hear the others, and your
-  microphone stays off until you press F7. PC SETTINGS > Audio > Voice Chat
-  chooses Muted, On or Off.
-- Text chat: press T to type a message, and F8 to hide or show the chat.
+  microphone stays off until you press F7. DOA2 Ultimate's PC SETTINGS > Audio
+  > Voice Chat chooses Muted, On or Off (change it there for DOA1 Ultimate too).
+- Text chat: press T to type a message, and F8 to hide or show the chat. DOA2
+  Ultimate's PC SETTINGS > HUD > Text Chat changes placement or turns it off
+  (for DOA1 Ultimate too).
 
 Versus is the game's own again: two controllers on one machine, or one
 controller against the CPU.

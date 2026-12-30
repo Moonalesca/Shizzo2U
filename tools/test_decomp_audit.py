@@ -133,7 +133,9 @@ class DecompAuditTests(unittest.TestCase):
         self.assertFalse(report["issues"]["readme_out_of_sync"])
         readme = (decomp_audit.ROOT / "README.md").read_text(encoding="utf-8")
         self.assertIn(decomp_audit.GRID_START, readme)
+        self.assertIn(decomp_audit.GRID_END, readme)
         self.assertIn(decomp_audit.REPLACED_START, readme)
+        self.assertIn(decomp_audit.REPLACED_END, readme)
 
     def test_detects_stale_replaced_code_table(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -149,6 +151,21 @@ class DecompAuditTests(unittest.TestCase):
                     encoding="utf-8",
                 )
                 self.assertEqual(decomp_audit.audit(root)["issues"]["readme_out_of_sync"], stale)
+
+    def test_rejects_incomplete_or_inverted_replaced_code_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_fixture(root)
+            table = decomp_audit.audit(root)["replaced_table"]
+            readme = root / "README.md"
+            grid = readme.read_text(encoding="utf-8")
+            for suffix in (
+                f"{decomp_audit.REPLACED_START}\n{table}\n",
+                f"{table}\n{decomp_audit.REPLACED_END}\n",
+                f"{decomp_audit.REPLACED_END}\n{table}\n{decomp_audit.REPLACED_START}\n",
+            ):
+                readme.write_text(f"{grid}{suffix}", encoding="utf-8")
+                self.assertTrue(decomp_audit.audit(root)["issues"]["readme_out_of_sync"])
 
     def test_export_rejects_empty_group_selection(self):
         with tempfile.TemporaryDirectory() as tmp:

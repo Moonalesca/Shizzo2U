@@ -89,10 +89,11 @@ first launch copies about 700 MB of the game's disc archives into its
 hard-disk cache, which takes a few seconds. Saves and the cache live in
 private/play-disc. Start + Back + both triggers resets the game.
 
-In-game, SETTINGS > PC SETTINGS (or QUICK SETTINGS in an offline pause menu)
-changes settings. BONUS > JUKEBOX swaps in-game music. File mods go in their
-own folders under mods, and replacement textures in textures/replacement;
-restart the game after adding them.
+In DOA2 Ultimate, SETTINGS > PC SETTINGS (or QUICK SETTINGS in an offline pause
+menu) changes settings, and BONUS > JUKEBOX swaps in-game music (DOA1 Ultimate
+does not have these menus). File mods go in their own folders under mods, and
+replacement textures in textures/replacement; restart the game after adding
+them.
 
 With Unlocks on Everything (the default), every character and costume is
 unlocked while you play, but your profile saves only what you earn. Earn
@@ -121,9 +122,11 @@ different mods (added costumes aside), do not see each other's sessions.
 - DOA TV (DOA2 Ultimate only): the DOA TV icon on the DOA ONLINE menu watches
   public lobbies without taking a player slot.
 - Voice chat: 48 kHz Opus. It starts Muted: you hear the others, and your
-  microphone stays off until you press F7. PC SETTINGS > Audio > Voice Chat
-  chooses Muted, On or Off.
-- Text chat: press T to type a message, and F8 to hide or show the chat.
+  microphone stays off until you press F7. DOA2 Ultimate's PC SETTINGS > Audio
+  > Voice Chat chooses Muted, On or Off (change it there for DOA1 Ultimate too).
+- Text chat: press T to type a message, and F8 to hide or show the chat. DOA2
+  Ultimate's PC SETTINGS > HUD > Text Chat changes placement or turns it off
+  (for DOA1 Ultimate too).
 
 Versus is the game's own again: two controllers on one machine, or one
 controller against the CPU.
