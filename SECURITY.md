@@ -13,8 +13,9 @@ response time.
 
 In scope: the runner's handling of network data, the matchmaker, the updater,
 and the disc and mod importers. Test against your own matchmaker
-(`python tools/matchmaker.py`, then set `RECOMP_LIVE_SERVER`), not the
-project's server or other players.
+(`python tools/matchmaker.py --address 127.0.0.1`, then set
+`RECOMP_LIVE_SERVER=127.0.0.1:47700` for the runner), not the project's server
+or other players.
 
 ## Online accounts and IP addresses
 

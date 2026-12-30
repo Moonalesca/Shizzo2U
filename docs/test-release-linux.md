@@ -74,10 +74,10 @@ Bindings on GAMEPLAY; and Music Folder on JUKEBOX. Choose Import Disc on GAME
 (or drop an optional disc image or folder on the window) to import DOA3, DOA4,
 DOAXBV or decrypted Dimensions soundtracks and extras (DOA3 costumes and
 Christie, DOA4 hit voices/costumes/slope throws, DOAXBV swimsuits), or DOA2:
-Hardcore (PS2) and Dead or Alive (PlayStation) discs for their costumes (DOA4
-soundtrack and voice imports require `ffmpeg` with the `xma1` decoder installed
-on your system, e.g. `sudo apt install ffmpeg`). Drop Disc 2 on the window or
-choose Disc 2 ISO on GAME to build the game, then choose START GAME on the GAME
+Hardcore (PS2, USA) and Dead or Alive (PlayStation, USA; select the .cue with
+its .bin files beside it) discs for their costumes (DOA4 soundtrack and voice
+imports require `ffmpeg` with the `xma1` decoder installed on your system, e.g.
+`sudo apt install ffmpeg`). Drop Disc 2 on the window or choose Disc 2 ISO on GAME to build the game, then choose START GAME on the GAME
 page. Settings that apply only to DOA2 Ultimate are hidden while DOA1 Ultimate
 is selected.
 A controller, the mouse or touch work; on the keyboard, arrows move and

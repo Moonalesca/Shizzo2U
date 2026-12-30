@@ -51,9 +51,10 @@ Choose GAME > IMPORT DISC or drop a DOA3, DOA4, DOAXBV, or decrypted
 Dimensions disc image or folder onto the launcher to import soundtracks and
 extras. A DOA3 disc also adds costumes and playable Christie (Japan 3.1 /
 Europe 3.2), a DOA4 disc also imports hit voices, costumes and Christie's
-slope throws, and a DOAXBV disc sets up swimsuits. DOA2: Hardcore (PS2) and
-Dead or Alive (PlayStation, the .cue file) discs add costumes. The game installs NumPy and
-Pillow in private/venv automatically when a costume import needs them. Keep
+slope throws, and a DOAXBV disc sets up swimsuits. DOA2: Hardcore (PS2, USA)
+and Dead or Alive (PlayStation, USA; select the .cue with its .bin files beside
+it) discs add costumes. The game installs NumPy and Pillow in private/venv
+automatically when a costume import needs them. Keep
 your disc accessible and connect to the internet for the first import. See
 private/import.log for details.
 

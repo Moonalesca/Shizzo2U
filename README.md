@@ -45,7 +45,7 @@ at 60 fps, but at up to 4K, in widescreen, and with a few extras.
 - **Any controller**: Xbox, PlayStation and others, or the keyboard. Rebind
   buttons from the game's Options menu.
 - **Everything unlocked** from the start, or earn it yourself if you prefer.
-- **Playable Christie**, imported from your own DOA3 disc.
+- **Playable Christie**, imported from your own Japanese or European DOA3 disc.
 - **Imported costumes** from DOA1, DOA1 Ultimate, DOA2: Hardcore, DOA3 and
   DOA4, plus **DOAXBV swimsuits**, all built from your own discs. See
   [DOAXBV swimsuits](docs/doaxbv-swimsuits.md).

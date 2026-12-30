@@ -280,16 +280,16 @@ def expected_replaced_table(game_text):
 
 
 def check_readme_block(root, start_marker, end_marker, expected):
-    """Return True unless README.md has an incomplete or stale marked block."""
+    """Return True unless README.md has an incomplete, duplicate or stale marked block."""
     readme_path = root / "README.md"
     if not readme_path.is_file():
         return True
     text = readme_path.read_text(encoding="utf-8")
-    has_start = start_marker in text
-    has_end = end_marker in text
-    if not has_start and not has_end:
+    start_count = text.count(start_marker)
+    end_count = text.count(end_marker)
+    if start_count == 0 and end_count == 0:
         return True
-    if not (has_start and has_end):
+    if start_count != 1 or end_count != 1:
         return False
     start = text.index(start_marker) + len(start_marker)
     end = text.find(end_marker, start)
@@ -412,10 +412,13 @@ def audit(root=ROOT):
         for base in sorted(cluster_map)
     ]
 
+    registry_table = expected_readme_table(registry)
     replaced_table = expected_replaced_table(regions["game_text"])
-    readme_in_sync = check_readme_block(
-        root, GRID_START, GRID_END, expected_readme_table(registry)
-    ) and check_readme_block(root, REPLACED_START, REPLACED_END, replaced_table)
+    grid_in_sync = check_readme_block(root, GRID_START, GRID_END, registry_table)
+    replaced_in_sync = check_readme_block(
+        root, REPLACED_START, REPLACED_END, replaced_table
+    )
+    readme_in_sync = grid_in_sync and replaced_in_sync
 
     return {
         "totals": {
@@ -426,6 +429,7 @@ def audit(root=ROOT):
             "registry_entries": len(registry),
         },
         "regions": regions,
+        "registry_table": registry_table,
         "replaced_table": replaced_table,
         "groups": group_summaries,
         "clusters": clusters,
@@ -433,6 +437,8 @@ def audit(root=ROOT):
             "duplicates": duplicates,
             "unknown_bound": unknown_bound,
             "untested_groups": untested_groups,
+            "readme_grid_out_of_sync": not grid_in_sync,
+            "readme_replaced_out_of_sync": not replaced_in_sync,
             "readme_out_of_sync": not readme_in_sync,
             "unregistered_bound": unregistered_bound,
         },
@@ -504,10 +510,18 @@ def format_report(report, show_clusters=False):
         f"Untested decomp groups   : {len(issues['untested_groups'])}"
         + (f" ({', '.join(issues['untested_groups'])})" if issues["untested_groups"] else "")
     )
+    grid_stale = issues.get("readme_grid_out_of_sync", False)
+    replaced_stale = issues.get("readme_replaced_out_of_sync", False)
     lines.append(
-        f"README grid in sync      : {'no' if issues['readme_out_of_sync'] else 'yes'}"
+        f"README grid in sync      : {'no' if grid_stale else 'yes'}"
     )
-    if issues["readme_out_of_sync"]:
+    lines.append(
+        f"README replaced in sync  : {'no' if replaced_stale else 'yes'}"
+    )
+    if grid_stale:
+        lines.append("Expected function-status grid:")
+        lines.append(report["registry_table"])
+    if replaced_stale:
         lines.append("Expected replaced-code table:")
         lines.append(report["replaced_table"])
     lines.append(

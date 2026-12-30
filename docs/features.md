@@ -617,6 +617,9 @@ game. Your disc files are never changed.
 
 - **Archive entries:** Use the entry's full name (`<name>.adx`) or its number
   (`10.adx`). If several archives hold the same entry, add it to each.
+- **Moveset mods:** Keep the original `.bin` and `.mot` names and put both
+  files together in `mods/<mod>/DOA2/datahdd.afs/`; files left loose in
+  `mods/<mod>/` are ignored.
 - **Music and sound:** A plain PCM WAV can replace an ADX entry. The game
   converts it once and keeps its loop points.
 - **Load order:** Mods load by name, and later mods win. To choose the order,
