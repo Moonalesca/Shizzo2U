@@ -16,6 +16,11 @@
 
 extern "C" void recomp_audio_output_test_reset(void);
 extern "C" void recomp_audio_output_test_lose_device(void);
+extern "C" void recomp_audio_output_test_lose_reverb_device(void);
+extern "C" void recomp_audio_output_test_fail_wet_put(int fail);
+extern "C" const void *recomp_audio_output_test_voice_stream(uint32_t slot);
+extern "C" const void *recomp_audio_output_test_voice_wet_stream(uint32_t slot);
+extern "C" uint64_t recomp_audio_output_test_voice_bytes(uint32_t slot);
 extern "C" void recomp_audio_output_test_retry_now(void);
 extern "C" void recomp_audio_output_test_reverb_postmix(int channels, int freq, float *buffer, int bytes);
 
@@ -262,6 +267,72 @@ int main()
         return sounds;
     };
     CHECK(reverb_sounds());
+
+    // Wet bind failure closes only reverb: healthy dry voices keep playing,
+    // and reverb recovers once the retry window passes.
+    CHECK(recomp_audio_output_set_voice_routing(0, 2, stereo_dry, silent_wet));
+    play(0);
+    play(4);
+    const void *const dry_stream_0 = recomp_audio_output_test_voice_stream(0);
+    const void *const dry_stream_4 = recomp_audio_output_test_voice_stream(4);
+    CHECK(dry_stream_0 != nullptr && recomp_audio_output_test_voice_wet_stream(0) == nullptr);
+    CHECK(dry_stream_4 != nullptr && recomp_audio_output_test_voice_wet_stream(4) != nullptr);
+    CHECK(recomp_audio_output_set_voice_routing(6, 2, stereo_dry, wet_send));
+    recomp_audio_output_test_lose_reverb_device();
+    play(6);  // wet bind fails; dry stream still opens and plays
+    CHECK(recomp_audio_output_enabled() && recomp_audio_output_ready());
+    CHECK(recomp_audio_output_test_voice_stream(6) != nullptr);
+    CHECK(recomp_audio_output_test_voice_wet_stream(6) == nullptr);
+    CHECK(recomp_audio_output_test_voice_bytes(6) > 0);
+    recomp_audio_output_initialize();
+    CHECK(recomp_audio_output_enabled() && !reverb_sounds());
+    CHECK(recomp_audio_output_test_voice_stream(0) == dry_stream_0);
+    CHECK(recomp_audio_output_test_voice_stream(4) == dry_stream_4);
+    CHECK(recomp_audio_output_test_voice_wet_stream(4) == nullptr);
+    const uint64_t dry_bytes_0_before = recomp_audio_output_test_voice_bytes(0);
+    const uint64_t dry_bytes_4_before = recomp_audio_output_test_voice_bytes(4);
+    play(0);
+    play(4);
+    CHECK(recomp_audio_output_enabled() && !reverb_sounds());  // throttled, dry still plays
+    CHECK(recomp_audio_output_test_voice_stream(0) == dry_stream_0);
+    CHECK(recomp_audio_output_test_voice_stream(4) == dry_stream_4);
+    CHECK(recomp_audio_output_test_voice_bytes(0) > dry_bytes_0_before);
+    CHECK(recomp_audio_output_test_voice_bytes(4) > dry_bytes_4_before);
+    recomp_audio_output_test_retry_now();
+    std::thread([&] { play(4); }).join();
+    CHECK(recomp_audio_output_enabled() && !reverb_sounds());  // only the owner thread reopens reverb
+    play(4);
+    CHECK(recomp_audio_output_enabled() && reverb_sounds());
+    CHECK(recomp_audio_output_test_voice_stream(0) == dry_stream_0);
+    CHECK(recomp_audio_output_test_voice_stream(4) == dry_stream_4);
+    CHECK(recomp_audio_output_test_voice_wet_stream(4) != nullptr);
+
+    // Wet data-submission failure also preserves dry voices and recovers reverb.
+    const uint64_t dry_bytes_4_put = recomp_audio_output_test_voice_bytes(4);
+    recomp_audio_output_test_fail_wet_put(1);
+    play(4);
+    recomp_audio_output_test_fail_wet_put(0);
+    CHECK(recomp_audio_output_enabled() && recomp_audio_output_ready());
+    CHECK(recomp_audio_output_test_voice_stream(4) == dry_stream_4);
+    CHECK(recomp_audio_output_test_voice_wet_stream(4) == nullptr);
+    CHECK(recomp_audio_output_test_voice_bytes(4) > dry_bytes_4_put);
+    recomp_audio_output_initialize();
+    CHECK(recomp_audio_output_enabled() && !reverb_sounds());
+    CHECK(recomp_audio_output_test_voice_stream(0) == dry_stream_0);
+    CHECK(recomp_audio_output_test_voice_stream(4) == dry_stream_4);
+    const uint64_t dry_bytes_0_after_put = recomp_audio_output_test_voice_bytes(0);
+    const uint64_t dry_bytes_4_after_put = recomp_audio_output_test_voice_bytes(4);
+    play(0);
+    play(4);
+    CHECK(recomp_audio_output_enabled() && !reverb_sounds());
+    CHECK(recomp_audio_output_test_voice_bytes(0) > dry_bytes_0_after_put);
+    CHECK(recomp_audio_output_test_voice_bytes(4) > dry_bytes_4_after_put);
+    recomp_audio_output_test_retry_now();
+    play(4);
+    CHECK(recomp_audio_output_enabled() && reverb_sounds());
+    CHECK(recomp_audio_output_test_voice_stream(0) == dry_stream_0);
+    CHECK(recomp_audio_output_test_voice_stream(4) == dry_stream_4);
+    CHECK(recomp_audio_output_test_voice_wet_stream(4) != nullptr);
 
     // The device dies under open voices: calls succeed silently until it reopens.
     recomp_audio_output_test_lose_device();

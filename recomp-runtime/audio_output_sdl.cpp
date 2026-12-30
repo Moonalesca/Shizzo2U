@@ -75,8 +75,9 @@ bool attempted, summary_printed;
 /* usable: a device is open, or lost and retried until shutdown. */
 std::atomic<bool> muted{false}, usable{false};
 /* SDL moves a default device to its successor by itself; a stream call that
-   still fails sets device_failed, and the owner thread reopens. */
-bool device_failed, outage_reported;
+   still fails sets device_failed or reverb_failed, and the owner thread reopens. */
+bool device_failed, reverb_failed, outage_reported;
+bool fail_wet_put;
 Uint64 next_retry_ms;
 std::atomic<std::thread::id> owner_thread{};
 
@@ -305,16 +306,37 @@ SDL_AudioStream *openStream(SDL_AudioDeviceID device, SDL_AudioFormat format, ui
     return stream;
 }
 
+bool putWetData(SdlVoice &voice, const void *wet, uint32_t wet_bytes)
+{
+    if (voice.wet_stream == nullptr) return true;
+    if (!fail_wet_put && SDL_PutAudioStreamData(voice.wet_stream, wet, static_cast<int>(wet_bytes))) {
+        return true;
+    }
+    SDL_DestroyAudioStream(voice.wet_stream);
+    voice.wet_stream = nullptr;
+    reverb_failed = true;
+    return false;
+}
+
+void putWetSilence(SdlVoice &voice, uint32_t frames)
+{
+    static const float zeros[kMixChunkFrames * 2] = {};
+    while (frames > 0u && voice.wet_stream != nullptr) {
+        const uint32_t chunk = std::min(frames, kMixChunkFrames);
+        if (!putWetData(voice, zeros, chunk * 2u * 4u)) return;
+        frames -= chunk;
+    }
+}
+
 bool putData(SdlVoice &voice, uint32_t slot, const void *dry, uint32_t dry_bytes,
     const void *wet, uint32_t wet_bytes)
 {
-    if (!SDL_PutAudioStreamData(voice.stream, dry, static_cast<int>(dry_bytes)) ||
-        (voice.wet_stream != nullptr &&
-         !SDL_PutAudioStreamData(voice.wet_stream, wet, static_cast<int>(wet_bytes)))) {
+    if (!SDL_PutAudioStreamData(voice.stream, dry, static_cast<int>(dry_bytes))) {
         dropBuffer(slot, "put-data");
         device_failed = true;
         return false;
     }
+    putWetData(voice, wet, wet_bytes);
     voice.bytes_submitted += dry_bytes;
     return true;
 }
@@ -369,10 +391,15 @@ bool openReverbDevice(const RecompAudioReverb &initial)
     return true;
 }
 
-/* Closes the device and its streams; routing and reverb settings stay. */
-void closeOutput()
+/* Closes only the reverb device and wet streams, leaving dry voices playing. */
+void closeReverbDevice()
 {
-    for (auto &voice : voices) destroyVoice(voice);
+    for (auto &voice : voices) {
+        if (voice.wet_stream) {
+            SDL_DestroyAudioStream(voice.wet_stream);
+            voice.wet_stream = nullptr;
+        }
+    }
     if (reverb_device != 0) {
         SDL_CloseAudioDevice(reverb_device);
         reverb_device = 0;
@@ -383,6 +410,14 @@ void closeOutput()
     reverb_dirty.store(false, std::memory_order_relaxed);
     reverb_tail_frames = 0;
     reverb_active_frames = 0;
+    reverb_failed = false;
+}
+
+/* Closes the device and its streams; routing and reverb settings stay. */
+void closeOutput()
+{
+    for (auto &voice : voices) destroyVoice(voice);
+    closeReverbDevice();
     const SDL_AudioDeviceID dev = audio_device.exchange(0, std::memory_order_acq_rel);
     if (dev != 0) {
         SDL_CloseAudioDevice(dev);
@@ -468,6 +503,10 @@ void initializeLocked()
             reportOutage("device lost");
             closeOutput();
             next_retry_ms = SDL_GetTicks() + kRetryMs;
+        } else if (reverb_failed) {
+            reportOutage("reverb device lost");
+            closeReverbDevice();
+            next_retry_ms = SDL_GetTicks() + kRetryMs;
         }
         openMissingDevices();
         return;
@@ -533,6 +572,7 @@ extern "C" void recomp_audio_output_shutdown(void)
     closeOutput();
     usable.store(false, std::memory_order_relaxed);
     outage_reported = false;
+    fail_wet_put = false;
     std::memset(static_cast<void *>(routing), 0, sizeof routing);
     has_last_reverb = false;
     device_speakers.store(0u, std::memory_order_relaxed);
@@ -567,6 +607,9 @@ extern "C" void recomp_audio_output_test_reset(void)
     std::lock_guard<std::mutex> lock(audio_mutex);
     attempted = false;
     summary_printed = false;
+    device_failed = false;
+    reverb_failed = false;
+    fail_wet_put = false;
     device_speakers.store(0u, std::memory_order_relaxed);
     master_gain = 1.0f;
     owner_thread = std::thread::id{};
@@ -577,6 +620,36 @@ extern "C" void recomp_audio_output_test_lose_device(void)
 {
     std::lock_guard<std::mutex> lock(audio_mutex);
     SDL_CloseAudioDevice(audio_device.load(std::memory_order_relaxed));
+}
+
+extern "C" void recomp_audio_output_test_lose_reverb_device(void)
+{
+    std::lock_guard<std::mutex> lock(audio_mutex);
+    SDL_CloseAudioDevice(reverb_device);
+}
+
+extern "C" void recomp_audio_output_test_fail_wet_put(int fail)
+{
+    std::lock_guard<std::mutex> lock(audio_mutex);
+    fail_wet_put = fail != 0;
+}
+
+extern "C" const void *recomp_audio_output_test_voice_stream(uint32_t slot)
+{
+    std::lock_guard<std::mutex> lock(audio_mutex);
+    return slot < kVoiceCount ? voices[slot].stream : nullptr;
+}
+
+extern "C" const void *recomp_audio_output_test_voice_wet_stream(uint32_t slot)
+{
+    std::lock_guard<std::mutex> lock(audio_mutex);
+    return slot < kVoiceCount ? voices[slot].wet_stream : nullptr;
+}
+
+extern "C" uint64_t recomp_audio_output_test_voice_bytes(uint32_t slot)
+{
+    std::lock_guard<std::mutex> lock(audio_mutex);
+    return slot < kVoiceCount ? voices[slot].bytes_submitted : 0u;
 }
 
 extern "C" void recomp_audio_output_test_retry_now(void)
@@ -691,9 +764,13 @@ extern "C" void recomp_audio_output_submit(
     const VoiceRouting route = routing[slot].channels ? routing[slot] : defaultRouting(channels, speakers);
     bool wet_send = false;
     for (uint32_t i = 0; i < channels * 2u; ++i) wet_send |= route.wet[i] != 0.0f;
-    if (voice.stream && (voice.sample_rate != sample_rate || voice.channels != channels ||
-        (voice.wet_stream != nullptr) != (wet_send && reverb_device != 0))) {
+    if (voice.stream && (voice.sample_rate != sample_rate || voice.channels != channels)) {
         destroyVoice(voice);
+    }
+    const bool want_wet = wet_send && reverb_device != 0 && !reverb_failed;
+    if (voice.wet_stream && !want_wet) {
+        SDL_DestroyAudioStream(voice.wet_stream);
+        voice.wet_stream = nullptr;
     }
     const uint32_t preroll_ms = recomp_audio_is_hit_voice_slot(slot) ? 0u : kPrerollMs;
     if (!voice.stream) {
@@ -705,15 +782,6 @@ extern "C" void recomp_audio_output_submit(
             dropBuffer(slot, "create-stream");
             device_failed = true;
             return;
-        }
-        if (wet_send && reverb_device != 0) {
-            voice.wet_stream = openStream(reverb_device, SDL_AUDIO_F32, 2u, sample_rate);
-            if (!voice.wet_stream) {
-                dropBuffer(slot, "create-wet-stream");
-                device_failed = true;
-                destroyVoice(voice);
-                return;
-            }
         }
         voice.sample_rate = sample_rate;
         voice.channels = channels;
@@ -737,6 +805,15 @@ extern "C" void recomp_audio_output_submit(
     if (queued_ms > kMaxQueueMs) {
         dropBuffer(slot, "too-far-ahead");
         return;
+    }
+    if (want_wet && !voice.wet_stream) {
+        voice.wet_stream = openStream(reverb_device, SDL_AUDIO_F32, 2u, sample_rate);
+        if (!voice.wet_stream) {
+            reverb_failed = true;
+        } else {
+            if (voice.ratio != 1.0f) SDL_SetAudioStreamFrequencyRatio(voice.wet_stream, voice.ratio);
+            if (!starved) putWetSilence(voice, static_cast<uint32_t>(queued) / stream_align);
+        }
     }
     if (starved && preroll_ms > 0u) {
         if (!putSilence(voice, slot, sample_rate * preroll_ms / 1000u, speakers)) return;
