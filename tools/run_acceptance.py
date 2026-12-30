@@ -151,8 +151,8 @@ def stop_tree(child):
             try:
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(child.pid)],
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                               check=False)
-            except OSError:
+                               timeout=10, check=False)
+            except (OSError, subprocess.SubprocessError):
                 pass
         else:
             try:

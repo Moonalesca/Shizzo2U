@@ -226,17 +226,21 @@ class StubRunTests(unittest.TestCase):
                         f"tmp.replace(pathlib.Path({str(pid_file)!r}))\n"
                         "time.sleep(60)\n"]
             real_popen = run_acceptance.subprocess.Popen
+            launcher_pids = []
 
             def interrupting_popen(*args, **kwargs):
                 proc = real_popen(*args, **kwargs)
+                # Only intercept the launcher under test, not cleanup helpers like taskkill on Windows.
+                if args and args[0] == launcher:
+                    launcher_pids.append(proc.pid)
 
-                def interrupted_communicate(*_a, **_k):
-                    deadline = time.monotonic() + 5.0
-                    while not pid_file.is_file() and time.monotonic() < deadline:
-                        time.sleep(0.02)
-                    raise KeyboardInterrupt("stop test")
+                    def interrupted_communicate(*_a, **_k):
+                        deadline = time.monotonic() + 5.0
+                        while not pid_file.is_file() and time.monotonic() < deadline:
+                            time.sleep(0.02)
+                        raise KeyboardInterrupt("stop test")
 
-                proc.communicate = interrupted_communicate
+                    proc.communicate = interrupted_communicate
                 return proc
 
             with patch("run_acceptance.subprocess.Popen", side_effect=interrupting_popen):
@@ -244,12 +248,46 @@ class StubRunTests(unittest.TestCase):
                     run_acceptance.play([(launcher, os.environ.copy())])
             self.assertTrue(pid_file.is_file())
             grandchild_pid = int(pid_file.read_text(encoding="utf-8").strip())
-            # Wait briefly for the OS to reap the killed grandchild.
+            # Wait briefly for the OS to reap the killed processes.
             deadline = time.monotonic() + 3.0
-            while pid_alive(grandchild_pid) and time.monotonic() < deadline:
+            while (pid_alive(grandchild_pid) or any(pid_alive(pid) for pid in launcher_pids)) and time.monotonic() < deadline:
                 time.sleep(0.05)
+            self.assertFalse(any(pid_alive(pid) for pid in launcher_pids),
+                             f"launcher process {launcher_pids} survived interruption cleanup")
             self.assertFalse(pid_alive(grandchild_pid),
                              f"grandchild process {grandchild_pid} survived interruption cleanup")
+
+    def test_stop_tree_uses_taskkill_on_windows(self):
+        events = []
+
+        class FakeChild:
+            pid = 4321
+            stdout = io.StringIO()
+
+            def __init__(self):
+                self._alive = True
+
+            def poll(self):
+                return None if self._alive else 0
+
+            def kill(self):
+                events.append("kill")
+                self._alive = False
+
+            def wait(self):
+                events.append("wait")
+                return 0
+
+        child = FakeChild()
+
+        def fake_run(cmd, **kwargs):
+            events.append(("run", cmd, kwargs.get("timeout")))
+            child._alive = False
+
+        with patch("run_acceptance.os.name", "nt"), patch("run_acceptance.subprocess.run", side_effect=fake_run):
+            run_acceptance.stop_tree(child)
+        self.assertEqual(events, [("run", ["taskkill", "/T", "/F", "/PID", "4321"], 10), "wait"])
+        self.assertTrue(child.stdout.closed)
 
     def test_a_run_that_never_starts_is_a_failure_with_its_reason(self):
         with tempfile.TemporaryDirectory() as folder:
