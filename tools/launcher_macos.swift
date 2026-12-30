@@ -166,10 +166,12 @@ func boolSetting(_ key: String, _ fallback: Bool) -> Bool {
 func stringSetting(_ key: String, _ fallback: String) -> String {
     settings[key] as? String ?? fallback
 }
+func decodeHitVoiceVolume(_ volume: String?, fallback: Int) -> Int {
+    volume == "quiet" ? 1 : volume == "normal" ? 2 : volume == "loud" ? 3 : fallback
+}
 func hitVoicesIndex(_ saved: [String: Any]) -> Int {
     guard (saved["hitVoices"] as? NSNumber)?.boolValue ?? true else { return 0 }
-    let volume = saved["hitVoiceVolume"] as? String
-    return volume == "quiet" ? 1 : volume == "loud" ? 3 : 2
+    return decodeHitVoiceVolume(saved["hitVoiceVolume"] as? String, fallback: 2)
 }
 func screenSetting() -> String {
     settings["screen"] as? String ?? (boolSetting("widescreen", true) ? "16:9" : "4:3")
@@ -195,13 +197,80 @@ func rgb(_ r: Int, _ g: Int, _ b: Int, _ a: Int = 255) -> NSColor {
 }
 func font(_ name: String, _ size: CGFloat) -> NSFont { NSFont(name: name, size: size) ?? .boldSystemFont(ofSize: size) }
 
+// tools/launcher_settings_schema.json, shared by the three launchers; empty when missing or unreadable.
+let schema: [String: Any] = (try? Data(contentsOf: root.appendingPathComponent("tools/launcher_settings_schema.json")))
+    .flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] } ?? [:]
+
+enum SchemaValue {
+    case null, bool(Bool), int(Int), string(String)
+    func matches(_ raw: Any?) -> Bool {
+        guard let raw = raw else { return false }
+        switch self {
+        case .null:
+            return raw is NSNull
+        case .bool(let expected):
+            guard let num = raw as? NSNumber, CFGetTypeID(num) == CFBooleanGetTypeID() else { return false }
+            return num.boolValue == expected
+        case .int(let expected):
+            guard let num = raw as? NSNumber,
+                  CFGetTypeID(num) != CFBooleanGetTypeID(),
+                  !CFNumberIsFloatType(num) else { return false }
+            return num.intValue == expected
+        case .string(let expected):
+            return (raw as? String) == expected
+        }
+    }
+}
+
+func expectedSchemaChoices(_ key: String) -> [(SchemaValue, [String: SchemaValue])]? {
+    switch key {
+    case "game": return games.map { (.string($0), [:]) }
+    case "height": return heights.map { (.int($0), [:]) }
+    case "displayMode": return displayModes.map { (.string($0), [:]) }
+    case "screen": return screens.enumerated().map { (.string($0.element), ["widescreen": .bool($0.offset != 0)]) }
+    case "fps": return fpsValues.map { (.int($0), [:]) }
+    case "msaa": return samples.map { (.int($0), [:]) }
+    case "sharpen": return sharpens.map { (.string($0), [:]) }
+    case "lighting": return [(.string("original"), [:]), (.string("per-pixel"), [:])]
+    case "hitVoiceVolume": return [(.null, ["hitVoices": .bool(false)]), (.string("quiet"), ["hitVoices": .bool(true)]),
+                                   (.string("normal"), ["hitVoices": .bool(true)]), (.string("loud"), ["hitVoices": .bool(true)])]
+    case "textureDump": return dumps.map { (.string($0), [:]) }
+    case "keyboardPort": return (0...3).map { (.int($0), [:]) }
+    case "menuCategories", "unlockAll", "dedicationCard":
+        return [(.bool(true), [:]), (.bool(false), [:])]
+    case "smaa", "ambientOcclusion", "uiUpscale", "vrr", "surround", "skipIntro",
+         "randomCpuCostumes", "classicStageSelect", "freeCamera", "swimsuits",
+         "swimsuit_start_favorite", "checkUpdates":
+        return [(.bool(false), [:]), (.bool(true), [:])]
+    default: return nil
+    }
+}
+
+func schemaChoicesMatch(_ expected: [(SchemaValue, [String: SchemaValue])], _ choices: [[String: Any]]) -> Bool {
+    guard choices.count == expected.count else { return false }
+    for (choice, spec) in zip(choices, expected) {
+        guard spec.0.matches(choice["value"]) else { return false }
+        if spec.1.isEmpty {
+            if let rawAlso = choice["also"], !(rawAlso is NSNull) {
+                guard let also = rawAlso as? [String: Any], also.isEmpty else { return false }
+            }
+        } else {
+            guard let also = choice["also"] as? [String: Any], also.count == spec.1.count else { return false }
+            for (alsoKey, alsoExpected) in spec.1 {
+                guard alsoExpected.matches(also[alsoKey]) else { return false }
+            }
+        }
+    }
+    return true
+}
+
 // A setting with its choices, or an action row when action != nil.
 final class Row {
-    let label: String
+    var label: String
     var info: String
     var names: [String]
     var index: Int
-    let defaultIndex: Int
+    var defaultIndex: Int
     var section: String?
     var isToggle: Bool
     var action: (() -> Void)?
@@ -210,6 +279,42 @@ final class Row {
         self.label = label; self.info = info; self.names = names
         self.index = max(0, index); self.defaultIndex = max(0, defaultIndex)
         self.isToggle = isToggle; self.section = section
+    }
+    // Text and defaults from the shared schema; a missing or mismatched entry keeps the built-in ones.
+    func applySchema(_ key: String) {
+        guard let entry = schema[key] as? [String: Any] else { return }
+        if action != nil {
+            if entry["choices"] != nil { return }
+            label = entry["label"] as? String ?? label
+            section = entry["section"] as? String ?? section
+            return
+        }
+        var validatedChoices: [[String: Any]]?
+        var validatedSpec: [(SchemaValue, [String: SchemaValue])]?
+        if let rawChoices = entry["choices"] {
+            guard let choices = rawChoices as? [[String: Any]],
+                  choices.count == names.count,
+                  let expected = expectedSchemaChoices(key),
+                  schemaChoicesMatch(expected, choices) else { return }
+            validatedChoices = choices
+            validatedSpec = expected
+        }
+        label = entry["label"] as? String ?? label
+        info = entry["description"] as? String ?? info
+        section = entry["section"] as? String ?? section
+        guard let choices = validatedChoices, let expected = validatedSpec else { return }
+        let builtIn = names
+        names = choices.enumerated().map { idx, choice in
+            if let text = choice["label"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return text
+            }
+            return builtIn[idx]
+        }
+        guard let fallback = entry["default"], !(fallback is NSNull),
+              let found = expected.firstIndex(where: { $0.0.matches(fallback) }) else { return }
+        defaultIndex = found
+        let keys = [key] + expected.flatMap { Array($0.1.keys) }
+        if keys.allSatisfy({ settings[$0] == nil }) { index = found }
     }
 }
 
@@ -386,7 +491,7 @@ final class LauncherView: NSView {
              rows: [resolution, displayMode, screen, fps, msaa, smaa, sharpen, ao, lighting, uiUpscale, vrr], hasDefaults: true),
         Page(name: "Audio", info: "Surround output and DOA4 hit voice volume",
              rows: [surround, hitVoices], hasDefaults: true),
-        Page(name: "Gameplay", info: "Boot behavior, unlocks, costumes, swimsuits, free camera, texture dumping, and keyboard port",
+        Page(name: "Gameplay", info: "Boot behavior, unlocks, costumes, swimsuits, free camera, texture dumping, and keyboard controls",
              rows: [intro, mainMenu, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort, keyBindingsRow], hasDefaults: true),
         Page(name: "Jukebox", info: jukeboxStatus(),
              rows: [musicFolder], hasDefaults: false),
@@ -479,7 +584,18 @@ final class LauncherView: NSView {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             NSWorkspace.shared.open(folder)
         }
-        showGame()
+        let schemaRows: [String: Row] = [
+            "game": gameRow, "game_source": chooseGame, "height": resolution, "displayMode": displayMode, "screen": screen, "fps": fps,
+            "msaa": msaa, "smaa": smaa, "sharpen": sharpen, "ambientOcclusion": ao, "lighting": lighting,
+            "uiUpscale": uiUpscale, "vrr": vrr, "surround": surround, "hitVoiceVolume": hitVoices,
+            "skipIntro": intro, "menuCategories": mainMenu, "unlockAll": unlock, "randomCpuCostumes": cpuCostumes,
+            "dedicationCard": dedication, "classicStageSelect": stageSelect, "freeCamera": freeCamera,
+            "swimsuits": swimsuits, "swimsuit_start_favorite": startFavorite, "textureDump": textureDump,
+            "keyboardPort": keyboardPort, "checkUpdates": checkAtStart,
+        ]
+        for (key, schemaRow) in schemaRows { schemaRow.applySchema(key) }
+        refreshGameState()
+        row = built ? 0 : 2
         registerForDraggedTypes([.fileURL])
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
         padTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.pollGamepads() }
@@ -1142,8 +1258,7 @@ final class LauncherView: NSView {
                     hitVoices.index == 0,
                     (latest["hitVoices"] as? Bool) == true {
                     if !hitVoicesEditedDuringTask {
-                        let vol = latest["hitVoiceVolume"] as? String ?? "normal"
-                        hitVoices.index = vol == "quiet" ? 1 : vol == "loud" ? 3 : hitVoices.defaultIndex
+                        hitVoices.index = decodeHitVoiceVolume(latest["hitVoiceVolume"] as? String, fallback: hitVoices.defaultIndex)
                     } else if let error = saveHitVoicesOff() {
                         saveError = error
                     }
@@ -1774,7 +1889,10 @@ final class LauncherView: NSView {
                 let on = r.index == 1
                 let track = NSRect(x: rr.maxX - 52, y: rr.minY + (rr.height - 22) / 2, width: 42, height: 22)
                 segRects[i] = [track]
-                text(on ? "On" : "Off", metaFont, on ? gold : muted, NSRect(x: track.minX - 46, y: rr.minY, width: 38, height: rr.height), .right)
+                let state = r.names.indices.contains(r.index) ? r.names[r.index] : (on ? "On" : "Off")
+                let maxStateW = max(38, track.minX - 8 - (rr.minX + 226))
+                let stateW = min(maxStateW, max(38, width(state, metaFont) + 4))
+                text(state, metaFont, on ? gold : muted, NSRect(x: track.minX - stateW - 8, y: rr.minY, width: stateW, height: rr.height), .right)
                 let tp = NSBezierPath(roundedRect: track, xRadius: 11, yRadius: 11)
                 (on ? gold : rgb(255, 255, 255, 20)).setFill(); tp.fill()
                 (on ? gold : rgb(255, 255, 255, 42)).setStroke(); tp.lineWidth = 1; tp.stroke()
