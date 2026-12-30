@@ -46,9 +46,9 @@ static RecompCostumeAsset stub_assets[STUB_SUITS];
 static bool free_camera_on, in_fight;
 /* The stub cache: every suit starts built, so only section 6 uses the loader. */
 static bool cached[STUB_SUITS] = {true, true, true, true, true, true};
-static int sync_builds, broken = -1;
+static int sync_builds;
 /* The loader thread's side: builds wait while `gate` is set. */
-static SDL_AtomicInt gate, entered, builds[STUB_SUITS];
+static SDL_AtomicInt gate, entered, broken, builds[STUB_SUITS];
 
 /* Polls until `condition`, for up to five seconds. */
 #define WAIT(condition) do { \
@@ -102,7 +102,7 @@ bool recomp_costume_asset_load(RecompSuitPack *pack, uint32_t pack_index,
     SDL_AddAtomicInt(&builds[pack_index], 1);
     SDL_SetAtomicInt(&entered, (int)pack_index + 1);
     while (SDL_GetAtomicInt(&gate)) SDL_Delay(1u);
-    return (int)pack_index != broken;
+    return (int)pack_index != SDL_GetAtomicInt(&broken);
 }
 
 void recomp_costume_asset_free(RecompCostumeAsset *asset)
@@ -179,6 +179,7 @@ int main(void)
     recomp_input_host_test_set_async_keys(no_keys); /* not what is typed on this PC */
 #endif
     disable_physical_pads();
+    SDL_SetAtomicInt(&broken, -1);
     const char *fav_path = "costume-menu-test-favorites.txt";
     remove(fav_path);
     set_env("RECOMP_DOAXBV_DISC", "stub-disc");
@@ -431,6 +432,7 @@ int main(void)
     SDL_SetAtomicInt(&gate, 1);
     CHECK(recomp_costume_menu_select(0u, 3, 5));
     CHECK(P1_DRAW() == &stub_assets[4]);
+    WAIT(SDL_GetAtomicInt(&entered) == 5 + 1);
     /* A fight starting before the build is done builds on the spot... */
     in_fight = true;
     CHECK(P1_DRAW() == &stub_assets[5] && sync_builds == 1);
@@ -438,7 +440,10 @@ int main(void)
     cached[1] = false;
     CHECK(recomp_costume_menu_select(0u, 3, 1));
     CHECK(P1_DRAW() == &stub_assets[5] && sync_builds == 1);
+    /* Re-selecting the same suit must not cancel its queued background build. */
+    CHECK(recomp_costume_menu_select(0u, 3, 1));
     SDL_SetAtomicInt(&gate, 0);
+    WAIT(SDL_GetAtomicInt(&builds[1]) == 1);
     WAIT(P1_DRAW() == &stub_assets[1]);
     CHECK(sync_builds == 1);
     in_fight = false;
@@ -454,10 +459,10 @@ int main(void)
     WAIT((recomp_costume_menu_poll(present++), !recomp_costume_inject_pending(0u)));
     CHECK(P1_DRAW() == &stub_assets[4] && sync_builds == 1);
     /* A failed build keeps the suit worn and rejects the pick from then on. */
-    broken = 0;
+    SDL_SetAtomicInt(&broken, 0);
     CHECK(recomp_costume_menu_select(0u, 3, 0));
-    WAIT(P1_DRAW() == &stub_assets[4] && !recomp_costume_menu_select(0u, 3, 0));
-    CHECK(P1_DRAW() == &stub_assets[4]);
+    WAIT(P1_DRAW() == &stub_assets[4] && recomp_costume_menu_failed(0));
+    CHECK(P1_DRAW() == &stub_assets[4] && !recomp_costume_menu_select(0u, 3, 0));
     recomp_costume_menu_get_suits(0u, suits);
     CHECK(suits[3] == 42);
 #undef P1_DRAW

@@ -719,10 +719,11 @@ void recomp_costume_menu_poll(uint32_t present)
    RECOMP_COSTUME_UNSET starts the fighter over. */
 static void set_choice(unsigned team, int girl, int index)
 {
+    const bool changed = teams.choice[team][girl] != index;
     menu.selected[team][girl] = teams.choice[team][girl] = index;
     for (unsigned f = team; f < RECOMP_COSTUME_FIGHTERS; f += RECOMP_COSTUME_TEAMS) {
         if (teams.bank_girl[f] != girl) continue;
-        loader_want(f, -1);
+        if (changed || index == RECOMP_COSTUME_UNSET) loader_want(f, -1);
         if (index != RECOMP_COSTUME_UNSET) continue;
         teams.bank_girl[f] = -1;
         menu.worn[f] = NULL;
