@@ -40,12 +40,18 @@ static bool json_read_string(const char *buf, size_t len, size_t *pos, char *out
             case 'r': ch = '\r'; break;
             case 't': ch = '\t'; break;
             case 'u':
+            {
                 if (len - *pos < 4u) return false;
+                char digits[5] = {0};
                 for (unsigned i = 0u; i < 4u; ++i) {
                     if (!isxdigit((unsigned char)buf[*pos + i])) return false;
+                    digits[i] = buf[*pos + i];
                 }
                 *pos += 4u;
-                continue;
+                const unsigned long code = strtoul(digits, NULL, 16);
+                ch = code != 0u && code < 0x80u ? (char)code : '?'; /* costume paths are ASCII: '?' matches none */
+                break;
+            }
             default: return false;
             }
         } else if ((unsigned char)ch < 0x20u) {
@@ -134,8 +140,11 @@ static bool rel_path_equals_ci(const char *a, const char *b)
     return *a == '\0' && *b == '\0';
 }
 
-bool recomp_costume_manifest_claims(const char *manifest_path, const char *target_rel,
-    char *orig_out, size_t orig_size)
+typedef void (*StemVisitor)(void *context, const char *stem, const char *rel);
+
+/* Calls visit for each `"stems"` entry. False if the JSON document is not valid as a
+   whole; the caller must then drop what was visited. */
+static bool visit_stems(const char *manifest_path, StemVisitor visit, void *context)
 {
     enum { MAX_MANIFEST_BYTES = 65536 };
     FILE *f = fopen(manifest_path, "rb");
@@ -152,9 +161,6 @@ bool recomp_costume_manifest_claims(const char *manifest_path, const char *targe
 
     size_t pos = 0u;
     bool valid = false;
-    bool found = false;
-    char matched_stem[32];
-    matched_stem[0] = '\0';
     if (json_skip_ws(buf, n, &pos) && buf[pos] == '{') {
         ++pos;
         if (json_skip_ws(buf, n, &pos)) {
@@ -176,15 +182,12 @@ bool recomp_costume_manifest_claims(const char *manifest_path, const char *targe
                         } else {
                             bool stems_ok = false;
                             for (;;) {
-                                char stem[32], rel[96];
+                                char stem[32], rel[sizeof(RecompCostumeClaim)];
                                 if (!json_read_string(buf, n, &pos, stem, sizeof stem)) break;
                                 if (!json_skip_ws(buf, n, &pos) || buf[pos] != ':') break;
                                 ++pos;
                                 if (!json_read_string(buf, n, &pos, rel, sizeof rel)) break;
-                                if (!found && stem[0] != '\0' && rel_path_equals_ci(rel, target_rel)) {
-                                    snprintf(matched_stem, sizeof matched_stem, "%s", stem);
-                                    found = true;
-                                }
+                                if (stem[0] != '\0') visit(context, stem, rel);
                                 if (!json_skip_ws(buf, n, &pos)) break;
                                 if (buf[pos] == '}') {
                                     ++pos;
@@ -213,7 +216,73 @@ bool recomp_costume_manifest_claims(const char *manifest_path, const char *targe
     }
     if (valid && json_skip_ws(buf, n, &pos)) valid = false;
     free(buf);
-    if (!valid || !found) return false;
-    if (orig_out != NULL && orig_size > 0u) snprintf(orig_out, orig_size, "%s", matched_stem);
+    return valid;
+}
+
+typedef struct FindClaim { const char *target_rel; bool found; char stem[32]; } FindClaim;
+
+static void find_claim(void *context, const char *stem, const char *rel)
+{
+    FindClaim *find = context;
+    if (find->found || !rel_path_equals_ci(rel, find->target_rel)) return;
+    snprintf(find->stem, sizeof find->stem, "%s", stem);
+    find->found = true;
+}
+
+bool recomp_costume_manifest_claims(const char *manifest_path, const char *target_rel,
+    char *orig_out, size_t orig_size)
+{
+    FindClaim find = {target_rel, false, ""};
+    if (!visit_stems(manifest_path, find_claim, &find) || !find.found) return false;
+    if (orig_out != NULL && orig_size > 0u) snprintf(orig_out, orig_size, "%s", find.stem);
     return true;
+}
+
+static void add_claim(void *context, const char *stem, const char *rel)
+{
+    (void)stem;
+    RecompCostumeClaims *claims = context;
+    if (claims->failed) return;
+    if (claims->count == claims->capacity) {
+        const size_t capacity = claims->capacity != 0u ? claims->capacity * 2u : 64u;
+        RecompCostumeClaim *grown = realloc(claims->rels, capacity * sizeof *grown);
+        if (grown == NULL) { claims->failed = true; return; }
+        claims->rels = grown;
+        claims->capacity = capacity;
+    }
+    char *out = claims->rels[claims->count++];
+    size_t i = 0u;
+    for (; rel[i] != '\0'; ++i) out[i] = rel[i] == '\\' ? '/' : (char)tolower((unsigned char)rel[i]);
+    out[i] = '\0';
+}
+
+static int compare_claims(const void *a, const void *b)
+{
+    return strcmp(a, b);
+}
+
+bool recomp_costume_claims_load(const char *costumes_dir, RecompCostumeClaims *claims)
+{
+    memset(claims, 0, sizeof *claims);
+    for (unsigned i = 0u; i < RECOMP_COSTUME_MANIFEST_COUNT; ++i) {
+        char path[1024];
+        const int length = snprintf(path, sizeof path, "%s/%s", costumes_dir, recomp_costume_manifests[i]);
+        if (length < 0 || (size_t)length >= sizeof path) continue;
+        const size_t before = claims->count;
+        if (!visit_stems(path, add_claim, claims)) claims->count = before;
+    }
+    if (claims->count > 1u) qsort(claims->rels, claims->count, sizeof *claims->rels, compare_claims);
+    return !claims->failed;
+}
+
+bool recomp_costume_claims_has(const RecompCostumeClaims *claims, const char *rel)
+{
+    return claims->count != 0u &&
+        bsearch(rel, claims->rels, claims->count, sizeof *claims->rels, compare_claims) != NULL;
+}
+
+void recomp_costume_claims_free(RecompCostumeClaims *claims)
+{
+    free(claims->rels);
+    memset(claims, 0, sizeof *claims);
 }

@@ -21,6 +21,18 @@ extern const char *const recomp_costume_manifests[RECOMP_COSTUME_MANIFEST_COUNT]
 bool recomp_costume_manifest_claims(const char *manifest_path, const char *target_rel,
     char *orig_out, size_t orig_size);
 
+/* Every costume the manifests in one costumes directory claim, as lowercase
+   `costumes/<cc>/<stem>`. Load false means out of memory; free it either way. */
+typedef char RecompCostumeClaim[96];
+typedef struct RecompCostumeClaims {
+    RecompCostumeClaim *rels;
+    size_t count, capacity;
+    bool failed;
+} RecompCostumeClaims;
+bool recomp_costume_claims_load(const char *costumes_dir, RecompCostumeClaims *claims);
+bool recomp_costume_claims_has(const RecompCostumeClaims *claims, const char *rel);
+void recomp_costume_claims_free(RecompCostumeClaims *claims);
+
 #ifdef __cplusplus
 }
 #endif
