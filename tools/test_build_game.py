@@ -995,6 +995,8 @@ class OptionalDiscBuildTests(unittest.TestCase):
     def test_no_optional_discs_flag_skips_auto_search(self):
         iso = self.root / "disc2.iso"
         iso.write_bytes(b"synthetic")
+        (self.root / "tools").mkdir(exist_ok=True)
+        (self.root / "tools/import_doax2_swimsuits.py").touch()
         # Unmarked, a source saved by an earlier build would be imported at the next game start.
         settings = self.root / "private/launcher.json"
         settings.write_text(json.dumps({"height": 720, "doa3_source": "doa3.iso"}), encoding="utf-8")
@@ -1008,7 +1010,7 @@ class OptionalDiscBuildTests(unittest.TestCase):
         plan_fn.assert_not_called()
         self.assertEqual(json.loads(settings.read_text(encoding="utf-8")),
                          {"height": 720, "doa3_source": "doa3.iso",
-                          **{f"{disc_id}_skipped": True for disc_id in ("doa3", "doa4", "doaxbv", "doad")}})
+                          **{f"{disc_id}_skipped": True for disc_id in ("doa3", "doa4", "doaxbv", "doax2", "doad")}})
 
     def test_a_build_that_did_not_ask_marks_no_disc_skipped(self):
         iso = self.root / "disc2.iso"

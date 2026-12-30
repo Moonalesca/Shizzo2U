@@ -52,12 +52,12 @@ class ConverterTests(unittest.TestCase):
         cat = b"CAT\0" + bytes(20) + struct.pack(">5i", 0, 5, 2, 7, -1) + struct.pack(">i", -1) \
             + struct.pack(">5I3I", 24, 44, 0, 0, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF)
         self.assertEqual(doax2.draw_lists(cat), {0: [(0, 5, None), (2, 7, None)]})
-        # A draw list whose leading words look like valid offsets must not be mistaken for the table,
-        # and a 5-slot table ending exactly at EOF must still be accepted.
-        tricky = {0: [0, 5, 2, 7], 1: [0, 24, 0, 32, 0, 33, 2, 34]}
-        want_tricky = {0: [(0, 5, None), (2, 7, None)],
-                       1: [(0, 24, None), (0, 32, None), (0, 33, None), (2, 34, None)]}
-        self.assertEqual(doax2.draw_lists(make_cat(tricky)), want_tricky)
+        # A draw list whose leading words look like valid offsets (distinct or repeated)
+        # must not be mistaken for the table, and a 5-slot table ending at EOF must work.
+        for tricky in ({0: [0, 5, 2, 7], 1: [0, 24, 0, 32, 0, 33, 2, 34]},
+                       {0: [0, 5, 2, 7], 1: [0, 24, 0, 24, 0, 33, 2, 34]}):
+            want_tricky = {s: [(w[i], w[i + 1], None) for i in range(0, len(w), 2)] for s, w in tricky.items()}
+            self.assertEqual(doax2.draw_lists(make_cat(tricky)), want_tricky)
         eof_cat = b"CAT\0" + bytes(20) + struct.pack(">5i", 0, 5, 2, 7, -1) + struct.pack(">5I", 24, 0, 0, 0, 0)
         self.assertEqual(doax2.draw_lists(eof_cat), {0: [(0, 5, None), (2, 7, None)]})
         for data in (b"XXX\0" + bytes(64), b"CAT\0" + bytes(64)):
@@ -85,17 +85,24 @@ class ConverterTests(unittest.TestCase):
         for weights in ((-0.5, 1.5), (0.1, 0.1), (float("nan"), 1)):
             with self.assertRaises(ValueError):
                 rows(*weights)
+        for bad_stride in (0, 16):
+            with self.assertRaisesRegex(ValueError, "stride"):
+                doax2._vertices(mock.Mock(d=bytes(32)), 0, 1, bad_stride, elements, 2)
 
     def test_all_doa2u_fighters_and_doax2_owners_are_covered(self):
         self.assertEqual({girl[0] for girl in doax2.GIRLS.values()},
                          {"kasumi", "ayane", "tina", "helena", "leifang", "hitomi", "christie"})
         self.assertEqual(set(doax2.OWNERS), {"vks", "vay", "vco", "vtn", "vhe", "vle", "vht", "vcr", "vls"})
-        with mock.patch.object(doax2, "Xpr"), mock.patch.object(doax2, "Model", return_value=mock.Mock(parts=[b"part"])):
+        with mock.patch.object(doax2, "Xpr"), \
+                mock.patch.object(doax2, "Model", return_value=mock.Mock(parts=[b"part"], covered_bones={0, 2})):
             self.assertIsNone(doax2.suit(b"", make_cat({1: [0, 5, 2, 6]}), 3, {}, 0))
             self.assertIsNotNone(doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0))
-            for lists in ({3: [0, 5]}, {3: [2, 6]}):
+        # A CAT listing both bones 0 and 2 must still be rejected if one emitted no parts (e.g. placeholder only).
+        for covered in ({0}, {2}, set()):
+            with mock.patch.object(doax2, "Xpr"), \
+                    mock.patch.object(doax2, "Model", return_value=mock.Mock(parts=[b"part"], covered_bones=covered)):
                 with self.assertRaisesRegex(ValueError, "no chest or hip"):
-                    doax2.suit(b"", make_cat(lists), 3, {}, 0)
+                    doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0)
 
 
     def test_a_forearm_follows_only_its_bone_and_an_upper_arm_its_half_twist_bone(self):
@@ -107,7 +114,7 @@ class ConverterTests(unittest.TestCase):
             struct.pack_into(">9I", data, 256, 0, 0, 0, 0, 0, 3, 1, 64, 0)  # a material: stages at 64, colours at 0
             struct.pack_into(">3H", data, 400, 0, 1, 2)
             model = doax2.Model.__new__(doax2.Model)
-            model.xpr, model.cloth, model.hands, model.parts = mock.Mock(d=bytes(data)), False, {}, []
+            model.xpr, model.cloth, model.hands, model.parts, model.covered_bones = mock.Mock(d=bytes(data)), False, {}, [], set()
             model.xpr.of.return_value = [None]
             model.geometry, model.info = mock.Mock(offs={obj: 0}), mock.Mock(offs={obj: 0})
             model.vertex_buffers, model.index_buffers = [(0, 512)], [(400, 6)]
@@ -171,6 +178,27 @@ class PackTests(unittest.TestCase):
             self.assertEqual(blob, b"headbodyhipssuit")
             with self.assertRaises(ValueError):
                 importer.write_pack(path, iter([]))
+            self.assertEqual(path.read_bytes(), data)
+            self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
+
+            # An error while closing/flushing the staging file removes it and keeps the existing pack.
+            real_fdopen = importer.os.fdopen
+
+            class FailingClose:
+                def __init__(self, f):
+                    self._f = f
+
+                def __enter__(self):
+                    return self._f
+
+                def __exit__(self, exc_type, exc, tb):
+                    self._f.close()
+                    raise OSError("disk full on close")
+
+            with mock.patch.object(importer.os, "fdopen", lambda fd, mode: FailingClose(real_fdopen(fd, mode))), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    importer.write_pack(path, iter(converted))
             self.assertEqual(path.read_bytes(), data)
             self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
 

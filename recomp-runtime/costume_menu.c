@@ -26,6 +26,11 @@ static const char *const girls[GIRLS] = {
     "christie", "hitomi", "tina", "kasumi", "helena", "leifang", "ayane"
 };
 
+typedef struct PreservedFavorite {
+    char girl[32];
+    uint32_t suit;
+} PreservedFavorite;
+
 static struct {
     bool configured, enabled, keep_head;
     RecompSuitPack *pack;
@@ -34,6 +39,8 @@ static struct {
     int8_t *girl;
     bool *fav;
     bool *failed;
+    PreservedFavorite *preserved_favs;
+    uint32_t preserved_fav_count;
     RecompCostumeCache cache;
     RecompCostumeAsset *worn[RECOMP_COSTUME_FIGHTERS];
     int choice[RECOMP_COSTUME_FIGHTERS];
@@ -335,6 +342,8 @@ static bool favorites_save(void)
     for (uint32_t i = 0; i < menu.count && ok; ++i)
         if (menu.fav[i] && menu.girl[i] >= 0)
             ok = fprintf(f, "%s %u\n", girls[menu.girl[i]], recomp_suit_pack_suit(menu.pack, i)->suit) > 0;
+    for (uint32_t i = 0; i < menu.preserved_fav_count && ok; ++i)
+        ok = fprintf(f, "%s %u\n", menu.preserved_favs[i].girl, menu.preserved_favs[i].suit) > 0;
     if (ferror(f)) ok = false;
     if (fclose(f) != 0) ok = false;
     if (!ok) {
@@ -371,11 +380,37 @@ static void favorites_load(void)
     if (!f) return;
     char name[32];
     int id;
-    while (fscanf(f, "%31s %d", name, &id) == 2)
+    while (fscanf(f, "%31s %d", name, &id) == 2) {
+        bool matched = false;
         for (uint32_t i = 0; i < menu.count; ++i)
             if (menu.girl[i] >= 0 && (int)recomp_suit_pack_suit(menu.pack, i)->suit == id &&
-                strcmp(girls[menu.girl[i]], name) == 0)
+                strcmp(girls[menu.girl[i]], name) == 0) {
                 menu.fav[i] = true;
+                matched = true;
+            }
+        /* Keep favorites belonging to a pack that is temporarily absent (e.g. DOAXBV
+           or DOAX2 disconnected) so saving favorites in the other catalog does not drop them. */
+        if (!matched && id >= 0) {
+            bool seen = false;
+            for (uint32_t p = 0; p < menu.preserved_fav_count; ++p)
+                if (menu.preserved_favs[p].suit == (uint32_t)id &&
+                    strcmp(menu.preserved_favs[p].girl, name) == 0) {
+                    seen = true;
+                    break;
+                }
+            if (!seen) {
+                PreservedFavorite *grown = realloc(menu.preserved_favs,
+                    ((size_t)menu.preserved_fav_count + 1u) * sizeof *grown);
+                if (grown) {
+                    menu.preserved_favs = grown;
+                    snprintf(menu.preserved_favs[menu.preserved_fav_count].girl,
+                        sizeof menu.preserved_favs[0].girl, "%s", name);
+                    menu.preserved_favs[menu.preserved_fav_count].suit = (uint32_t)id;
+                    ++menu.preserved_fav_count;
+                }
+            }
+        }
+    }
     fclose(f);
 }
 

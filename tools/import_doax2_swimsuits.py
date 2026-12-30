@@ -125,20 +125,16 @@ def write_pack(path, converted):
         head += [struct.pack(f"<{len(suit[3])}I", *suit[3]) for suit in suits]
         head += [struct.pack("<2I", *place) for place in places]
         data.seek(0)
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name + ".", suffix=".tmp", delete=False) as out:
-            staging = Path(out.name)
-            try:
+        fd, staging_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+        staging = Path(staging_name)
+        try:
+            with os.fdopen(fd, "wb") as out:
                 out.write(b"".join(head))
                 shutil.copyfileobj(data, out, 1 << 20)
-            except BaseException:
-                out.close()
-                staging.unlink(missing_ok=True)
-                raise
-    try:
-        staging.replace(path)
-    except BaseException:
-        staging.unlink(missing_ok=True)
-        raise
+            staging.replace(path)
+        except BaseException:
+            staging.unlink(missing_ok=True)
+            raise
     return len(suits)
 
 

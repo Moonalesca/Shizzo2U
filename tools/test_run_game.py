@@ -1267,16 +1267,15 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 self.assertEqual(start()[0], ["import_doa4_costumes"])
 
     def test_sync_pending_doax2_swimsuits_refreshes_outdated_pack(self):
-        import struct
         import optional_discs
-        from test_optional_discs import make_xdvdfs
+        from test_optional_discs import make_doax2_pack, make_xdvdfs
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "tools").mkdir(parents=True)
             (root / "tools" / "import_doax2_swimsuits.py").write_text("# stub\n", encoding="utf-8")
             pack = root / optional_discs.DOAX2_PACK
             pack.parent.mkdir(parents=True, exist_ok=True)
-            pack.write_bytes(struct.pack("<4s2I", b"DXP1", 2, 5))  # older 5-girl pack
+            pack.write_bytes(make_doax2_pack(girls=5))  # older 5-girl pack
 
             # Without a remembered disc, warn and keep the older pack intact.
             with patch("run_game.ROOT", root), patch("run_game.subprocess.call") as call, \
@@ -1285,22 +1284,36 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
             call.assert_not_called()
             self.assertIn("older import", err.getvalue())
 
-            # With a remembered disc, re-import once to upgrade to the 7-girl pack.
+            # With a remembered disc, a terminal failure is not retried on every boot,
+            # while retryable exits stay pending and an explicit retry clears the failure.
             disc = root / "xtreme2.iso"
             make_xdvdfs(disc, {name: b"AFS\0" for name in ("chr.afs", "werone.afs", "wertwo.afs")})
             optional_discs.remember_discs(root, {"doax2": disc})
 
-            def fake_import(cmd):
-                self.assertEqual(Path(cmd[1]).name, "import_doax2_swimsuits.py")
-                pack.write_bytes(optional_discs.DOAX2_PACK_HEAD)
-                return 0
-
             with patch("run_game.ROOT", root), patch("game_process.game_running", return_value=False), \
-                    patch("run_game.subprocess.call", side_effect=fake_import) as call, \
-                    contextlib.redirect_stdout(io.StringIO()):
-                sync_pending_doax2_swimsuits()
-                sync_pending_doax2_swimsuits()
-            self.assertEqual(call.call_count, 1)
+                    patch("optional_discs.time.sleep"), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                with patch("run_game.subprocess.call", return_value=optional_discs.RUNNING_EXIT) as call:
+                    sync_pending_doax2_swimsuits()
+                    sync_pending_doax2_swimsuits()
+                self.assertEqual(call.call_count, 2)
+
+                with patch("run_game.subprocess.call", return_value=1) as call:
+                    sync_pending_doax2_swimsuits()
+                    sync_pending_doax2_swimsuits()
+                self.assertEqual(call.call_count, 1)
+
+                optional_discs.retry_doax2_swimsuits(root)
+
+                def fake_import(cmd):
+                    self.assertEqual(Path(cmd[1]).name, "import_doax2_swimsuits.py")
+                    pack.write_bytes(make_doax2_pack(girls=7))
+                    return 0
+
+                with patch("run_game.subprocess.call", side_effect=fake_import) as call:
+                    sync_pending_doax2_swimsuits()
+                    sync_pending_doax2_swimsuits()
+                self.assertEqual(call.call_count, 1)
 
     @contextlib.contextmanager
     def play_root(self):

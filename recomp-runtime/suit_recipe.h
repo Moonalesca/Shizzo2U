@@ -62,7 +62,12 @@ bool recomp_suit_pack_refit_sources(const RecompSuitPack *pack, uint32_t index,
    0 Kasumi (40..80), 1 Ayane (158..193), 2 Hitomi (194..247),
    3 Tina (1..39), 4 Helena (81..115), 5 Lei Fang (116..157),
    6 Christie (292..328), 7 Lisa (248..291). */
-enum { RECOMP_SUIT_ORIGIN_DOAX2 = 8, RECOMP_SUIT_ORIGIN_COUNT = 9, RECOMP_SUIT_DOAX2_FIRST = 1000 };
+enum {
+    RECOMP_SUIT_ORIGIN_DOAX2 = 8,
+    RECOMP_SUIT_ORIGIN_COUNT = 9,
+    RECOMP_SUIT_DOAX2_FIRST = 1000,
+    RECOMP_SUIT_DOAX2_LAST = 1999
+};
 int recomp_suit_origin(uint32_t suit_id);
 const char *recomp_suit_origin_name(int origin);
 

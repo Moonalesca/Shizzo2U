@@ -1338,7 +1338,7 @@ int recomp_suit_origin(uint32_t suit_id)
     if (suit_id >= 194u && suit_id <= 247u) return 2; /* Hitomi (constellations + Bear + Pyxis/Galaxy) */
     if (suit_id >= 248u && suit_id <= 291u) return 7; /* Lisa (goddesses) */
     if (suit_id >= 292u && suit_id <= 328u) return 6; /* Christie (gemstones + Panther) */
-    if (suit_id >= RECOMP_SUIT_DOAX2_FIRST) return RECOMP_SUIT_ORIGIN_DOAX2;
+    if (suit_id >= RECOMP_SUIT_DOAX2_FIRST && suit_id <= RECOMP_SUIT_DOAX2_LAST) return RECOMP_SUIT_ORIGIN_DOAX2;
     return -1;
 }
 

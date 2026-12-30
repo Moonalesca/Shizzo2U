@@ -19,6 +19,16 @@ import optional_discs
 from test_import_soundtrack import ctr_image
 
 
+def make_doax2_pack(girls=7):
+    """Minimal structurally valid DXP1 v2 pack accepted by _has_doax2_swimsuits()."""
+    head = struct.pack("<4s5I", b"DXP1", 2, girls, 1, 1, 1)
+    girl_recs = b"".join(struct.pack("<16s2f", f"g{i}".encode(), 0.0, 0.0) for i in range(girls))
+    suit_rec = struct.pack("<2I48s2I", 0, 1000, b"Suit", 0, 1)
+    refs = struct.pack("<I", 0)
+    places = struct.pack("<2I", 0, 4)
+    return head + girl_recs + suit_rec + refs + places + b"DXC1"
+
+
 def make_xdvdfs(path, files):
     """Build a minimal synthetic XDVDFS image containing {path: bytes}."""
     sector = disc_source.SECTOR
@@ -380,13 +390,17 @@ class PlanAndPromptTests(unittest.TestCase):
         pack.parent.mkdir(exist_ok=True)
         pack.write_bytes(b"DXP1\x01\0\0\0")  # another layout
         self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
-        pack.write_bytes(struct.pack("<4s2I", b"DXP1", 2, 5))  # older 5-girl pack
+        pack.write_bytes(optional_discs.DOAX2_PACK_HEAD)  # truncated header-only file
+        self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
+        pack.write_bytes(make_doax2_pack(girls=5))  # older 5-girl pack
+        self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
+        pack.write_bytes(make_doax2_pack(girls=7)[:-1])  # truncated chunk blob
         self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
 
         def run(command):
             self.assertEqual([Path(part).name for part in command[1:]],
                              ["import_doax2_swimsuits.py", disc.name, "--out", pack.name])
-            pack.write_bytes(optional_discs.DOAX2_PACK_HEAD)
+            pack.write_bytes(make_doax2_pack(girls=7))
             return 0
 
         run = Mock(side_effect=run)
@@ -401,6 +415,16 @@ class PlanAndPromptTests(unittest.TestCase):
                 optional_discs.import_queued_extras(self.root, run)
         self.assertEqual(run.call_count, 2)
         self.assertFalse((self.root / optional_discs.QUEUED_EXTRAS).exists())
+
+        # Extracted DOAX2 folders containing only chr.afs/werone.afs/wertwo.afs are discovered.
+        fresh_root = self.root / "discover_root"
+        extracted = fresh_root / "roms" / "doax2_dir"
+        extracted.mkdir(parents=True)
+        for name in ("chr.afs", "werone.afs", "wertwo.afs"):
+            (extracted / name).write_bytes(b"AFS\0")
+        found = optional_discs.discover_discs(fresh_root, reference_iso=extracted.parent / "disc2.iso",
+                                              needed=("doax2",))
+        self.assertEqual(found.get("doax2"), extracted.resolve())
 
     def test_christie_refresh_reads_a_skipped_doa4_disc_only_to_keep_her_throws(self):
         doa4 = self.root / "doa4.iso"

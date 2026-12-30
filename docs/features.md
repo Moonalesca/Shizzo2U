@@ -339,7 +339,8 @@ show.
   confirm, **X** to reopen the list, **Y** for a random suit or **LT / RT**
   for another of Kasumi's or Lei Fang's hairstyles.
 - **Online.** **L3** on Character Select or in the fight dresses your own
-  fighter. Everyone in the room with a DOAXBV disc sees it.
+  fighter. Everyone in the room with a DOAXBV disc sees DOAXBV suits, and
+  everyone with an imported DOAX2 pack sees DOAX2 suits.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
   netplay and SyncTest, on Direct3D 11 and SDL_GPU.
@@ -573,8 +574,9 @@ update rebuilds from `private/play-disc` automatically). After setup,
 saved `private/launcher.json` settings.
 
 - **All platforms:** **Game** (Start Game, Title, Disc 2 ISO, Import Disc; choosing or
-  dropping Disc 2 starts the build, and choosing or dropping a DOA3, DOA4,
-  DOAXBV, DOAX2, or Dimensions disc imports its soundtrack and supported extras), **Video**
+  dropping Disc 2 starts the build, choosing or dropping a DOA3, DOA4, DOAXBV,
+  or Dimensions disc imports its soundtrack and supported extras, and choosing
+  or dropping a DOAX2 disc imports its swimsuits), **Video**
   (Resolution, Display Mode, Aspect Ratio, Frame Rate, MSAA, SMAA, Sharpening,
   Ambient Occlusion, Lighting, UI Upscaling, VRR), **Audio** (Output, Hit Voices,
   Voice Chat, Text Chat), **Gameplay**

@@ -61,12 +61,15 @@ RecompSuitDisc *recomp_suit_disc_open(const char *directory)
     return (directory != NULL && *directory != '\0') ? &stub_disc : NULL;
 }
 
+static const char *opened_pack;
+static const char *appended;
+
 RecompSuitPack *recomp_suit_pack_open(const char *path)
 {
-    return (path != NULL && *path != '\0') ? &stub_pack : NULL;
+    if (path == NULL || *path == '\0') return NULL;
+    opened_pack = path;
+    return &stub_pack;
 }
-
-static const char *appended;
 
 bool recomp_suit_pack_append(RecompSuitPack *pack, const char *path)
 {
@@ -206,18 +209,34 @@ int main(void)
     set_env("RECOMP_COSTUME_FAVORITES", fav_path);
     set_env("RECOMP_TEST_FOCUSED", "1");
 
+    /* Seed suit-favorites.txt with an unavailable catalog's favorite (tina 1005)
+       before enabling the menu to verify it survives saving a new favorite. */
+    {
+        FILE *seed = fopen(fav_path, "w");
+        CHECK(seed != NULL);
+        fprintf(seed, "tina 1005\n");
+        fclose(seed);
+    }
+
     /* The DOAX2 pack follows the DOAXBV recipes, or stands alone without their disc. */
     RecompSuitPack *pack;
     RecompSuitDisc *disc;
-    CHECK(recomp_costume_menu_open_source(&pack, &disc) && disc == &stub_disc && !appended);
+    opened_pack = NULL;
+    CHECK(recomp_costume_menu_open_source(&pack, &disc) && disc == &stub_disc && !appended &&
+        opened_pack && strcmp(opened_pack, "stub-pack") == 0);
     set_env("RECOMP_DOAX2_PACK", "stub-doax2");
+    opened_pack = NULL;
     CHECK(recomp_costume_menu_open_source(&pack, &disc) && disc == &stub_disc &&
+        opened_pack && strcmp(opened_pack, "stub-pack") == 0 &&
         appended && strcmp(appended, "stub-doax2") == 0);
     appended = NULL;
+    opened_pack = NULL;
     set_env("RECOMP_DOAXBV_DISC", "");
-    CHECK(recomp_costume_menu_open_source(&pack, &disc) && pack == &stub_pack && !disc && !appended);
+    CHECK(recomp_costume_menu_open_source(&pack, &disc) && pack == &stub_pack && !disc && !appended &&
+        opened_pack && strcmp(opened_pack, "stub-doax2") == 0);
+    opened_pack = NULL;
     set_env("RECOMP_DOAX2_PACK", "");
-    CHECK(!recomp_costume_menu_open_source(&pack, &disc) && !pack && !disc);
+    CHECK(!recomp_costume_menu_open_source(&pack, &disc) && !pack && !disc && !opened_pack);
     set_env("RECOMP_DOAXBV_DISC", "stub-disc");
 
     CHECK(SDL_Init(SDL_INIT_GAMEPAD));
@@ -398,6 +417,15 @@ int main(void)
     recomp_costume_menu_poll(present++);
     CHECK(!recomp_costume_inject_menu_open());
     CHECK(recomp_costume_inject_describe(1u, line, sizeof line) && strstr(line, "*") != NULL);
+    /* Saving Ayane's favorite must preserve the unavailable catalog entry seeded earlier. */
+    {
+        FILE *saved = fopen(fav_path, "r");
+        CHECK(saved != NULL);
+        char contents[256] = {0};
+        const size_t n = fread(contents, 1u, sizeof contents - 1u, saved);
+        fclose(saved);
+        CHECK(n > 0u && strstr(contents, "ayane 158\n") != NULL && strstr(contents, "tina 1005\n") != NULL);
+    }
     recomp_input_keyboard_reset();
 
     /* 5. Online: the keys dress one team, and the other's suits come by number. */

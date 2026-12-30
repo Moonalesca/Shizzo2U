@@ -453,6 +453,8 @@ def sync_pending_doax2_swimsuits():
             print("DOAX2 swimsuit pack is from an older import; re-import your DOAX2 disc to include all seven "
                   "fighters and every exclusive suit.", file=sys.stderr, flush=True)
         return
+    if optional_discs.doax2_swimsuits_failed(ROOT, saved):
+        return
     if not _can_write_pending_mods("DOAX2 swimsuits"):
         return
     print(f"Importing DOAX2 swimsuits from {saved.name}...", flush=True)

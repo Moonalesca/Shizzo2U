@@ -80,15 +80,16 @@ def draw_lists(cat):
             mark, at = None, at + 8
 
     # The five body shapes' list offsets follow the last list. Lists can be padded with
-    # 0x00 or 0xFF bytes, and some exclusive suits follow the table with 0xFFFFFFFF or
-    # point a shape at an empty -1 list.
+    # 0x00 or 0xFF bytes between lists, and 0xFF bytes before the table; some exclusive
+    # suits follow the table with 0xFFFFFFFF or point a shape at an empty -1 list.
+    best = None
     for at in range(24, min(len(cat) - 19, 4096), 4):
         table = u32s(cat, at, 5)
         used = [offset for offset in table if offset]
-        if cat[at - 4:at] == b"\xff" * 4 and used and min(used) == 24 and max(used) < at \
-                and all(offset % 4 == 0 for offset in used):
+        if cat[at - 4:at] == b"\xff" * 4 and used and len(used) == len(set(used)) \
+                and min(used) == 24 and max(used) < at and all(offset % 4 == 0 for offset in used):
             parsed, valid, prev_end = {}, True, 24
-            for offset in sorted(set(used)):
+            for offset in sorted(used):
                 if offset < prev_end or any(b not in (0x00, 0xFF) for b in cat[prev_end:offset]):
                     valid = False
                     break
@@ -97,10 +98,12 @@ def draw_lists(cat):
                     valid = False
                     break
                 parsed[offset] = entries
-            if valid and all(b in (0x00, 0xFF) for b in cat[prev_end:at]):
+            if valid and all(b == 0xFF for b in cat[prev_end:at]):
                 out = {shape: parsed[offset] for shape, offset in enumerate(table) if offset and parsed[offset]}
-                if out:
-                    return out
+                if out and (best is None or prev_end > best[0]):
+                    best = (prev_end, out)
+    if best is not None:
+        return best[1]
     raise ValueError("no draw lists in the DOAX2 CAT")
 
 
@@ -124,6 +127,11 @@ def _vertices(xpr, address, count, stride, elements, bones, rigid=False):
     if (layout["pos"] or (0, ""))[1] != "f3" or (layout["nrm"] or (0, ""))[1] != "hend3n" \
             or (layout["uv"] or (0, ""))[1] != "h2" or (layout["weight"] or (0, ""))[1] != (f"f{bones}" if bones > 1 else ""):
         raise ValueError(f"unsupported DOAX2 vertex layout {elements}")
+    extents = [(layout["pos"][0], 12), (layout["nrm"][0], 4), (layout["uv"][0], 4)]
+    if bones > 1:
+        extents.append((layout["weight"][0], 4 * bones))
+    if stride <= 0 or any(off < 0 or off + width > stride for off, width in extents):
+        raise ValueError(f"invalid DOAX2 vertex stride {stride}")
     rows = [column(layout["pos"][0], ">f", 3)]
     if bones > 1:
         weights = column(layout["weight"][0], ">f", bones).astype(np.float32)
@@ -202,6 +210,7 @@ class Model:
         require_numpy()
         self.xpr, self.cloth, self.first_texture = xpr, cloth, first_texture
         self.textures, self.parts, self.slots = [], [], {}
+        self.covered_bones = set()
         self.hands, self.hand_offsets = hands or {}, []
         chunks = xpr.chunks()
         self.geometry, self.info = chunks["MdlGeo"], chunks["MdlInfo"]
@@ -246,11 +255,14 @@ class Model:
             bone = own_bone if node == obj else self._bone(node)
             worlds += struct.pack("<I", UPPER_ARMS.get(bone, bone)) + offset.astype("<f4").tobytes()
         sources = decls(d, geometry)
+        before_parts = len(self.parts)
         for material in geometry.offs:
             _, _, source, _, first, length, stages, stage_at, colors_at = u32s(d, material, 9)
             index_buffer, _, vertex_count, vertex_buffer, stride, elements = sources[source]
             if vertex_count < 4:  # placeholder triangle on an undrawn node
                 continue
+            if stride <= 0 or vertex_count > 0x10000:
+                raise ValueError(f"DOAX2 object {obj} has invalid vertex count or stride")
             slot, _, number = u32s(d, material + stage_at, 3)
             if not stages or slot != 0 or number >= len(self.xpr.of(b"TX2D")):
                 raise ValueError(f"DOAX2 object {obj} has no diffuse texture")
@@ -295,6 +307,8 @@ class Model:
                             self._texture(number), flags, len(palette))
                 + worlds + lit + struct.pack("<3I", blend, GREATER, 8)
                 + rows.astype("<f4").tobytes() + indices.astype("<u2").tobytes())
+        if len(self.parts) > before_parts:
+            self.covered_bones.add(own_bone)
 
 
 def body(code, xpr_bytes, cat, morphs):
@@ -316,7 +330,7 @@ def suit(xpr_bytes, cat, shape, skeleton, first_texture):
     if draw_list is None:
         return None
     model = Model(Xpr(xpr_bytes), draw_list, skeleton, cloth=True, first_texture=first_texture)
-    if not {0, 2} <= {bone for bone, _obj, _mark in draw_list} or not model.parts:
+    if not {0, 2} <= model.covered_bones or not model.parts:
         raise ValueError("DOAX2 suit has no chest or hip piece")
     return model
 

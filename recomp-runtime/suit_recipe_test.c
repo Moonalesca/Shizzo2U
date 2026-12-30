@@ -432,6 +432,7 @@ int main(void)
         recomp_suit_pack_close(first);
     }
     CHECK(recomp_suit_origin(999u) == -1 && recomp_suit_origin(1000u) == RECOMP_SUIT_ORIGIN_DOAX2);
+    CHECK(recomp_suit_origin(1999u) == RECOMP_SUIT_ORIGIN_DOAX2 && recomp_suit_origin(2000u) == -1);
     CHECK(strcmp(recomp_suit_origin_name(RECOMP_SUIT_ORIGIN_DOAX2), "DOAX2") == 0);
 
     /* DOAXBV suit ID -> original character boundaries (never guessed outside 1..328). */
