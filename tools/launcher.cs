@@ -764,13 +764,17 @@ class LauncherForm : Form
         var entry = schema.TryGetValue(key, out value) ? value as Dictionary<string, object> : null;
         if (entry == null) return;
         row.Label = Game.Str(entry, "label", row.Label);
-        row.Info = Game.Str(entry, "description", row.Info);
+        if (row.Action == null) row.Info = Game.Str(entry, "description", row.Info);
         row.Section = Game.Str(entry, "section", row.Section);
+        if (row.Names == null) return;
         var list = entry.TryGetValue("choices", out value) ? value as System.Collections.IList : null;
         if (list == null) return;
         var choices = list.OfType<Dictionary<string, object>>().ToArray();
         if (choices.Length != row.Names.Length) return;
-        row.Names = choices.Select(c => Game.Str(c, "label", "")).ToArray();
+        row.Names = choices.Select((c, i) => {
+            string label = Game.Str(c, "label", "");
+            return string.IsNullOrWhiteSpace(label) ? row.Names[i] : label;
+        }).ToArray();
         object fallback;
         if (!entry.TryGetValue("default", out fallback) || fallback == null) return;
         int index = Array.FindIndex(choices, c => c.ContainsKey("value") && Equals(c["value"], fallback));
@@ -868,7 +872,7 @@ class LauncherForm : Form
         };
         var schema = Game.LoadSchema();
         foreach (var pair in new Dictionary<string, Row> {
-            { "game", gameRow }, { "height", resolution }, { "displayMode", displayModeRow }, { "screen", screen }, { "fps", fps },
+            { "game", gameRow }, { "game_source", chooseGame }, { "height", resolution }, { "displayMode", displayModeRow }, { "screen", screen }, { "fps", fps },
             { "msaa", msaa }, { "smaa", smaa }, { "sharpen", sharpen }, { "ambientOcclusion", ao }, { "lighting", lighting },
             { "uiUpscale", uiUpscale }, { "vulkan", renderer }, { "vrr", vrr }, { "surround", surround },
             { "hitVoiceVolume", voiceSetting }, { "skipIntro", intro }, { "menuCategories", mainMenu }, { "unlockAll", unlock },
@@ -1605,7 +1609,10 @@ class LauncherForm : Form
                     float tw = 42, th = 22;
                     var track = new RectangleF(rr.Right - tw - 10, rr.Y + (rr.Height - th) / 2f, tw, th);
                     newSegRects[i] = new[] { track };
-                    g.DrawString(on ? "On" : "Off", metaFont, on ? goldBrush : mutedBrush, new RectangleF(track.X - 46, rr.Y, 38, rr.Height), far);
+                    string state = r.Names != null && r.Index >= 0 && r.Index < r.Names.Length ? r.Names[r.Index] : (on ? "On" : "Off");
+                    float maxStateW = Math.Max(38f, track.X - 8f - (rr.X + 226f));
+                    float stateW = Math.Min(maxStateW, Math.Max(38f, g.MeasureString(state, metaFont).Width + 4f));
+                    g.DrawString(state, metaFont, on ? goldBrush : mutedBrush, new RectangleF(track.X - stateW - 8f, rr.Y, stateW, rr.Height), far);
                     using (var tp = Pill(track.X, track.Y, track.Width, track.Height))
                     using (var tb = new SolidBrush(on ? gold : Rgb(255, 255, 255, 20)))
                     using (var tpen = new Pen(on ? gold : Rgb(255, 255, 255, 42)))

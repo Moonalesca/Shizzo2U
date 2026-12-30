@@ -114,7 +114,7 @@ static_assert(std::size(kRows) == ITEM_COUNT, "kRows needs one row per Item");
 
 // The rows' keys in tools/launcher_settings_schema.json, and the choice labels it supplies.
 const std::pair<Item, const char *> kSchemaKeys[] = {
-    {GAME, "game"}, {RESOLUTION, "height"}, {DISPLAY_MODE, "displayMode"}, {WIDESCREEN, "screen"}, {FPS, "fps"},
+    {GAME, "game"}, {CHOOSE_ISO, "game_source"}, {RESOLUTION, "height"}, {DISPLAY_MODE, "displayMode"}, {WIDESCREEN, "screen"}, {FPS, "fps"},
     {MSAA, "msaa"}, {SMAA, "smaa"}, {SHARPEN, "sharpen"}, {AO, "ambientOcclusion"}, {LIGHTING, "lighting"},
     {UI_UPSCALE, "uiUpscale"}, {VRR, "vrr"}, {SURROUND, "surround"}, {HIT_VOICES, "hitVoiceVolume"},
     {SKIP_INTRO, "skipIntro"}, {MAIN_MENU, "menuCategories"}, {UNLOCKS, "unlockAll"},
@@ -1093,7 +1093,7 @@ struct Launcher {
 
     static std::string choiceText(int item, int value)
     {
-        if (!g_choice_labels[item].empty()) return g_choice_labels[item][value];
+        if (value >= 0 && value < static_cast<int>(g_choice_labels[item].size())) return g_choice_labels[item][value];
         switch (item) {
         case RESOLUTION: return std::to_string(kHeights[value]) + "p";
         case DISPLAY_MODE: return kDisplayLabels[value];
@@ -3144,8 +3144,11 @@ struct Launcher {
                 const bool on = choice[item] != 0;
                 const SDL_FRect track{rr.x + rr.w - 42 - 10, rr.y + (rr.h - 22) * 0.5f, 42, 22};
                 seg_rects[i] = {track};
-                drawTextIn({track.x - 46, rr.y, 38, rr.h}, on ? "On" : "Off", kMetaStyle, on ? kGold : kMuted, 255, AlignRight);
-                drawTextIn({rr.x + 12, rr.y, std::max(60.0f, track.x - 46 - 8 - (rr.x + 12)), rr.h}, row_def.label,
+                const std::string state = choiceText(item, choice[item]);
+                const float max_state_w = std::max(38.0f, track.x - 8 - (rr.x + 80));
+                const float state_w = std::min(max_state_w, std::max(38.0f, textWidth(state, kMetaStyle) + 4.0f));
+                drawTextIn({track.x - state_w - 8, rr.y, state_w, rr.h}, state, kMetaStyle, on ? kGold : kMuted, 255, AlignRight);
+                drawTextIn({rr.x + 12, rr.y, std::max(60.0f, track.x - state_w - 16 - (rr.x + 12)), rr.h}, row_def.label,
                     selected ? kRowBoldStyle : kRowStyle, selected ? kWhite : kSoft);
                 rounded(track, 11, on ? kGold : kWhite, on ? 255 : 20);
                 roundedOutline(track, 11, on ? kGold : kWhite, on ? 255 : 42, 1.0f);
@@ -3265,8 +3268,9 @@ void applySchema(Launcher &launcher, const std::string &settings_path)
             if (value != nullptr && jsonDecodeString(*value, decoded)) field = texts.emplace_back(decoded).c_str();
         };
         text(row.label, "label");
-        text(row.info, "description");
+        if (item != CHOOSE_ISO) text(row.info, "description");
         text(row.section, "section");
+        if (item == CHOOSE_ISO) continue;
         const std::string *list = findEntry(entry, "choices");
         const std::vector<std::string> choices = jsonElements(list != nullptr ? *list : std::string());
         if (static_cast<int>(choices.size()) != row.count) continue;
@@ -3277,7 +3281,10 @@ void applySchema(Launcher &launcher, const std::string &settings_path)
         for (int i = 0; i < row.count; ++i) {
             SettingEntries choice, also;
             if (!jsonEntries(choices[i], choice)) break;
-            labels.push_back(entryStr(choice, "label", ""));
+            std::string label = entryStr(choice, "label", "");
+            if (label.find_first_not_of(" \t\r\n") == std::string::npos)
+                label = Launcher::choiceText(item, i);
+            labels.push_back(std::move(label));
             const std::string *value = findEntry(choice, "value");
             if (index < 0 && fallback != nullptr && *fallback != "null" && value != nullptr && *value == *fallback) index = i;
             const std::string *more = findEntry(choice, "also");
@@ -3445,7 +3452,6 @@ int main(int argc, char **argv)
     launcher.defaults[GAME] = 0;
 
     launcher.choice[GAME] = settings.game == "doa1u" ? 1 : 0;
-    launcher.refreshGameState();
     launcher.choice[RESOLUTION] = nearestHeight(settings.height);
     launcher.choice[DISPLAY_MODE] = settings.display_mode == "windowed" ? 0 : settings.display_mode == "fullscreen" ? 2 : 1;
     launcher.choice[MSAA] = static_cast<int>(std::upper_bound(std::begin(kSamples), std::end(kSamples),
@@ -3467,8 +3473,6 @@ int main(int argc, char **argv)
     launcher.choice[HIT_VOICES] = hitVoicesChoice(settings);
     launcher.choice[SKIP_INTRO] = settings.skip_intro ? 1 : 0;
     launcher.choice[CHECK_UPDATES] = settings.check_updates ? 1 : 0;
-    if (launcher.updater_available && settings.check_updates) launcher.startUpdate(true);
-    if (launcher.needs_rebuild) launcher.startUpdateBuild();
     launcher.choice[UNLOCKS] = settings.unlock_all ? 0 : 1;
     launcher.choice[CPU_COSTUMES] = settings.random_cpu_costumes ? 1 : 0;
     launcher.choice[FREE_CAMERA] = settings.free_camera ? 1 : 0;
@@ -3479,11 +3483,13 @@ int main(int argc, char **argv)
     for (int i = 0; i < static_cast<int>(std::size(kDumps)); ++i)
         if (settings.texture_dump == kDumps[i]) launcher.choice[TEXTURE_DUMP] = i;
     launcher.choice[KEYBOARD_PORT] = settings.keyboard_port & 3;
-    applySchema(launcher, settings_path);
-    launcher.row = launcher.built ? kPlayRow : kDiscRow;
-
     const Settings loaded = settings;
-    const int shown_screen = launcher.choice[WIDESCREEN];
+    const int loaded_screen = launcher.choice[WIDESCREEN];
+    applySchema(launcher, settings_path);
+    launcher.refreshGameState();
+    if (launcher.updater_available && launcher.choice[CHECK_UPDATES] != 0) launcher.startUpdate(true);
+    if (launcher.needs_rebuild) launcher.startUpdateBuild();
+    launcher.row = launcher.built ? kPlayRow : kDiscRow;
 
     int result = -1;
     int held_dx = 0, held_dy = 0;
@@ -3680,7 +3686,7 @@ int main(int argc, char **argv)
         settings.texture_dump = kDumps[launcher.choice[TEXTURE_DUMP]];
         settings.keyboard_port = launcher.choice[KEYBOARD_PORT] & 3;
         settings.game_source = launcher.game_source;
-        if (result != 0 && launcher.choice[WIDESCREEN] == shown_screen) settings.screen = loaded.screen;
+        if (result != 0 && launcher.choice[WIDESCREEN] == loaded_screen) settings.screen = loaded.screen;
         if (!saveSettings(settings_path, settings)) {
             std::fprintf(stderr, "launcher: cannot write %s\n", settings_path.c_str());
             if (result == 0) result = 1;

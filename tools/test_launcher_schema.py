@@ -76,9 +76,104 @@ def literal(token):
     return int(token) if re.fullmatch(r"-?\d+", token) else token
 
 
+def mapped(platform):
+    """The schema's entries a platform maps to a row, in the file's order."""
+    return {key: entry for key, entry in SCHEMA.items() if platform in entry["platforms"]}
+
+
 def settings(platform):
     """The schema's entries a platform shows as a row with choices, in the file's order."""
-    return {key: entry for key, entry in SCHEMA.items() if platform in entry["platforms"] and "choices" in entry}
+    return {key: entry for key, entry in mapped(platform).items() if "choices" in entry}
+
+
+def strip_outer_parens(expr):
+    expr = expr.strip()
+    while expr.startswith("(") and expr.endswith(")"):
+        depth = 0
+        matched = True
+        for at, char, depth in walk(expr):
+            if depth == 0 and at < len(expr) - 1:
+                matched = False
+                break
+        if not matched:
+            break
+        expr = expr[1:-1].strip()
+    return expr
+
+
+def split_top_level(expr, operator):
+    """Split expr on the first top-level occurrence of operator outside strings and brackets."""
+    n = len(operator)
+    for at, char, depth in walk(expr):
+        if depth == 0 and expr.startswith(operator, at):
+            if operator == "+" and (expr[at - 1:at] == "+" or expr[at + 1:at + 2] == "+"):
+                continue
+            if operator == "&" and (expr[at - 1:at] == "&" or expr[at + 1:at + 2] == "&"):
+                continue
+            return expr[:at], expr[at + n:]
+    return None
+
+
+def eval_expr(expr, env):
+    """Evaluate a launcher serializer expression (C#, Swift, or C++ subset)."""
+    expr = strip_outer_parens(expr)
+    # Right-associative ternary: cond ? then_expr : else_expr
+    q_pos = None
+    for at, char, depth in walk(expr):
+        if depth == 0 and char == "?":
+            q_pos = at
+            break
+    if q_pos is not None:
+        nested = 0
+        c_pos = None
+        for at, char, depth in walk(expr, q_pos + 1):
+            if depth != 0:
+                continue
+            if char == "?":
+                nested += 1
+            elif char == ":":
+                if nested == 0:
+                    c_pos = at
+                    break
+                nested -= 1
+        assert c_pos is not None, f"unmatched ternary: {expr}"
+        return eval_expr(expr[q_pos + 1:c_pos], env) if eval_expr(expr[:q_pos], env) else eval_expr(expr[c_pos + 1:], env)
+    for op, fn in (("==", lambda a, b: a == b), ("!=", lambda a, b: a != b)):
+        parts = split_top_level(expr, op)
+        if parts is not None:
+            return fn(eval_expr(parts[0], env), eval_expr(parts[1], env))
+    parts = split_top_level(expr, "+")
+    if parts is not None:
+        return str(eval_expr(parts[0], env)) + str(eval_expr(parts[1], env))
+    parts = split_top_level(expr, "&")
+    if parts is not None:
+        return eval_expr(parts[0], env) & eval_expr(parts[1], env)
+    if expr.startswith("!") and not expr.startswith("!="):
+        return not eval_expr(expr[1:], env)
+    if expr.startswith("std::string(") and expr.endswith(")"):
+        return eval_expr(expr[len("std::string("):-1], env)
+    if expr.startswith("std::to_string(") and expr.endswith(")"):
+        return str(eval_expr(expr[len("std::to_string("):-1], env))
+    if expr in env:
+        return env[expr]
+    index_match = re.fullmatch(r"([A-Za-z_][\w.]*)\[(.+)\]", expr, re.S)
+    if index_match and index_match.group(1) in env:
+        return env[index_match.group(1)][eval_expr(index_match.group(2), env)]
+    if expr in ("true", "false"):
+        return expr == "true"
+    if re.fullmatch(STRING, expr):
+        return json.loads(expr)
+    if re.fullmatch(r"-?\d+", expr):
+        return int(expr)
+    raise AssertionError(f"cannot evaluate serializer expression: {expr!r}")
+
+
+def expected_serialized(key, choice):
+    """The saved key-value pairs a schema choice represents."""
+    expected = dict(choice.get("also", {}))
+    if choice["value"] is not None:
+        expected[key] = choice["value"]
+    return expected
 
 
 def labels(entry):
@@ -129,14 +224,40 @@ def parse_windows():
             fields = {"Label": args[0], "Info": args[1], "Names": args[2], "Default": args[4], "Section": args[6]}
         else:
             fields = dict(part.split(" = ", 1) for part in split(code))
-        names = fields["Names"]
+        names = fields.get("Names", "")
+        default = fields.get("Default", "")
+        info = fields.get("Info", "")
         rows[key] = {
-            "label": literal(fields["Label"]), "description": literal(fields["Info"]),
+            "label": literal(fields["Label"]),
+            "description": literal(info) if info.startswith('"') else None,
             "section": strings(fields.get("Section", "")),
             "names": strings(names) if names.startswith("new[]") else None,
-            "default": {"Samples.Length - 1": len(arrays["Samples"]) - 1, "Nearest(screenHeight)": None}.get(
-                fields["Default"], fields["Default"] and literal(fields["Default"])),
+            "default": {"Samples.Length - 1": len(arrays["Samples"]) - 1, "Nearest(screenHeight)": None, "": None}.get(
+                default, literal(default)),
         }
+    build_body = re.sub(r"//[^\n]*", "", block(text, r"Dictionary<string, object> BuildSettings\(bool forPlay\)\s*\{"))
+    selected_game = re.search(r"string SelectedGame\s*\{\s*get\s*\{\s*return\s+([^;]+);", text).group(1)
+    selected_game = re.sub(r"gameRow != null \? gameRow\.Index : 0", "gameRow.Index", selected_game)
+    writes = [(guard, k, expr.strip())
+              for guard, k, expr in re.findall(r'(?:if\s*\(([^)]+)\)\s*)?merged\["(\w+)"\]\s*=\s*([^;]+);', build_body)]
+
+    def serialize(key, index):
+        var = keyed[key]
+        env = dict(arrays)
+        env[f"{var}.Index"] = index
+        env["Game.UltrawideShape()"] = arrays["Screens"][3]
+        if var == "gameRow":
+            env["SelectedGame"] = eval_expr(selected_game, env)
+        out = {}
+        for guard, saved_key, expr in writes:
+            uses_var = f"{var}.Index" in expr or (var == "gameRow" and "SelectedGame" in expr)
+            if not uses_var:
+                continue
+            if guard and not eval_expr(guard, env):
+                continue
+            out[saved_key] = eval_expr(expr, env)
+        return out
+
     pages = {}
     for chunk in block(text, r"pages = new\[\] \{").split("new Page {")[1:]:
         words = re.findall(r"\b\w+\b", re.sub(STRING, "", chunk.split("Rows = ", 1)[1]))
@@ -151,6 +272,7 @@ def parse_windows():
         "arrays": {"height": arrays["Heights"], "msaa": arrays["Samples"], "screen": arrays["Screens"],
                    "sharpen": arrays["Sharpens"], "textureDump": arrays["Dumps"],
                    "displayMode": arrays["DisplayModes"], "fps": arrays["FpsValues"], "game": arrays["Games"]},
+        "serialize": serialize,
         "text": text,
     }
 
@@ -178,6 +300,37 @@ def parse_macos():
         pages[strings(chunk)[0]] = [by_var[word] for word in words if word in by_var]
     hidden = re.findall(r"\w+", block(text, r"lazy var doa2uOnlyRows: \[Row\] = \["))
     chosen = text[text.index("func chosen("):text.index("return chosen\n")]
+    clean_chosen = re.sub(r"//[^\n]*", "", chosen)
+    selected_game = re.search(r"var selectedGame: String\s*\{\s*([^}]+)\}", text).group(1).strip()
+    writes = []
+    for entry in split(block(clean_chosen, r"var chosen: \[String: Any\] = \[")):
+        k, expr = entry.split(":", 1)
+        writes.append((None, literal(k), expr.strip()))
+    guarded_keys = set()
+    for guard, k, expr in re.findall(r'if\s+([^{\n]+)\{\s*chosen\["(\w+)"\]\s*=\s*([^\n}]+)\s*\}', clean_chosen):
+        writes.append((guard.strip(), k, expr.strip()))
+        guarded_keys.add(k)
+    for k, expr in re.findall(r'chosen\["(\w+)"\]\s*=\s*([^\n}]+)', clean_chosen):
+        if k not in guarded_keys:
+            writes.append((None, k, expr.strip()))
+
+    def serialize(key, index):
+        var = keyed[key]
+        env = dict(arrays)
+        env[f"{var}.index"] = index
+        env["ultrawideShape()"] = arrays["screens"][3]
+        if var == "gameRow":
+            env["selectedGame"] = eval_expr(selected_game, env)
+        out = {}
+        for guard, saved_key, expr in writes:
+            uses_var = f"{var}.index" in expr or (var == "gameRow" and "selectedGame" in expr)
+            if not uses_var:
+                continue
+            if guard and not eval_expr(guard, env):
+                continue
+            out[saved_key] = eval_expr(expr, env)
+        return out
+
     found = re.findall(r'(?:bool|int|string)Setting\("(\w+)", ([^()]*?)\)', text)
     found += re.findall(r'saved\["(\w+)"\][^\n]*?\?\? (\w+)', text)
     if 'volume == "quiet" ? 1 : volume == "loud" ? 3 : 2' in text:
@@ -189,6 +342,7 @@ def parse_macos():
         "arrays": {"height": arrays["heights"], "msaa": arrays["samples"], "screen": arrays["screens"],
                    "sharpen": arrays["sharpens"], "textureDump": arrays["dumps"],
                    "displayMode": arrays["displayModes"], "fps": arrays["fpsValues"], "game": arrays["games"]},
+        "serialize": serialize,
         "text": text,
     }
 
@@ -226,6 +380,43 @@ def parse_linux():
             "default": {"static_cast<int>(std::size(kSamples)) - 1": len(arrays["kSamples"]) - 1,
                         "nearestHeight(primary_h)": None}.get(default, literal(default)),
         }
+    exit_block = re.sub(r"//[^\n]*", "", block(text, r"// Settings hold after a plain exit too[^\n]*\n\s*\{"))
+    # Ignore runtime-only 21:9 monitor ratio substitution and exit-restore of loaded.screen.
+    exit_block = re.sub(r"if\s*\(launcher\.choice\[WIDESCREEN\] == 3\)\s*\{[^}]*\}", "", exit_block, flags=re.S)
+    exit_block = re.sub(r"if\s*\(result != 0[^\n;]*;", "", exit_block)
+    guarded = [(guard.strip(), field, expr.strip())
+               for guard, field, expr in re.findall(r"if\s*\(([^)]+)\)\s*\{\s*settings\.(\w+)\s*=\s*([^;]+);\s*\}", exit_block, flags=re.S)]
+    guarded_fields = {field for _, field, _ in guarded}
+    field_writes = [(None, field, expr.strip())
+                    for field, expr in re.findall(r"settings\.(\w+)\s*=\s*([^;]+);", exit_block)
+                    if field not in guarded_fields] + guarded
+    save_body = re.sub(r"//[^\n]*", "", block(text, r"bool saveSettings\([^{]*\{"))
+    put_writes = [(guard.strip() if guard else None, saved_key, expr.strip())
+                  for guard, saved_key, expr in re.findall(r'(?:if\s*\(([^)]+)\)\s*)?put\("(\w+)",\s*([^;]+)\);', save_body)]
+
+    def serialize(key, index):
+        item = keyed[key]
+        env = dict(arrays)
+        env["launcher.choice"] = {item: index}
+        env[item] = item
+        touched = set()
+        for guard, field, expr in field_writes:
+            if f"launcher.choice[{item}]" not in expr:
+                continue
+            if guard is not None:
+                if not eval_expr(guard, env):
+                    continue
+            env[f"settings.{field}"] = eval_expr(expr, env)
+            touched.add(f"settings.{field}")
+        out = {}
+        for guard, saved_key, expr in put_writes:
+            if not any(re.search(rf"\b{re.escape(f)}\b", expr) or (guard and re.search(rf"\b{re.escape(f)}\b", guard)) for f in touched):
+                continue
+            if guard is not None and not eval_expr(guard, env):
+                continue
+            out[saved_key] = json.loads(eval_expr(expr, env))
+        return out
+
     pages = {}
     for part in split(block(text, r"const Page kPages\[\] = \{")):
         fields = split(part)
@@ -238,6 +429,7 @@ def parse_linux():
         "arrays": {"height": arrays["kHeights"], "msaa": arrays["kSamples"], "screen": arrays["kScreens"],
                    "sharpen": arrays["kSharpens"], "textureDump": arrays["kDumps"],
                    "displayMode": arrays["kDisplayModes"], "fps": arrays["kFpsValues"], "game": arrays["kGames"]},
+        "serialize": serialize,
         "text": text,
     }
 
@@ -281,24 +473,29 @@ class SchemaTest(unittest.TestCase):
     def test_launchers_agree_with_the_schema(self):
         for platform, parse in PARSERS.items():
             found = parse()
-            shown = settings(platform)
+            shown = mapped(platform)
             with self.subTest(platform, check="rows"):
                 self.assertEqual(set(found["rows"]), set(shown))
             for key, entry in shown.items():
                 with self.subTest(platform, key=key):
                     row = found["rows"][key]
                     self.assertEqual(row["label"], entry["label"])
-                    self.assertEqual(row["description"], entry["description"])
                     self.assertEqual(row["section"], [entry["section"]] if "section" in entry else [])
+                    if "choices" not in entry:
+                        continue
+                    self.assertEqual(row["description"], entry["description"])
                     self.assertEqual(row["default"], default_index(entry))
                     if row["names"] is not None:
                         self.assertEqual(row["names"], labels(entry))
                     if key in found["arrays"]:
                         self.assertEqual(found["arrays"][key], values(key))
-                    else:
-                        for value in values_of(entry):
-                            if isinstance(value, str):
-                                self.assertIn(f'"{value}"', found["text"])
+                    for index, choice in enumerate(entry["choices"]):
+                        with self.subTest(choice=index):
+                            actual = found["serialize"](key, index)
+                            expected = expected_serialized(key, choice)
+                            self.assertEqual(actual, expected)
+                            for saved_key, saved_value in expected.items():
+                                self.assertIs(type(actual[saved_key]), type(saved_value))
             with self.subTest(platform, check="page order"):
                 for page in {entry["page"] for entry in shown.values()}:
                     self.assertEqual(found["pages"][page], [k for k, e in shown.items() if e["page"] == page], page)

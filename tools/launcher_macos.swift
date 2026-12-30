@@ -219,10 +219,17 @@ final class Row {
     func applySchema(_ key: String) {
         guard let entry = schema[key] as? [String: Any] else { return }
         label = entry["label"] as? String ?? label
-        info = entry["description"] as? String ?? info
         section = entry["section"] as? String ?? section
+        guard action == nil else { return }
+        info = entry["description"] as? String ?? info
         guard let choices = entry["choices"] as? [[String: Any]], choices.count == names.count else { return }
-        names = choices.map { $0["label"] as? String ?? "" }
+        let builtIn = names
+        names = choices.enumerated().map { idx, choice in
+            if let text = choice["label"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                return text
+            }
+            return builtIn[idx]
+        }
         guard let fallback = entry["default"] as? NSObject,
               let found = choices.firstIndex(where: { fallback.isEqual($0["value"]) }) else { return }
         defaultIndex = found
@@ -486,16 +493,6 @@ final class LauncherView: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
-        let schemaRows: [String: Row] = [
-            "game": gameRow, "height": resolution, "displayMode": displayMode, "screen": screen, "fps": fps,
-            "msaa": msaa, "smaa": smaa, "sharpen": sharpen, "ambientOcclusion": ao, "lighting": lighting,
-            "uiUpscale": uiUpscale, "vrr": vrr, "surround": surround, "hitVoiceVolume": hitVoices,
-            "skipIntro": intro, "menuCategories": mainMenu, "unlockAll": unlock, "randomCpuCostumes": cpuCostumes,
-            "dedicationCard": dedication, "classicStageSelect": stageSelect, "freeCamera": freeCamera,
-            "swimsuits": swimsuits, "swimsuit_start_favorite": startFavorite, "textureDump": textureDump,
-            "keyboardPort": keyboardPort, "checkUpdates": checkAtStart,
-        ]
-        for (key, schemaRow) in schemaRows { schemaRow.applySchema(key) }
         importDiscRow.action = { [weak self] in self?.chooseImportDisc() }
         updateRow.action = { [weak self] in self?.update(quiet: false) }
         playRow.action = { [weak self] in self?.startGame() }
@@ -507,7 +504,18 @@ final class LauncherView: NSView {
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             NSWorkspace.shared.open(folder)
         }
-        showGame()
+        let schemaRows: [String: Row] = [
+            "game": gameRow, "game_source": chooseGame, "height": resolution, "displayMode": displayMode, "screen": screen, "fps": fps,
+            "msaa": msaa, "smaa": smaa, "sharpen": sharpen, "ambientOcclusion": ao, "lighting": lighting,
+            "uiUpscale": uiUpscale, "vrr": vrr, "surround": surround, "hitVoiceVolume": hitVoices,
+            "skipIntro": intro, "menuCategories": mainMenu, "unlockAll": unlock, "randomCpuCostumes": cpuCostumes,
+            "dedicationCard": dedication, "classicStageSelect": stageSelect, "freeCamera": freeCamera,
+            "swimsuits": swimsuits, "swimsuit_start_favorite": startFavorite, "textureDump": textureDump,
+            "keyboardPort": keyboardPort, "checkUpdates": checkAtStart,
+        ]
+        for (key, schemaRow) in schemaRows { schemaRow.applySchema(key) }
+        refreshGameState()
+        row = built ? 0 : 2
         registerForDraggedTypes([.fileURL])
         addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil))
         padTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60.0, repeats: true) { [weak self] _ in self?.pollGamepads() }
@@ -1802,7 +1810,10 @@ final class LauncherView: NSView {
                 let on = r.index == 1
                 let track = NSRect(x: rr.maxX - 52, y: rr.minY + (rr.height - 22) / 2, width: 42, height: 22)
                 segRects[i] = [track]
-                text(on ? "On" : "Off", metaFont, on ? gold : muted, NSRect(x: track.minX - 46, y: rr.minY, width: 38, height: rr.height), .right)
+                let state = r.names.indices.contains(r.index) ? r.names[r.index] : (on ? "On" : "Off")
+                let maxStateW = max(38, track.minX - 8 - (rr.minX + 226))
+                let stateW = min(maxStateW, max(38, width(state, metaFont) + 4))
+                text(state, metaFont, on ? gold : muted, NSRect(x: track.minX - stateW - 8, y: rr.minY, width: stateW, height: rr.height), .right)
                 let tp = NSBezierPath(roundedRect: track, xRadius: 11, yRadius: 11)
                 (on ? gold : rgb(255, 255, 255, 20)).setFill(); tp.fill()
                 (on ? gold : rgb(255, 255, 255, 42)).setStroke(); tp.lineWidth = 1; tp.stroke()
