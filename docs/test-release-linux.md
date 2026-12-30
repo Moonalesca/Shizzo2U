@@ -14,7 +14,7 @@ Vulkan driver for an NVIDIA GPU:
   Ubuntu 24.04 or Debian 13:
 
       sudo apt install build-essential clang cmake ninja-build git python3-venv \
-          libshaderc1 libvulkan1 mesa-vulkan-drivers
+          libarchive-tools libshaderc1 libvulkan1 mesa-vulkan-drivers
 
   Clang is optional; it compiles the game in half the memory GCC takes,
   so more compile jobs fit.

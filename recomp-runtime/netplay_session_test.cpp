@@ -1384,7 +1384,7 @@ static void testSkipHiddenDrawLive()
     CHECK(visible.ran && !visible.hidden && !recomp_live_skip_hidden_draw());
     peer.goodbye();
     runFrame();
-    CHECK(!recomp_live_rollback_active() && !recomp_live_skip_hidden_draw());
+    CHECK(!recomp_live_rollback_active() && !recomp_live_skip_hidden_draw() && !recomp_live_skips_hidden_draws());
     ends();
 }
 
@@ -1402,7 +1402,7 @@ static void testSkipHiddenDrawLoopback()
         CHECK(f.ran);
         if (f.hidden) {
             CHECK(recomp_live_rollback_hidden());
-            CHECK(!recomp_live_skip_hidden_draw());
+            CHECK(!recomp_live_skip_hidden_draw() && !recomp_live_skips_hidden_draws());
             sawHiddenDefault = true;
             break;
         }
@@ -1418,7 +1418,7 @@ static void testSkipHiddenDrawLoopback()
     for (unsigned i = 0u; i < 16u; ++i) {
         const Frame f = runFrame();
         CHECK(f.ran);
-        CHECK(recomp_live_skip_hidden_draw() == f.hidden);
+        CHECK(recomp_live_skip_hidden_draw() == f.hidden && recomp_live_skips_hidden_draws());
         if (!f.hidden) {
             sawVisible = true;
             break;

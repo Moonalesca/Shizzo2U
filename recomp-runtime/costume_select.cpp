@@ -680,6 +680,18 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
     syncBaseVariant(p);
     constexpr unsigned accept = 0x110, back = 0x220, x = 0x400, y = 0x800, peek = 0x1000;
     constexpr unsigned prevFilter = 0x4000, nextFilter = 0x8000;
+    /* A suit that failed to build in the background: step on to the next match,
+       or back to stock without one. A press this frame was meant for the failed
+       suit, so only Back still counts. */
+    if (recomp_costume_menu_failed(p.suitIndex)) {
+        p.suitIndex = -1;
+        if (!preview(slot, 0, false)) {
+            stopTyping(p);
+            leave(slot);
+            p.notice = "Could not load suit";
+        }
+        if (!p.selected || !(pressed & back)) return true;
+    }
     bool refreshed = false;
     if (p.browsing && syncFavorites(p)) refreshed = refreshFavorites(slot);
     if (p.typing) {
@@ -708,6 +720,8 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
         if (refreshed) pressed &= ~(accept | y);
         if (pressed) p.notice = nullptr;
         if (pressed & back) {
+            // The suit to go back to failed to build after all: keep the one worn.
+            if (recomp_costume_menu_failed(p.beforeBrowseSuit)) p.beforeBrowseSuit = p.suitIndex;
             if (p.previewingCostume || p.beforeBrowseSuit != p.suitIndex) {
                 if (!restoreBaseCostume(p)) {
                     p.notice = "Could not restore previous costume";
@@ -721,13 +735,15 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
                 p.suitIndex = p.beforeBrowseSuit;
                 p.activeItem = findSuitItem(p, p.suitIndex);
             }
-            if (!p.hasSuits) { // no DOAXBV row to go back to
+            if (p.suitIndex < 0) { // stock: no DOAXBV row to go back to
                 leave(slot);
                 return true;
             }
             p.browsing = p.peeking = false;
             p.search.clear();
             p.filter = p.beforeBrowseFilter;
+            // A suit kept in place of a failed one can be outside that scope.
+            if (!matchesItem(p, p.items[p.activeItem])) p.filter = Filter::All;
             filter(p);
             return true;
         }

@@ -34,7 +34,7 @@
 namespace {
 
 constexpr uint32_t kVoiceCount = RECOMP_AUDIO_OUTPUT_SLOTS;
-constexpr float kMaxQueueMs = 250.0f;
+constexpr float kMaxQueueMs = RECOMP_AUDIO_OUTPUT_MAX_QUEUE_MS;
 constexpr uint32_t kMaxBufferBytes = 160000;
 constexpr uint32_t kMinSampleRate = 1000;
 constexpr uint32_t kMaxSampleRate = 200000;

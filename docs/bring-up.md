@@ -29,22 +29,37 @@ overwrite PCR. Heap and contiguous allocations grow toward each other and
 reject overlap. The loader checks sections, source digests, stack/TLS bounds
 and reserved ranges before running code.
 
+The runners place guest RAM at one host address (`XBOX_RAM_HOST_BASE` in
+`xbox_memory_layout.h`), so lifted game code reaches it with a 28-bit mask and
+no call or range check. The mask folds the cached and physical aliases onto
+RAM. An address past stage scratch faults, and `host_diagnostics.cpp` turns
+that into the usual `memory:0x...` stop with its high bits cleared; one whose
+low 28 bits land in RAM, such as `0x10001000`, reads RAM instead of stopping.
+A host that already uses the range cannot start the game. Chunks from the
+first one that names a device register (the SDK sections, which follow the
+game's `.text`) keep every check, because only `recomp_memory()` reaches the
+APU and OHCI models. Configure with `-DRECOMP_CHECKED_MEMORY=ON` to check
+every access, for a bad guest pointer or `RECOMP_WATCH=<hex address>`.
+
 Guest RAM is 128 MB, as on a development kit, but the game sees only the
 retail 64 MB: its allocators stop below `0x04000000` and memory statistics
 report 64 MB in total. The upper 64 MB (`XBOX_MOD_RAM_BASE`) belongs to the
 runtime: `big_xpr.c` keeps the data of mod models larger than the game's
 2 MiB costume slot there, in eight fixed 8 MB blocks. A fixed-address virtual
 allocation that reaches into that half is refused, since zeroing it would
-drop a model's data. Rollback and SyncTest snapshots copy only the lower
-64 MB. The `big_xpr` module copies each loaded payload on its first snapshot
-and shares that copy across frames. A rewind restores displaced blocks from
-those bytes even if the file on disk has changed.
+drop a model's data. Rollback and SyncTest snapshots cover the lower 64 MB
+and, once a model has been placed above it, every block used so far
+(`recomp_big_xpr_ram_end`). The blocks rewind page by page like the rest of
+guest RAM, so a save copies only the vertices a frame moved, and the
+`big_xpr` module saves just its table of blocks and the read notes.
 
 The loader fills a scratch image that the runner then copies into the guest
 block. On Windows that block is allocated with `MEM_WRITE_WATCH`, which
 cannot be added later, so rollback snapshots (`guest_snapshot.c`,
 `docs/rollback-netcode.md`) can copy only the pages written since the last
-save.
+save. A boot's first session and each later one also take their first save
+point from that list instead of copying all of guest RAM; hosts without write
+watch copy it whole.
 
 Memory statistics report the arena's available pages and reusable allocation
 capacity, with image, pool, stack and virtual reservations accounted for.
@@ -145,6 +160,17 @@ and no cache, `voice.afs` installed in 23 s and the opening movie began about
 archives into `private/play-disc/.recomp-storage/partition5` before launch,
 replacing any of the wrong size. They are copies, not hardlinks: the installer
 reopens a stale archive with `CREATE_ALWAYS`.
+
+Disc loads run on another CRI thread. `cri_main_server_thread` (`0x2fc630`)
+waits for a vblank, then runs `stream_server_tick` (`0x3071f0`) through
+`cri_adxt_middleware_callback` (`0x2fd990`), the only entry of server queue 4.
+Each tick finishes the last ADXF block and asks for the next, at most 1 MB, so
+a load took one frame per block however fast the disc. The file server's queue
+6 (`0x300460`) holds only a movie worker and reads nothing. Offline,
+`stream_middleware_tick` (`program_manual.c`) repeats the callback while guest
+file reads complete, up to 32 times a vblank; the thread still sleeps in each
+read, at its own priority. On the frame clock (netplay, SyncTest) it ticks
+once, since the number of repeats would follow host timing.
 
 The CRT remainder intrinsic at `0x336dfe` is replaced as a whole with native
 `fmod`. It consumes the x87 divisor at ST(0) and dividend at ST(1), returns

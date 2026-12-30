@@ -111,6 +111,15 @@ static uint64_t buffer_serial;
 /* Host-only flag set when reset_output or dispose runs during suppressed hidden
    frames, so a same-generation rollback restart still flushes stale host PCM. */
 static bool hidden_reset[BUFFER_COUNT];
+/* The real-clock time by which the host has surely played all a 3D voice was
+   given, 0 once reset: playing_mask clears while that audio is still queued.
+   Outside the rollback state, like the queue. */
+static uint64_t host_tail_ms[BUFFER_COUNT];
+static void reset_host_voice(uint32_t slot)
+{
+    recomp_audio_output_reset_voice(slot);
+    host_tail_ms[slot] = 0u;
+}
 static void update_3d(Buffer *buffer);
 static void apply_routing(Buffer *buffer);
 
@@ -143,12 +152,17 @@ void recomp_dsound_output_lock(void) { pthread_mutex_lock(&output_lock); output_
 void recomp_dsound_output_unlock(void) { output_held = false; pthread_mutex_unlock(&output_lock); }
 static void pump_wake(void) { if (pump_cond_ready) pthread_cond_broadcast(&pump_cond); }
 #endif
-/* Both are read and written only under the output lock. */
+/* All are read and written only under the output lock. */
 static bool pump_stopping;
 /* A failure seen by the pump thread, raised on the game thread's next DoWork. */
 static const char *pump_failure;
 /* When the game thread last pumped; looping rings play at most 100 ms past it. */
 static uint64_t game_pump_ms;
+/* A failed start retries at the next buffer. */
+static bool pump_started;
+#ifdef RECOMP_DSOUND_TEST_CLOCK
+void recomp_test_dsound_set_pump_running(bool running) { pump_started = running; pump_stopping = false; }
+#endif
 
 /* Rollback copies every buffer, and muting covers a re-simulated frame; both
    take the output lock so the pump thread never sees half a restore. */
@@ -286,7 +300,7 @@ void recomp_dsound_buffer_set_output_suppressed(bool suppressed)
                 (!alive || had_hidden_reset || heard[slot].identity != identity[slot] ||
                     heard[slot].serial != buffers[slot].serial ||
                     heard[slot].generation != buffers[slot].generation)) {
-                recomp_audio_output_reset_voice(slot);
+                reset_host_voice(slot);
                 heard[slot].identity = 0u;
             }
             if (alive) apply_routing(&buffers[slot]);
@@ -548,6 +562,18 @@ static void apply_routing(Buffer *buffer)
     }
 }
 
+/* A silent 3D voice keeps only its guest terms current, which rollback saves;
+   Play routes it in reset_output. One that finished is not silent until the host
+   has played its queue. Whether it plays is read first, as update_3d can pump a
+   one-shot's last span, which still needs its route. */
+static void refresh_voice(Buffer *buffer)
+{
+    const uint32_t slot = (uint32_t)(buffer - buffers);
+    const bool audible = !buffer->is3d || mask_test(playing_mask, slot) || wall_ms() < host_tail_ms[slot];
+    update_3d(buffer);
+    if (audible) apply_routing(buffer);
+}
+
 static void refresh_routing(bool only_3d)
 {
     recomp_dsound_output_lock();
@@ -560,8 +586,7 @@ static void refresh_routing(bool only_3d)
             Buffer *buffer = &buffers[slot];
             if (only_3d && !buffer->is3d) continue;
             set_dirty_3d(buffer, false);
-            update_3d(buffer);
-            apply_routing(buffer);
+            refresh_voice(buffer);
         }
     }
     recomp_dsound_output_unlock();
@@ -593,8 +618,7 @@ void recomp_dsound_buffers_flush_dirty_3d(void)
                 continue;
             }
             set_dirty_3d(buffer, false);
-            update_3d(buffer);
-            apply_routing(buffer);
+            refresh_voice(buffer);
         }
     }
     recomp_dsound_output_unlock();
@@ -645,7 +669,7 @@ static void reset_output(Buffer *buffer)
     /* Host voices belong to the frames the game keeps; a speculative run-ahead
        frame resetting one would discard audio those frames queued. */
     const uint32_t slot = (uint32_t)(buffer - buffers);
-    if (!output_suppressed) recomp_audio_output_reset_voice(slot);
+    if (!output_suppressed) reset_host_voice(slot);
     else hidden_reset[slot] = true;
     const RecompHrtfFilter filter = buffer->hrtf.filter;
     buffer->hrtf = (RecompHrtfVoice){.filter = filter, .rendered = filter};
@@ -884,8 +908,11 @@ static void output_span(Buffer *buffer, uint32_t offset, uint32_t bytes, bool ba
         uint32_t piece = frames - done < limit ? frames - done : limit;
         uint32_t rendered = recomp_hrtf_render(voice, samples + done, piece,
             buffer->model.sample_rate, ears, 20000u);
-        if (rendered && !output_suppressed) recomp_audio_output_submit(slot, (const uint8_t *)(const void *)ears, rendered * 12u,
-            RECOMP_HRTF_RATE, 3u, 32u, muted ? -10000 : buffer->volume);
+        if (rendered && !output_suppressed) {
+            recomp_audio_output_submit(slot, (const uint8_t *)(const void *)ears, rendered * 12u,
+                RECOMP_HRTF_RATE, 3u, 32u, muted ? -10000 : buffer->volume);
+            host_tail_ms[slot] = wall_ms() + RECOMP_AUDIO_OUTPUT_MAX_QUEUE_MS + rendered * 1000u / RECOMP_HRTF_RATE;
+        }
         done += piece;
     }
     if (!background && !recomp_audio_output_ready()) recomp_stop(2, "dsound:audio-output-failed");
@@ -951,14 +978,18 @@ static void update_3d(Buffer *buffer)
 
 static void pump_playing_locked(uint64_t now, uint64_t wall, bool background)
 {
+    /* The pump thread already feeds these voices, so DoWork leaves it spans under
+       10 ms. On the frame-locked clock every call moves the guest's cursor, and
+       heard_span batches output itself. */
+    const bool batch = !background && !frame_clock && pump_started && !pump_stopping;
     for (uint32_t w = 0u; w < 4u; ++w) {
         uint64_t bits = playing_mask[w];
         while (bits) {
             const uint32_t bit = ctz64(bits);
             bits &= bits - 1u;
             const uint32_t i = (w << 6) | bit;
-            if (mask_test(active_mask, i)) pump(&buffers[i], now, wall, background);
-            else mask_clear(playing_mask, i);
+            if (!mask_test(active_mask, i)) mask_clear(playing_mask, i);
+            else if (!batch || now >= buffers[i].model.last_ms + 10u) pump(&buffers[i], now, wall, background);
         }
     }
 }
@@ -983,8 +1014,6 @@ void recomp_dsound_buffers_pump(void)
 }
 
 #ifndef RECOMP_DSOUND_TEST_CLOCK
-static bool pump_started; /* under the output lock; a failed start retries at the next buffer */
-
 #ifdef _WIN32
 static DWORD WINAPI pump_thread(LPVOID unused)
 {
@@ -1086,7 +1115,7 @@ static void dispose(Buffer *buffer)
     mask_clear(playing_mask, slot);
     mask_clear(dirty_3d_mask, slot);
     handle_table[slot] = 0u;
-    if (!output_suppressed) recomp_audio_output_reset_voice(slot);
+    if (!output_suppressed) reset_host_voice(slot);
     else hidden_reset[slot] = true;
     if (buffer->owned) recomp_kernel_free_pool(buffer->owned);
     if (buffer->settings) recomp_kernel_free_pool(buffer->settings);

@@ -13,6 +13,7 @@ import tempfile
 import threading
 import types
 import unittest
+import zipfile
 from unittest.mock import Mock, patch
 
 from build_game import (CAPSTONE, STEPS, build, build_fraction, build_lock, build_jobs, check_free_space, drop_owned_extraction, failure_excerpt,
@@ -841,6 +842,41 @@ class SoundtrackTests(unittest.TestCase):
             self.assertTrue(found.is_file())
             self.assertEqual(found.read_bytes(), b"AFS\0")
             self.assertIsNone(resolve_disc_file(root, "DOA2/missing.afs"))
+
+    def test_costume_packs_download_once_and_skip_a_failed_one(self):
+        (self.root / "tools").mkdir()
+        (self.root / "tools" / "import_doa3_costumes.py").write_text("# stub\n")
+        (self.root / "private/play-disc/DOA2/datahdd2.afs").write_bytes(b"AFS\0")
+        (self.root / "mods" / "_off").mkdir(parents=True)
+
+        def fetch(url, digest, archive, name):
+            if url == "bad":
+                raise ValueError("offline.")
+            with zipfile.ZipFile(archive, "w") as pack:
+                pack.writestr("kas17.xpr", b"X")
+
+        def run(args):
+            if "--folder" in args:
+                self.assertTrue(Path(args[args.index("--folder") + 1], "kas17.xpr").is_file())
+                self.assertEqual(args[args.index("--only") + 1:], ["kas17", "kas18"])
+                (self.root / "mods" / args[args.index("--name") + 1]).mkdir()
+            return 0
+
+        packs = [("bad", "Bad", 1, "bad", "", "kas17"), ("good", "Good", 1, "good", "", "kas17 kas18"),
+                 ("off", "Off", 1, "off", "", "kas17")]
+        with patch("build_game.COSTUME_PACKS", packs), patch("build_game.mediafire_link", side_effect=lambda page: page), \
+                patch("build_game.importlib.util.find_spec"), \
+                patch("build_game.fetch_verified", side_effect=fetch) as download:
+            result, output = self.run_main([], Mock(side_effect=run))
+            self.assertEqual(result, 0)
+            self.assertIn("Skipped Bad's DOA3 mod costumes", output)
+            self.assertEqual([call.args[0] for call in download.call_args_list], ["bad", "good"])
+            self.assertEqual(list((self.root / "private").glob("costume-pack-*")), [])
+
+            # The next build retries only the pack that failed.
+            download.reset_mock()
+            self.run_main([], Mock(side_effect=run))
+            self.assertEqual([call.args[0] for call in download.call_args_list], ["bad"])
 
     def test_doa1u_costumes_import_once_and_warn_on_failure(self):
         (self.root / "tools").mkdir()

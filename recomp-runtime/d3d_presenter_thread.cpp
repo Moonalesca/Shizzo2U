@@ -4,6 +4,7 @@
 #include "d3d_presenter_replay.h"
 #include "d3d_vblank.h"
 #include "d3d_window_events.h"
+#include "kernel_abi.h"
 #include "xapi_time_adapter.h"
 
 #define WIN32_LEAN_AND_MEAN
@@ -303,6 +304,7 @@ bool runPacket(PresenterThread &thread, RecompD3dPresenter *backend, bool &query
         --thread.pending;
     }
     thread.changed.notify_all();
+    recomp_kernel_signal_host_wait(); // Swap's guest wait for this slot
     return true;
 }
 
