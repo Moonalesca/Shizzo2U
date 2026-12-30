@@ -380,6 +380,8 @@ class PlanAndPromptTests(unittest.TestCase):
         pack.parent.mkdir(exist_ok=True)
         pack.write_bytes(b"DXP1\x01\0\0\0")  # another layout
         self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
+        pack.write_bytes(struct.pack("<4s2I", b"DXP1", 2, 5))  # older 5-girl pack
+        self.assertFalse(optional_discs.disc_imported(self.root, "doax2"))
 
         def run(command):
             self.assertEqual([Path(part).name for part in command[1:]],

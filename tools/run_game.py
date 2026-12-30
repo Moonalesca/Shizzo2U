@@ -223,8 +223,8 @@ def suit_pack():
 
 def swimsuit_env():
     """Variables for the swimsuit switch: every DOA2U woman can wear her DOAXBV
-    swimsuits, built from the player's own DOAXBV disc, and five of them the DOAX2
-    ones tools/import_doax2_swimsuits.py converted."""
+    swimsuits, built from the player's own DOAXBV disc, and the DOAX2 ones
+    tools/import_doax2_swimsuits.py converted."""
     env = {}
     disc = doaxbv_disc()
     if disc is not None:
@@ -441,6 +441,28 @@ def _doa4_import_pending(key, label, saved):
     print(f"{label} skipped: the last import from {saved.name} failed. To try again, choose your DOA4 disc "
           "with Import Disc in the launcher or the game's Jukebox.", file=sys.stderr, flush=True)
     return False
+
+
+def sync_pending_doax2_swimsuits():
+    """Refresh an outdated DOAX2 swimsuit pack from a remembered DOAX2 disc before boot."""
+    if optional_discs._has_doax2_swimsuits(ROOT):
+        return
+    saved = optional_discs.remembered_discs(ROOT, needed=("doax2",)).get("doax2")
+    if saved is None:
+        if (ROOT / optional_discs.DOAX2_PACK).is_file():
+            print("DOAX2 swimsuit pack is from an older import; re-import your DOAX2 disc to include all seven "
+                  "fighters and every exclusive suit.", file=sys.stderr, flush=True)
+        return
+    if not _can_write_pending_mods("DOAX2 swimsuits"):
+        return
+    print(f"Importing DOAX2 swimsuits from {saved.name}...", flush=True)
+    try:
+        code = optional_discs._import_doax2_swimsuits(ROOT, saved, subprocess.call)
+    except OSError as error:
+        print(f"DOAX2 swimsuits skipped: {error}", file=sys.stderr, flush=True)
+        return
+    if code:
+        print(f"DOAX2 swimsuits import exited with {code}; the game still plays.", file=sys.stderr, flush=True)
 
 
 def sync_pending_doa4_extras(disc):
@@ -749,6 +771,7 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
                                 optional_discs.import_queued_extras(ROOT)
                                 sync_pending_doa3_costumes(disc)
                                 sync_pending_doa4_extras(disc)
+                                sync_pending_doax2_swimsuits()
                         lock_error = lock_error or _take_install_lock(launch_lock)
                         if lock_error is not None:
                             import game_process

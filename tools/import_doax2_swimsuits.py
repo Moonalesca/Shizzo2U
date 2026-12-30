@@ -45,6 +45,8 @@ def list_suits(source):
                 owner, _, style = stem.partition("_")
                 if owner not in doax2.OWNERS or stem in SHEER or afs.names[entry + 1] != stem:
                     continue
+                if entry // 2 >= ARCHIVE_IDS:
+                    raise ValueError(f"{archive} has more than {ARCHIVE_IDS} swimsuit entries")
                 colors[stem] = colors.get(stem, 0) + 1
                 label = style.removesuffix("_m").replace("_", "-").upper()
                 suits.append((FIRST_ID + a * ARCHIVE_IDS + entry // 2, archive, entry,
@@ -71,11 +73,12 @@ def _convert(suit):
         model, cat = afs.read(entry), afs.read(entry + 1)
     for code, (body, skeleton) in _worker["bodies"].items():
         shape = doax2.GIRLS[code][1]
+        key = (shape, len(body.textures))
         try:
-            if shape not in fitted:  # Lei Fang and Hitomi share one
-                fitted[shape] = doax2.suit(model, cat, shape, skeleton, len(body.textures))
-            if fitted[shape] is not None:
-                dressed[code] = doax2.image_chunks(body, fitted[shape], skeleton)
+            if key not in fitted:  # Kasumi/Ayane and Lei Fang/Hitomi share body shapes
+                fitted[key] = doax2.suit(model, cat, shape, skeleton, len(body.textures))
+            if fitted[key] is not None:
+                dressed[code] = doax2.image_chunks(body, fitted[key], skeleton)
         except (ValueError, IndexError, KeyError, struct.error) as error:
             errors.append(f"{doax2.OWNERS[code]}: {error}")
     return suit, dressed, errors
@@ -104,6 +107,10 @@ def write_pack(path, converted):
                 suits.append((codes.index(code), number, name, refs))
         if not suits:
             raise ValueError("no swimsuit on this disc could be converted")
+        present = {suit[0] for suit in suits}
+        missing = [doax2.OWNERS[code] for i, code in enumerate(codes) if i not in present]
+        if missing:
+            print(f"Warning: no DOAX2 swimsuits converted for {', '.join(missing)}", file=sys.stderr, flush=True)
         if at > 0xFFFFFFFF:
             raise ValueError("the converted swimsuits do not fit a pack")
         suits.sort(key=lambda suit: suit[:2])

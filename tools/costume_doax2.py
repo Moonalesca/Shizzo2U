@@ -11,15 +11,26 @@ from costume_doa4_x360 import Chunk, Xpr2, buffers, decls, u32s
 from costume_format import np, require_numpy
 
 # Archive code -> (name in costume_menu.c, body shape, head up, head forward in cm).
-# DOAX2 also has Kasumi, Ayane and Kokoro, who are under 18: no suits for them.
 GIRLS = {
-    "vtn": ("tina", 3, 7.5, 1.5),
-    "vhe": ("helena", 2, 8.25, 1.5),
+    "vks": ("kasumi", 0, 6.75, 1.75),
+    "vay": ("ayane", 0, 6.75, 1.75),
     "vle": ("leifang", 1, 7.0, -0.5),
     "vht": ("hitomi", 1, 5.75, 1.5),
+    "vhe": ("helena", 2, 8.25, 1.5),
+    "vtn": ("tina", 3, 7.5, 1.5),
     "vcr": ("christie", 4, 5.0, 1.25),
 }
-OWNERS = {"vtn": "Tina", "vhe": "Helena", "vle": "Lei Fang", "vht": "Hitomi", "vcr": "Christie", "vls": "Lisa"}
+OWNERS = {
+    "vks": "Kasumi",
+    "vay": "Ayane",
+    "vco": "Kokoro",
+    "vle": "Lei Fang",
+    "vht": "Hitomi",
+    "vhe": "Helena",
+    "vls": "Lisa",
+    "vtn": "Tina",
+    "vcr": "Christie",
+}
 
 # CAT bones past DOA2U's own 0..14 -> DOAXBV's helper bones.
 BONES = {**{bone: bone for bone in range(15)}, 18: 16, 19: 18, 20: 19, 21: 20, 22: 22, 23: 23}
@@ -52,26 +63,44 @@ def draw_lists(cat):
     if cat[:4] != b"CAT\0":
         raise ValueError("not a DOAX2 CAT file")
 
-    def read(at):
+    def read(at, limit):
         out, mark = [], None
         while True:
+            if at + 4 > limit:
+                return None, at
             bone, = struct.unpack_from(">i", cat, at)
             if bone == -1:
                 return out, at + 4
             if bone < 0:
                 mark, at = bone, at + 4
                 continue
+            if bone not in BONES or at + 8 > limit:
+                return None, at
             out.append((bone, u32s(cat, at + 4, 1)[0], mark))
             mark, at = None, at + 8
 
-    # The shapes' list offsets follow the last list. A list can be padded, so look for them.
-    at = 24
-    for at in range(24, min(len(cat) - 28, 4096), 4):
-        table = u32s(cat, at, 7)
+    # The five body shapes' list offsets follow the last list. Lists can be padded with
+    # 0x00 or 0xFF bytes, and some exclusive suits follow the table with 0xFFFFFFFF or
+    # point a shape at an empty -1 list.
+    for at in range(24, min(len(cat) - 19, 4096), 4):
+        table = u32s(cat, at, 5)
         used = [offset for offset in table if offset]
         if cat[at - 4:at] == b"\xff" * 4 and used and min(used) == 24 and max(used) < at \
                 and all(offset % 4 == 0 for offset in used):
-            return {shape: read(offset)[0] for shape, offset in enumerate(table) if offset}
+            parsed, valid, prev_end = {}, True, 24
+            for offset in sorted(set(used)):
+                if offset < prev_end or any(b not in (0x00, 0xFF) for b in cat[prev_end:offset]):
+                    valid = False
+                    break
+                entries, prev_end = read(offset, at)
+                if entries is None:
+                    valid = False
+                    break
+                parsed[offset] = entries
+            if valid and all(b in (0x00, 0xFF) for b in cat[prev_end:at]):
+                out = {shape: parsed[offset] for shape, offset in enumerate(table) if offset and parsed[offset]}
+                if out:
+                    return out
     raise ValueError("no draw lists in the DOAX2 CAT")
 
 
@@ -307,6 +336,8 @@ def header(skeleton, texture_count, part_count):
 
 def image_chunks(body_model, suit_model, skeleton):
     """A DXC1 image as chunks, so a pack stores the body and textures the suits share once."""
+    if suit_model.first_texture != len(body_model.textures):
+        raise ValueError("DOAX2 suit texture base does not match its body's texture count")
     textures = body_model.textures + suit_model.textures
     parts = body_model.parts + suit_model.parts
     # No joints, then the hand parts, then two unfitted legs and no leg parts.

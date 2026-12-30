@@ -28,8 +28,8 @@ static void unlock_cache(void) { pthread_mutex_unlock(&warp_cache_lock); }
 
 enum {
     REFIT_MAX_LANDMARKS = 512,
-    REFIT_WARP_CACHE_SLOTS = 49, /* 7 x 7 DOA2U female fighters */
-    REFIT_ZONE_COUNT = 18,       /* 6 anatomical zones x 3 texture sheet roles */
+    REFIT_WARP_CACHE_SLOTS = 98, /* 7 x 7 DOAXBV + 7 x 7 DOAX2 female fighters */
+    REFIT_ZONE_COUNT = 24,       /* 8 anatomical zones x 3 texture sheet roles */
 };
 
 /* ---- Math helpers ------------------------------------------------------- */
@@ -96,6 +96,19 @@ static void compute_rest_bones(const RecompCostumeAsset *a, float rest[RECOMP_CO
             }
         }
         if (!progressed) break;
+    }
+    /* Mirror helper arm/twist bones from their parent bone when not explicitly
+       listed in the hierarchy (matches costume_pose.c:doax_bank). */
+    static const uint8_t alias[][2] = {
+        {26u, 8u}, {30u, 8u}, {27u, 14u}, {31u, 14u},
+        {24u, 4u}, {25u, 10u}, {28u, 5u}, {29u, 11u},
+    };
+    for (size_t i = 0; i < sizeof alias / sizeof alias[0]; ++i) {
+        const uint32_t b = alias[i][0], src = alias[i][1];
+        if (!known[b] && known[src]) {
+            memcpy(rest[b], rest[src], sizeof rest[b]);
+            known[b] = true;
+        }
     }
 }
 
@@ -208,7 +221,7 @@ static bool part_has_bone(const RecompCostumePart *p, uint32_t bone)
     return false;
 }
 
-/* Classifies bare-body parts into 6 anatomical zones x 3 texture sheet roles
+/* Classifies bare-body parts into 8 anatomical zones x 3 texture sheet roles
    (0 = front torso skin, 1 = back torso skin, 2 = lower/other skin) so UV
    correspondences match strictly within the same body region and UV atlas. */
 static int classify_body_part(const RecompCostumePart *p, int32_t front_tex, int32_t back_tex)
@@ -219,6 +232,8 @@ static int classify_body_part(const RecompCostumePart *p, int32_t front_tex, int
     const uint32_t m_pelvis = (1u << 2) | (1u << 23);
     const uint32_t m_rthigh = (1u << 2) | (1u << 6) | (1u << 7) | (1u << 23);
     const uint32_t m_lthigh = (1u << 2) | (1u << 12) | (1u << 13) | (1u << 23);
+    const uint32_t m_rarm = (1u << 4) | (1u << 8) | (1u << 16) | (1u << 30);
+    const uint32_t m_larm = (1u << 10) | (1u << 14) | (1u << 20) | (1u << 31);
     const int sheet = (p->texture == front_tex && front_tex >= 0) ? 0
         : (p->texture == back_tex && back_tex >= 0) ? 1 : 2;
     if (part_has_bone(p, 0u) && bones_subset_mask(p, m_chest))
@@ -234,6 +249,10 @@ static int classify_body_part(const RecompCostumePart *p, int32_t front_tex, int
     /* Lower neck & shoulder skin parts on the torso UV sheets (excludes head/face). */
     if (part_has_bone(p, 19u) && (sheet == 0 || sheet == 1))
         return 5 * 3 + sheet;
+    if ((part_has_bone(p, 30u) || part_has_bone(p, 8u)) && bones_subset_mask(p, m_rarm))
+        return 6 * 3 + sheet;
+    if ((part_has_bone(p, 31u) || part_has_bone(p, 14u)) && bones_subset_mask(p, m_larm))
+        return 7 * 3 + sheet;
     return -1;
 }
 
@@ -251,10 +270,15 @@ static bool build_skin_grid(BodySurface *s)
     }
     const float pad = 0.035f;
     s->cell_size = 0.032f; /* >= 3.0 cm clearance search radius -> exact in 3x3x3 neighborhood */
+    const float span_x = hi[0] - lo[0] + 2.0f * pad;
+    const float span_y = hi[1] - lo[1] + 2.0f * pad;
+    const float span_z = hi[2] - lo[2] + 2.0f * pad;
+    const float max_span = span_x > span_y ? (span_x > span_z ? span_x : span_z) : (span_y > span_z ? span_y : span_z);
+    if (max_span / s->cell_size > 64.0f) s->cell_size = max_span / 64.0f;
     for (int c = 0; c < 3; ++c) s->grid_min[c] = lo[c] - pad;
-    s->nx = (int)ceilf((hi[0] - lo[0] + 2.0f * pad) / s->cell_size);
-    s->ny = (int)ceilf((hi[1] - lo[1] + 2.0f * pad) / s->cell_size);
-    s->nz = (int)ceilf((hi[2] - lo[2] + 2.0f * pad) / s->cell_size);
+    s->nx = (int)ceilf(span_x / s->cell_size);
+    s->ny = (int)ceilf(span_y / s->cell_size);
+    s->nz = (int)ceilf(span_z / s->cell_size);
     if (s->nx < 1) s->nx = 1;
     if (s->ny < 1) s->ny = 1;
     if (s->nz < 1) s->nz = 1;
@@ -1124,6 +1148,25 @@ static void warp_suit_part(RecompCostumePart *p, const RbfWarp *warp,
     const uint32_t ref_bone = p->bones[0];
     if (ref_bone >= RECOMP_COSTUME_DOAX_BONES) return;
 
+    /* Head-attached accessories (e.g. cosplay ears/headbands on bone 1) sit
+       above the torso landmark region; keep their rigid head-local shape on
+       the target head bone rather than extrapolating the torso RBF. */
+    if (p->world_count == 1u && (ref_bone == 1u || ref_bone == 17u || ref_bone == 21u)) {
+        if (!is_identity_mat(p->offsets[0])) {
+            for (uint32_t v = 0; v < p->vertex_count; ++v) {
+                float posA[3], nrmA[3], localB[3];
+                vertex_rest_world(p, &lay, rest_src, v, posA, nrmA);
+                for (int c = 0; c < 3; ++c) localB[c] = posA[c] - rest_src[ref_bone][c];
+                uint8_t *dst_v = p->vertices + (size_t)v * p->stride;
+                memcpy(dst_v, localB, 12);
+                if (lay.normal_offset != RECOMP_D3D_FVF_ABSENT) memcpy(dst_v + lay.normal_offset, nrmA, 12);
+            }
+            const float zero[3] = {0.0f, 0.0f, 0.0f};
+            set_translation_mat(p->offsets[0], zero);
+        }
+        return;
+    }
+
     if (warp->identity && is_identity_mat(p->offsets[0]) &&
         dist2_3(rest_src[ref_bone], rest_dst[ref_bone]) < 1e-10f) {
         for (uint32_t w = 0; w < p->world_count; ++w) {
@@ -1143,15 +1186,16 @@ static void warp_suit_part(RecompCostumePart *p, const RbfWarp *warp,
         warp_normal(J, nrmA, nrmB);
 
         /* Closest-triangle clearance guard: preserve original skin clearance for
-           vertices that sat within 2.5 cm of source skin without pulling loose
-           accessories inward. */
+           vertices that sat within 2.5 cm of same-facing source skin without
+           pulling loose accessories inward or pushing torso cloth off an opposite
+           arm surface across the armpit. */
         if (!warp->identity) {
             float qA[3], nA[3], distA, signedA;
             float qB[3], nB[3], distB, signedB;
             if (query_closest_skin(src_body, posA, qA, nA, &distA, &signedA) &&
-                distA < 0.025f && signedA > -0.0015f &&
+                distA < 0.025f && signedA > -0.0015f && dot3(nrmA, nA) >= 0.25f &&
                 query_closest_skin(dst_body, posB, qB, nB, &distB, &signedB) &&
-                distB < 0.030f) {
+                distB < 0.030f && dot3(nrmB, nB) >= 0.25f) {
                 const float target_h = signedA > 0.0012f ? signedA : 0.0012f;
                 if (signedB < target_h) {
                     const float push = target_h - signedB;
@@ -1218,7 +1262,7 @@ static void warp_chain_shape(RecompSuitChainShape *sh, const RbfWarp *warp,
     const float rest_src[RECOMP_COSTUME_DOAX_BONES][3],
     const float rest_dst[RECOMP_COSTUME_DOAX_BONES][3])
 {
-    if (warp->identity) return;
+    if (warp->identity || sh->bone == 1u || sh->bone == 17u || sh->bone == 21u) return;
     warp_bone_point(warp, sh->bone, rest_src, rest_dst, sh->root, sh->root, NULL);
     for (uint32_t i = 0; i < sh->collider_count; ++i) {
         RecompSuitChainCollider *k = &sh->collider[i];
@@ -1246,7 +1290,7 @@ static void warp_skirt_shape(RecompSuitSkirtShape *sh, const RbfWarp *warp,
     const float rest_src[RECOMP_COSTUME_DOAX_BONES][3],
     const float rest_dst[RECOMP_COSTUME_DOAX_BONES][3])
 {
-    if (warp->identity) return;
+    if (warp->identity || sh->bone == 1u || sh->bone == 17u || sh->bone == 21u) return;
     float orig_perim = 0.0f, new_perim = 0.0f;
     float old_roots[RECOMP_SUIT_SKIRT_MAX][3];
     for (uint32_t c = 0; c < sh->cols && c < RECOMP_SUIT_SKIRT_MAX; ++c) {

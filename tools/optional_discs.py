@@ -231,8 +231,8 @@ def _has_doa3_costumes(root):
 
 
 DOAX2_PACK = "private/doax2-suits.pack"
-# import_doax2_swimsuits.py's PACK_HEAD: a new layout there imports again.
-DOAX2_PACK_HEAD = struct.pack("<4sI", b"DXP1", 2)
+# import_doax2_swimsuits.py's PACK_HEAD + 7-girl count: older 5-girl packs or a new layout import again.
+DOAX2_PACK_HEAD = struct.pack("<4s2I", b"DXP1", 2, 7)
 DOA4_COSTUMES_RECEIPT = ".doa4-costumes.json"
 DOA4_COSTUMES_LAYOUT = 6
 
@@ -659,7 +659,7 @@ OPTIONAL_DISCS = (
     {
         "id": "doax2",
         "title": "Dead or Alive Xtreme 2",
-        "summary": "DOAX2 swimsuits for Tina, Helena, Lei Fang, Hitomi and Christie",
+        "summary": "DOAX2 swimsuits for Kasumi, Ayane, Hitomi, Lei Fang, Helena, Tina and Christie",
         "settings_key": "doax2_source",
         "assets": (("swimsuits", "DOAX2 swimsuits", _has_doax2_swimsuits, _import_doax2_swimsuits),),
     },

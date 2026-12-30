@@ -24,7 +24,8 @@ def make_cat(lists, padding=0):
 
 def make_afs(names):
     """An AFS of empty entries."""
-    count, first = len(names), 2048
+    count = len(names)
+    first = max(2048, ((16 + 8 * count + 2047) // 2048) * 2048)
     table = b"".join(struct.pack("<2I", first, 0) for _ in names)
     records = b"".join(name.encode().ljust(48, b"\0") for name in names)
     head = b"AFS\0" + struct.pack("<I", count) + table + struct.pack("<2I", first, len(records))
@@ -47,6 +48,18 @@ class ConverterTests(unittest.TestCase):
         want = {1: [(0, 5, None), (5, 9, doax2.SPLIT_FOOT), (2, 7, None)], 3: [(0, 6, None)]}
         for padding in (0, 8):  # some discs' lists are aligned
             self.assertEqual(doax2.draw_lists(make_cat(lists, padding)), want)
+        # Exclusive CATs like vks_sk_f_m can point another shape at an empty -1 list and end in 0xFFFFFFFF.
+        cat = b"CAT\0" + bytes(20) + struct.pack(">5i", 0, 5, 2, 7, -1) + struct.pack(">i", -1) \
+            + struct.pack(">5I3I", 24, 44, 0, 0, 0, 0, 0xFFFFFFFF, 0xFFFFFFFF)
+        self.assertEqual(doax2.draw_lists(cat), {0: [(0, 5, None), (2, 7, None)]})
+        # A draw list whose leading words look like valid offsets must not be mistaken for the table,
+        # and a 5-slot table ending exactly at EOF must still be accepted.
+        tricky = {0: [0, 5, 2, 7], 1: [0, 24, 0, 32, 0, 33, 2, 34]}
+        want_tricky = {0: [(0, 5, None), (2, 7, None)],
+                       1: [(0, 24, None), (0, 32, None), (0, 33, None), (2, 34, None)]}
+        self.assertEqual(doax2.draw_lists(make_cat(tricky)), want_tricky)
+        eof_cat = b"CAT\0" + bytes(20) + struct.pack(">5i", 0, 5, 2, 7, -1) + struct.pack(">5I", 24, 0, 0, 0, 0)
+        self.assertEqual(doax2.draw_lists(eof_cat), {0: [(0, 5, None), (2, 7, None)]})
         for data in (b"XXX\0" + bytes(64), b"CAT\0" + bytes(64)):
             with self.assertRaises(ValueError):
                 doax2.draw_lists(data)
@@ -73,10 +86,10 @@ class ConverterTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rows(*weights)
 
-    def test_only_the_adult_fighters_are_dressed_in_suits_that_cover_them(self):
+    def test_all_doa2u_fighters_and_doax2_owners_are_covered(self):
         self.assertEqual({girl[0] for girl in doax2.GIRLS.values()},
-                         {"tina", "helena", "leifang", "hitomi", "christie"})
-        self.assertFalse({"vks", "vay", "vco"} & (set(doax2.OWNERS) | set(doax2.GIRLS)))
+                         {"kasumi", "ayane", "tina", "helena", "leifang", "hitomi", "christie"})
+        self.assertEqual(set(doax2.OWNERS), {"vks", "vay", "vco", "vtn", "vhe", "vle", "vht", "vcr", "vls"})
         with mock.patch.object(doax2, "Xpr"), mock.patch.object(doax2, "Model", return_value=mock.Mock(parts=[b"part"])):
             self.assertIsNone(doax2.suit(b"", make_cat({1: [0, 5, 2, 6]}), 3, {}, 0))
             self.assertIsNotNone(doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0))
@@ -114,44 +127,66 @@ class PackTests(unittest.TestCase):
     def test_suits_are_numbered_by_their_place_on_the_disc(self):
         pair = lambda stem: [stem, stem]
         disc = FakeDisc({
-            "werone.afs": make_afs(pair("vtn_sp_e_m") + pair("vks_sp_a_m") + pair("vay_sp_a_m") + pair("vco_sp_a_m")
-                                   + pair("vtn_sp_e_m")),
+            "werone.afs": make_afs(pair("dmy_aa_a_m") + pair("vtn_sp_e_m") + pair("vks_sp_a_m")
+                                   + pair("vay_sp_a_m") + pair("vco_sp_a_m") + pair("vtn_sp_e_m")),
             "wertwo.afs": make_afs(pair("vls_on_y_m") + ["vhe_on_a_m", "other"] + pair(importer.SHEER[0])),
         })
         with mock.patch.object(importer.AfsReader, "open_disc",
                                lambda source, name: importer.AfsReader(*source.open_file(name)[:1])):
             suits = importer.list_suits(disc)
-        self.assertEqual(suits, [(1000, "werone.afs", 0, "SP-E 1 Tina (DOAX2)"), (1004, "werone.afs", 8, "SP-E 2 Tina (DOAX2)"),
-                                 (1500, "wertwo.afs", 0, "ON-Y 1 Lisa (DOAX2)")])
+        self.assertEqual(suits, [
+            (1001, "werone.afs", 2, "SP-E 1 Tina (DOAX2)"),
+            (1002, "werone.afs", 4, "SP-A 1 Kasumi (DOAX2)"),
+            (1003, "werone.afs", 6, "SP-A 1 Ayane (DOAX2)"),
+            (1004, "werone.afs", 8, "SP-A 1 Kokoro (DOAX2)"),
+            (1005, "werone.afs", 10, "SP-E 2 Tina (DOAX2)"),
+            (1500, "wertwo.afs", 0, "ON-Y 1 Lisa (DOAX2)"),
+        ])
 
     def test_pack_stores_equal_chunks_once(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "private" / "suits.pack"
             converted = [((1001, "", 0, "B"), {"vtn": [b"head", b"body"], "vhe": [b"head", b"hips"]}, []),
                          ((1000, "", 0, "A"), {"vtn": [b"head", b"suit"]}, ["Helena: damaged"])]
-            out = io.StringIO()
-            with contextlib.redirect_stdout(out):
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 self.assertEqual(importer.write_pack(path, iter(converted)), 3)
             self.assertEqual(out.getvalue(), "Skipped A: Helena: damaged\n")
+            self.assertIn("Kasumi", err.getvalue())
             data = path.read_bytes()
             girls, suits, chunks, refs = struct.unpack_from("<4I", data, 8)
-            self.assertEqual((data[:8], girls, suits, chunks, refs), (importer.PACK_HEAD, 5, 3, 4, 6))
-            self.assertEqual(struct.unpack_from("<16s2f", data, 24)[0].rstrip(b"\0"), b"tina")
+            self.assertEqual((data[:8], girls, suits, chunks, refs), (importer.PACK_HEAD, 7, 3, 4, 6))
+            self.assertEqual(struct.unpack_from("<16s2f", data, 24)[0].rstrip(b"\0"), b"kasumi")
             records = [struct.unpack_from("<2I48s2I", data, 24 + 24 * girls + 64 * i) for i in range(suits)]
+            codes = list(doax2.GIRLS)
             self.assertEqual([(girl, number, name.rstrip(b"\0")) for girl, number, name, _first, _count in records],
-                             [(0, 1000, b"A"), (0, 1001, b"B"), (1, 1001, b"B")])
+                             [(codes.index("vhe"), 1001, b"B"), (codes.index("vtn"), 1000, b"A"), (codes.index("vtn"), 1001, b"B")])
             at = 24 + 24 * girls + 64 * suits
             numbers = struct.unpack_from(f"<{refs}I", data, at)
             places = [struct.unpack_from("<2I", data, at + 4 * refs + 8 * i) for i in range(chunks)]
             blob = data[at + 4 * refs + 8 * chunks:]
             images = [b"".join(blob[places[n][0]:sum(places[n])] for n in numbers[first:first + count])
                       for *_suit, first, count in records]
-            self.assertEqual(images, [b"headsuit", b"headbody", b"headhips"])
+            self.assertEqual(images, [b"headhips", b"headsuit", b"headbody"])
             self.assertEqual(blob, b"headbodyhipssuit")
             with self.assertRaises(ValueError):
                 importer.write_pack(path, iter([]))
             self.assertEqual(path.read_bytes(), data)
             self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
+
+    def test_image_chunks_refuses_mismatched_suit_texture_base(self):
+        body = mock.Mock(textures=[b"t0", b"t1"], parts=[b"b0"], hand_offsets=[])
+        suit = mock.Mock(first_texture=1, textures=[b"s0"], parts=[b"p0"])
+        with self.assertRaisesRegex(ValueError, "texture base"):
+            doax2.image_chunks(body, suit, {})
+
+    def test_suits_reject_archive_overflow(self):
+        names = ["vtn_sp_e_m", "vtn_sp_e_m"] * (importer.ARCHIVE_IDS + 1)
+        disc = FakeDisc({"werone.afs": make_afs(names), "wertwo.afs": make_afs(["vtn_sp_e_m", "vtn_sp_e_m"])})
+        with mock.patch.object(importer.AfsReader, "open_disc",
+                               lambda source, name: importer.AfsReader(*source.open_file(name)[:1])):
+            with self.assertRaisesRegex(ValueError, "more than"):
+                importer.list_suits(disc)
 
     def test_a_running_game_keeps_its_pack(self):
         with mock.patch.object(importer, "refuse_if_running", return_value=True), \

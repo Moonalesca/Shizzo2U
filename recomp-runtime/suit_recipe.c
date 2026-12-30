@@ -1093,14 +1093,14 @@ struct RecompSuitPack {
     struct RecompSuitPack *more; /* appended pack: its suits and girls follow this one's */
 };
 
-/* Expands girl-exclusive suits (suit IDs present on exactly one girl in the
-   pack) to every other girl who has a native base body in the pack, sorted
+/* Expands exclusive suits (suit IDs present on fewer than all native girls in
+   the pack) to every other girl who has a native base body in the pack, sorted
    by suit ID within each girl's list. */
 static bool synthesize_exclusive_suits(RecompSuitPack *k)
 {
     if (k->girl_count < 2u || k->suit_count == 0u) return true;
     uint32_t *base_raw = malloc((size_t)k->girl_count * sizeof *base_raw);
-    typedef struct UniqueSuit { uint32_t suit, owner_raw, count; } UniqueSuit;
+    typedef struct UniqueSuit { uint32_t suit, owner_raw, count; uint64_t girl_mask; } UniqueSuit;
     UniqueSuit *uniq = malloc((size_t)k->suit_count * sizeof *uniq);
     if (!base_raw || !uniq) { free(base_raw); free(uniq); return false; }
 
@@ -1116,15 +1116,22 @@ static bool synthesize_exclusive_suits(RecompSuitPack *k)
             uniq[uniq_n].suit = sid;
             uniq[uniq_n].owner_raw = i;
             uniq[uniq_n].count = 1u;
+            uniq[uniq_n].girl_mask = 1ull << g;
             ++uniq_n;
-        } else {
+        } else if ((uniq[found].girl_mask & (1ull << g)) == 0u) {
+            uniq[found].girl_mask |= 1ull << g;
             ++uniq[found].count;
         }
     }
 
+    uint32_t native_girls = 0u;
+    for (uint32_t g = 0; g < k->girl_count; ++g)
+        if (base_raw[g] != UINT32_MAX) ++native_girls;
+    if (native_girls < 2u) { free(base_raw); free(uniq); return true; }
+
     uint32_t excl_n = 0u;
     for (uint32_t u = 0; u < uniq_n; ++u)
-        if (uniq[u].count == 1u) uniq[excl_n++] = uniq[u];
+        if (uniq[u].count < native_girls) uniq[excl_n++] = uniq[u];
     if (excl_n == 0u) { free(base_raw); free(uniq); return true; }
 
     /* Sort exclusives by suit ID so merged per-girl lists stay sorted. */
@@ -1140,7 +1147,7 @@ static bool synthesize_exclusive_suits(RecompSuitPack *k)
     for (uint32_t g = 0; g < k->girl_count; ++g) {
         if (base_raw[g] == UINT32_MAX) continue;
         for (uint32_t e = 0; e < excl_n; ++e)
-            if (k->suits[uniq[e].owner_raw].info.girl != g) ++added;
+            if ((uniq[e].girl_mask & (1ull << g)) == 0u) ++added;
     }
     if (added == 0u) { free(base_raw); free(uniq); return true; }
 
@@ -1157,8 +1164,8 @@ static bool synthesize_exclusive_suits(RecompSuitPack *k)
         for (uint32_t i = 0; i < k->suit_count; ++i) {
             if (k->suits[i].info.girl != g) continue;
             while (base_raw[g] != UINT32_MAX && e < excl_n && uniq[e].suit < k->suits[i].info.suit) {
-                const uint32_t owner_raw = uniq[e].owner_raw;
-                if (k->suits[owner_raw].info.girl != g) {
+                if ((uniq[e].girl_mask & (1ull << g)) == 0u) {
+                    const uint32_t owner_raw = uniq[e].owner_raw;
                     PackSuit *dst = &expanded[out_n++];
                     dst->info = k->suits[owner_raw].info;
                     dst->info.girl = g;
@@ -1172,8 +1179,8 @@ static bool synthesize_exclusive_suits(RecompSuitPack *k)
             expanded[out_n++] = k->suits[i];
         }
         while (base_raw[g] != UINT32_MAX && e < excl_n) {
-            const uint32_t owner_raw = uniq[e].owner_raw;
-            if (k->suits[owner_raw].info.girl != g) {
+            if ((uniq[e].girl_mask & (1ull << g)) == 0u) {
+                const uint32_t owner_raw = uniq[e].owner_raw;
                 PackSuit *dst = &expanded[out_n++];
                 dst->info = k->suits[owner_raw].info;
                 dst->info.girl = g;
@@ -1241,8 +1248,7 @@ RecompSuitPack *recomp_suit_pack_open(const char *path)
 #else
         k->data = (uint64_t)ftello(k->file);
 #endif
-        /* Version 2 holds finished images, already fitted to each girl. */
-        ok = head[0] == 2u || synthesize_exclusive_suits(k);
+        ok = synthesize_exclusive_suits(k);
     }
     if (!ok) { recomp_suit_pack_close(k); return NULL; }
     return k;
@@ -1286,7 +1292,15 @@ const RecompSuitPackSuit *recomp_suit_pack_suit(const RecompSuitPack *k, uint32_
 bool recomp_suit_pack_refit_sources(const RecompSuitPack *k, uint32_t index,
     uint32_t *body_source, uint32_t *suit_source)
 {
-    if (!k || index >= k->suit_count || !k->suits[index].refit) return false;
+    if (!k) return false;
+    if (index >= k->suit_count) {
+        uint32_t b = 0u, s = 0u;
+        if (!recomp_suit_pack_refit_sources(k->more, index - k->suit_count, &b, &s)) return false;
+        if (body_source) *body_source = k->suit_count + b;
+        if (suit_source) *suit_source = k->suit_count + s;
+        return true;
+    }
+    if (!k->suits[index].refit) return false;
     if (body_source) *body_source = k->suits[index].body_source;
     if (suit_source) *suit_source = k->suits[index].suit_source;
     return true;

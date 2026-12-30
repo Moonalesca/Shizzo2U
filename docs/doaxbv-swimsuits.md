@@ -63,20 +63,21 @@ line; "not usable" or "unset" there means the disc was not found.
 Choose or drop your DOAX2 `.iso` on **Game** > **Import Disc** in the launcher.
 In the game, **PC SETTINGS** > **Gameplay** > **Costumes & Christie** adds it at
 the next start. The import takes a minute or two and writes
-`private/doax2-suits.pack` (about 140 MB); the game no longer needs the disc
+`private/doax2-suits.pack` (about 220 MB); the game no longer needs the disc
 after that. From a terminal:
 
 ```
 python tools/import_doax2_swimsuits.py <DOAX2 ISO or folder>
 ```
 
-Tina, Helena, Lei Fang, Hitomi and Christie get their own DOAX2 suits, each
-other's and Lisa's, in every colour on the disc that fits their body. They share
-the **DOAXBV** row, with a **DOAX2** group of their own in the browser, and
-everything below works the same for them. DOAX2 has no suits here for Kasumi,
-Ayane or Kokoro, and one see-through style is left out. Suits are named by the
-disc's own code, their colour's number and their owner, such as
-_SP-E 1 Tina (DOAX2)_.
+Every DOA2U woman (Kasumi, Ayane, Hitomi, Lei Fang, Helena, Tina and Christie)
+gets her own DOAX2 suits, each other's, Lisa's and Kokoro's, in every colour on
+the disc. Character-exclusive DOAX2 suits are refitted onto every other
+fighter's body at load time, so all seven fighters share the full DOAX2 catalog.
+They share the **DOAXBV** row, with a **DOAX2** group of their own in the
+browser, and everything below works the same for them. One see-through style is
+left out. Suits are named by the disc's own code, their colour's number and
+their owner, such as _SP-E 1 Tina (DOAX2)_.
 
 The launcher saves two choices in `private/launcher.json`:
 
@@ -237,8 +238,9 @@ browsing does not stall: the fighter keeps what she wears until the new suit is
 ready, and only the latest pick is built. A fight that starts first builds the
 suit on the spot.
 
-DOAX2 uses the same skeleton and draws a suit over a complete body, so nothing
-is hidden or refitted: its suit files hold a copy for each body shape.
+DOAX2 uses the same skeleton and draws a suit over a complete body: multi-body
+suits hold a copy for each body shape, while single-shape character exclusives
+are refitted onto the other fighters' bodies at load time via `suit_refit.c`.
 `tools/costume_doax2.py` turns a body and a suit into the same `DXC1` image, and
 the pack holds those images whole, storing shared pieces once.
 

@@ -19,7 +19,7 @@ from package_test import build_launchers
 from run_game import (dialog_commands, doaxbv_disc, failure_message, open_launcher, prepare_disc, rebuild_after_update,
                       run, runner_path, saved_settings, seed_hdd_cache, settings_env, show_error, start_update_check,
                       suit_pack, swimsuit_env, swimsuits_enabled, sync_pending_doa3_costumes, sync_pending_doa4_extras,
-                      wants_dialog)
+                      sync_pending_doax2_swimsuits, wants_dialog)
 
 
 def runner(code, output=()):
@@ -1265,6 +1265,42 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 # So does a success.
                 optional_discs._note_doa4_import(root, "costumes", other, 0)
                 self.assertEqual(start()[0], ["import_doa4_costumes"])
+
+    def test_sync_pending_doax2_swimsuits_refreshes_outdated_pack(self):
+        import struct
+        import optional_discs
+        from test_optional_discs import make_xdvdfs
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "tools").mkdir(parents=True)
+            (root / "tools" / "import_doax2_swimsuits.py").write_text("# stub\n", encoding="utf-8")
+            pack = root / optional_discs.DOAX2_PACK
+            pack.parent.mkdir(parents=True, exist_ok=True)
+            pack.write_bytes(struct.pack("<4s2I", b"DXP1", 2, 5))  # older 5-girl pack
+
+            # Without a remembered disc, warn and keep the older pack intact.
+            with patch("run_game.ROOT", root), patch("run_game.subprocess.call") as call, \
+                    contextlib.redirect_stderr(io.StringIO()) as err:
+                sync_pending_doax2_swimsuits()
+            call.assert_not_called()
+            self.assertIn("older import", err.getvalue())
+
+            # With a remembered disc, re-import once to upgrade to the 7-girl pack.
+            disc = root / "xtreme2.iso"
+            make_xdvdfs(disc, {name: b"AFS\0" for name in ("chr.afs", "werone.afs", "wertwo.afs")})
+            optional_discs.remember_discs(root, {"doax2": disc})
+
+            def fake_import(cmd):
+                self.assertEqual(Path(cmd[1]).name, "import_doax2_swimsuits.py")
+                pack.write_bytes(optional_discs.DOAX2_PACK_HEAD)
+                return 0
+
+            with patch("run_game.ROOT", root), patch("game_process.game_running", return_value=False), \
+                    patch("run_game.subprocess.call", side_effect=fake_import) as call, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                sync_pending_doax2_swimsuits()
+                sync_pending_doax2_swimsuits()
+            self.assertEqual(call.call_count, 1)
 
     @contextlib.contextmanager
     def play_root(self):
