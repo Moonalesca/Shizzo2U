@@ -421,14 +421,17 @@ static void show_groups(unsigned character, unsigned unlocked)
     }
     if (pos > row->stock_count) recomp_stop(2, "extra-costumes:groups");
 
+    bool emitted_stock[MAX_STOCK_GROUPS] = {0};
     bool emitted_stock_extra[MAX_STOCK_GROUPS] = {0};
     unsigned out_g = 0u, out_id = 0u;
     for (unsigned g = 0u; g < unlocked; ++g) {
         if (row->stock_merge_parent[g] < unlocked) continue;
         unsigned w = 0u, vc = 0u;
-        for (unsigned src = g; src < unlocked; ++src) {
+        /* Fold same-outfit stock recolors onto their unlocked merge parent. */
+        for (unsigned src = g; src < row->stock_groups; ++src) {
             if (src != g && row->stock_merge_parent[src] != g) continue;
             append_variant(row, out_g, &vc, &w, &out_id, ids, stock_ids + orig_off[src], stock_widths[src]);
+            emitted_stock[src] = true;
         }
         /* Fold stock-attached add-ons whose target group or merge parent is unlocked. */
         for (unsigned src = g; src < row->stock_groups; ++src) {
@@ -481,6 +484,7 @@ static void show_groups(unsigned character, unsigned unlocked)
 
     /* Battle records validate against the full list, including locked IDs. */
     for (unsigned g = unlocked; g < row->stock_groups; ++g) {
+        if (emitted_stock[g]) continue;
         row->vis_var_count[out_g] = 1u;
         row->vis_vars[out_g][0] = (VariantSpan){ 0u, stock_widths[g] };
         widths[out_g++] = stock_widths[g];
@@ -916,7 +920,9 @@ bool recomp_extra_costume_resolve_legacy_stock(unsigned character, unsigned orig
     unsigned unlocked, uint8_t *group_out, uint8_t *col_out)
 {
     CostumeRow *row = active_row(character);
-    if (row == NULL || orig_stock_group >= unlocked || orig_stock_group >= row->stock_groups) return false;
+    if (row == NULL || orig_stock_group >= row->stock_groups ||
+        (orig_stock_group >= unlocked && row->stock_merge_parent[orig_stock_group] >= unlocked))
+        return false;
     const uint8_t *stock_widths = recomp_memory(row->stock_widths, row->stock_groups);
     const uint8_t *stock_ids = recomp_memory(row->stock_ids, row->stock_count);
     unsigned off = 0u;

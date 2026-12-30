@@ -922,29 +922,34 @@ int main(void)
     recomp_extra_costumes_set_online(true);
     CHECK(WORD(0x693b54u) != ZACK_PAIRS && WORD(WORD(0x693b54u) + 2u * 4u) == zack_pair2);
     recomp_extra_costumes_set_online(false);
-    /* In Earn mode (unlocked=3), Cos.6 & Cos.7 are still locked so Cos.2 stays width 1,
-       while stock-attached s07_0 (on locked stock group 7) stays selectable as promoted row 3. */
+    /* In Earn mode (unlocked=3), folded stock recolors Cos.6->Cos.2 and Cos.7->Cos.3
+       unlock with their merge parents, while stock-attached s07_0 (on locked stock
+       group 7) stays selectable as promoted row 3. */
     unlocked = 3u;
-    CHECK(call(0x11e410u, 0u, 0u, 0u) == 4u && ram[WORD(0x6e0fa0u) + 1u] == 1u && ram[WORD(0x6e0fa0u) + 3u] == 2u);
+    CHECK(call(0x11e410u, 0u, 0u, 0u) == 4u && ram[WORD(0x6e0fa0u) + 1u] == 2u &&
+        ram[WORD(0x6e0fa0u) + 2u] == 2u && ram[WORD(0x6e0fa0u) + 3u] == 2u);
     CHECK(ram[0x6e0ee8u] == 10u);
     CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 0u);
     CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0h1", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 1u);
-    CHECK(recomp_extra_costume_resolve_stock(0u, 5u, 3u, &g_pos, &c_pos) == 0);
-    /* Locked merged variant (id 5) is not substituted on preset return in Earn mode. */
+    CHECK(recomp_extra_costume_resolve_stock(0u, 5u, 3u, &g_pos, &c_pos) == 1 && g_pos == 1u && c_pos == 1u);
+    CHECK(recomp_extra_costume_resolve_stock(0u, 6u, 3u, &g_pos, &c_pos) == 1 && g_pos == 2u && c_pos == 1u);
+    CHECK(recomp_extra_costume_resolve_legacy_stock(0u, 5u, 3u, &g_pos, &c_pos) && g_pos == 1u && c_pos == 1u);
+    /* Merged variant (id 5) is visible and substituted on preset return in Earn mode. */
     ram[STATE + 0x12u] = 0u;
     ram[STATE + 0x13u] = 5u;
     recomp_runtime.registers.esi = STATE;
     WORD(STACK) = 0x11fe88u;
     call(0x12e890u, 0u, 0u, 1u);
-    CHECK(stub_last_set_costume == 1u);
+    CHECK(stub_last_set_costume == 5u);
     WORD(STACK) = 0u;
     unlocked = 20u;
 
     test_share();
 
     /* Earn mode with both a locked merge-child stock add-on (s05_0, merge parent group 1)
-       and a locked two-color stock add-on (s07_0/h1 + s07_1, group 7): both stay selectable
-       and listed while stock group 5 and stock group 7 stay locked. */
+       and a locked two-color stock add-on (s07_0/h1 + s07_1, group 7): merged stock recolors
+       5->1 and 6->2 unlock with their parents, and both add-ons stay selectable and listed
+       while unmerged locked stock group 7 stays locked. */
     WORD(IDS_AT) = IDS; WORD(WIDTHS_AT) = WIDTHS; WORD(PAIRS_AT) = PAIRS; WORD(VALUES_AT) = VALUES; ram[COUNT_AT] = 21u;
     WORD(0x6e0f28u) = ZACK_IDS; WORD(0x6e0fa0u) = ZACK_WIDTHS; WORD(0x693b54u) = ZACK_PAIRS; WORD(0x6b2870u) = ZACK_VALUES;
     ram[0x6e0ee8u] = 8u;
@@ -954,21 +959,26 @@ int main(void)
     unlocked = 3u;
     CHECK(call(0x11e410u, 0u, 0u, 0u) == 4u);
     CHECK(ram[0x6e0ee8u] == 12u);
-    CHECK(ram[WORD(0x6e0fa0u) + 1u] == 2u); /* stock id 1 + s05_0 (id 80), NOT locked stock id 5 */
+    CHECK(ram[WORD(0x6e0fa0u) + 1u] == 3u); /* stock id 1 + folded stock id 5 + s05_0 (id 80) */
+    CHECK(ram[WORD(0x6e0fa0u) + 2u] == 2u); /* stock id 2 + folded stock id 6 */
     CHECK(ram[WORD(0x6e0fa0u) + 3u] == 3u); /* promoted s07_0 (81/82) + s07_1 (83) */
-    CHECK(recomp_extra_costume_resolve_stock(0u, 5u, 3u, &g_pos, &c_pos) == 0);
-    CHECK(recomp_extra_costume_resolve_stem(0u, "s05_0", 3u, &g_pos, &c_pos) && g_pos == 1u && c_pos == 1u);
+    CHECK(recomp_extra_costume_resolve_stock(0u, 5u, 3u, &g_pos, &c_pos) == 1 && g_pos == 1u && c_pos == 1u);
+    CHECK(recomp_extra_costume_resolve_stock(0u, 6u, 3u, &g_pos, &c_pos) == 1 && g_pos == 2u && c_pos == 1u);
+    CHECK(recomp_extra_costume_resolve_stem(0u, "s05_0", 3u, &g_pos, &c_pos) && g_pos == 1u && c_pos == 2u);
     CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 0u);
     CHECK(recomp_extra_costume_resolve_stem(0u, "s07_0h1", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 1u);
     CHECK(recomp_extra_costume_resolve_stem(0u, "s07_1", 3u, &g_pos, &c_pos) && g_pos == 3u && c_pos == 2u);
     {
         RecompCostumeEntry earn_entries[8];
         const unsigned earn_n = recomp_extra_costumes_list_entries(0u, 0u, earn_entries, 8u);
-        CHECK(earn_n == 6u);
+        CHECK(earn_n == 8u);
         CHECK(earn_entries[1].group == 1u && earn_entries[1].variant == 0u && earn_entries[1].raw_id == 1u);
-        CHECK(earn_entries[2].group == 1u && earn_entries[2].variant == 1u && earn_entries[2].raw_id == 80u);
-        CHECK(earn_entries[4].group == 3u && earn_entries[4].variant == 0u && earn_entries[4].raw_id == 81u);
-        CHECK(earn_entries[5].group == 3u && earn_entries[5].variant == 1u && earn_entries[5].raw_id == 83u);
+        CHECK(earn_entries[2].group == 1u && earn_entries[2].variant == 1u && earn_entries[2].raw_id == 5u);
+        CHECK(earn_entries[3].group == 1u && earn_entries[3].variant == 2u && earn_entries[3].raw_id == 80u);
+        CHECK(earn_entries[4].group == 2u && earn_entries[4].variant == 0u && earn_entries[4].raw_id == 2u);
+        CHECK(earn_entries[5].group == 2u && earn_entries[5].variant == 1u && earn_entries[5].raw_id == 6u);
+        CHECK(earn_entries[6].group == 3u && earn_entries[6].variant == 0u && earn_entries[6].raw_id == 81u);
+        CHECK(earn_entries[7].group == 3u && earn_entries[7].variant == 1u && earn_entries[7].raw_id == 83u);
     }
     /* Cross-unlock mirror collision regression: P1 (unlocked=8) has stock ID 3 at group 3,
        while P2 (unlocked_side1=3) has promoted s07_0 (81) & s07_1 (83) at group 3. Neither a
@@ -1355,8 +1365,11 @@ int main(void)
         ram[st + 0x18u] = 0u;
         CHECK(recomp_extra_costumes_preview_entry(0x1234u, st, 1u, 1u, RECOMP_EXTRA_COSTUME_HAIR_NATIVE, true, false));
         CHECK(recomp_extra_costumes_selected_variant(0u) == 1u);
-        /* Hair count syncs per side: side 1 with fewer unlocks must not hide side 0's variant. */
+        /* Hair count syncs per side: side 1 with fewer unlocks still sees merged variant 1
+           when parent group 1 is unlocked, and hides it when parent group 1 is locked. */
         unlocked_side1 = 3u;
+        CHECK(recomp_extra_costumes_hairs(0u, 1u, 1u, 1u) == 1u);
+        unlocked_side1 = 1u;
         CHECK(recomp_extra_costumes_hairs(0u, 1u, 1u, 1u) == 0u);
         CHECK(recomp_extra_costumes_hairs(0u, 0u, 1u, 1u) == 1u);
         unlocked_side1 = 0u;
