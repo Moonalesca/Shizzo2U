@@ -18,8 +18,9 @@ from unittest.mock import Mock, patch
 
 from build_game import (CAPSTONE, STEPS, build, build_fraction, build_lock, build_jobs, check_free_space, drop_owned_extraction, failure_excerpt,
                         available_memory, drop_moved_cache, drop_stale_cache, hardlinks_work, import_disc, linux_compilers,
-                        lifter_revision, main, merge_functions, precompile_shaders, program_manifest,
-                        reusable_program, runner_path, select_xbe, selected_xbe, use_windows_newlines, write_functions)
+                        lifter_revision, main, merge_functions, precompile_shaders, prepare_program_stubs,
+                        program_manifest, reusable_program, runner_path, select_xbe, selected_xbe,
+                        stage_xbes_from_iso, use_windows_newlines, write_functions)
 from extract_iso import sha256
 from lift_parallel import _chunks_of
 
@@ -877,6 +878,100 @@ class SoundtrackTests(unittest.TestCase):
             download.reset_mock()
             self.run_main([], Mock(side_effect=run))
             self.assertEqual([call.args[0] for call in download.call_args_list], ["bad"])
+
+    def test_costume_packs_use_prefetched_cache_without_redownloading(self):
+        (self.root / "tools").mkdir()
+        (self.root / "tools" / "import_doa3_costumes.py").write_text("# stub\n")
+        (self.root / "private/play-disc/DOA2/datahdd2.afs").write_bytes(b"AFS\0")
+        cache = self.root / "private/costume-pack-cache"
+        cache.mkdir(parents=True)
+        cached_zip = cache / "good.zip"
+        with zipfile.ZipFile(cached_zip, "w") as pack:
+            pack.writestr("kas17.xpr", b"X")
+        digest = sha256(cached_zip)
+
+        def run(args):
+            if "--folder" in args:
+                self.assertTrue(Path(args[args.index("--folder") + 1], "kas17.xpr").is_file())
+                (self.root / "mods" / args[args.index("--name") + 1]).mkdir(parents=True)
+            return 0
+
+        packs = [("good", "Good", 1, "https://example.invalid/good", digest, "kas17")]
+        with patch("build_game.COSTUME_PACKS", packs), \
+                patch("build_game.mediafire_link", side_effect=AssertionError("should use cached pack")), \
+                patch("build_game.fetch_verified", side_effect=AssertionError("should use cached pack")), \
+                patch("build_game.importlib.util.find_spec"):
+            # A failed import keeps the cached archive so the next build does not re-download.
+            result, _output = self.run_main([], Mock(return_value=1))
+            self.assertEqual(result, 0)
+            self.assertTrue(cached_zip.exists())
+            result, _output = self.run_main([], Mock(side_effect=run))
+            self.assertEqual(result, 0)
+            self.assertFalse(cached_zip.exists())
+
+    def test_prepare_program_stubs_writes_cmake_compatible_missing_and_stamp(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "recomp-runtime").mkdir()
+            rules = root / "recomp-runtime/CMakeLists.txt"
+            rules.write_text("# rules\n", encoding="utf-8")
+            generated = root / "private/program/generated"
+            generated.mkdir(parents=True)
+            (generated / "recomp_0000.c").write_text(
+                "void sub_00010000(void) { sub_00010010(); sub_00010020(); }\n", encoding="utf-8"
+            )
+            (generated / "recomp_0001.c").write_text(
+                "void sub_00010010(void) { MEM32(0xFD001234u) = 0; }\n", encoding="utf-8"
+            )
+            (generated / "recomp_dispatch.c").write_text("/* dispatch */\n", encoding="utf-8")
+            (generated / "recomp_funcs.h").write_text("/* header */\n", encoding="utf-8")
+            manifest, _ = program_manifest(generated)
+            with patch("build_game.ROOT", root):
+                prepare_program_stubs(generated, manifest)
+                missing = generated.parent / "runtime-sources/recomp_program_missing.c"
+                stamp = generated.parent / "runtime-sources/recomp_program_missing.c.stamp"
+                text = missing.read_text(encoding="utf-8")
+                self.assertIn("/* checked from recomp_0001.c */", text)
+                self.assertIn("void sub_00010020(void) { recomp_program_missing(0x00010020u); }", text)
+                self.assertNotIn("sub_00010010", text)
+                self.assertEqual(stamp.read_text(encoding="utf-8"),
+                                 f"{manifest} {sha256(rules)} {sha256(missing)}")
+                # Re-running with matching stamp leaves mtime untouched.
+                os.utime(missing, ns=(10**9, 10**9))
+                prepare_program_stubs(generated, manifest)
+                self.assertEqual(missing.stat().st_mtime_ns, 10**9)
+
+    def test_stage_xbes_from_iso_writes_fixed_safe_names(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            fake_iso = root / "disc.iso"
+            fake_iso.write_bytes(b"iso")
+            payload = b"XBE-DOA2U"
+            digest = hashlib.sha256(payload).hexdigest()
+
+            class FakeXdvdfs:
+                def __init__(self, _path):
+                    pass
+
+                def list(self, _dir):
+                    return ["../evil.xbe"]
+
+                def read(self, _name):
+                    return payload
+
+                def close(self):
+                    pass
+
+            with patch("build_game.ROOT", root), \
+                    patch("build_game.XBE_SHA256", digest), \
+                    patch("build_game.Xdvdfs", FakeXdvdfs):
+                staged, stage_dir = stage_xbes_from_iso(fake_iso)
+                self.assertIsNotNone(staged)
+                self.assertEqual(staged["doa2u"].name, "doa2u.xbe")
+                self.assertEqual(staged["doa2u"].parent, Path(stage_dir.name).resolve())
+                self.assertFalse((root / "evil.xbe").exists())
+                stage_dir.cleanup()
+                self.assertFalse(staged["doa2u"].exists())
 
     def test_doa1u_costumes_import_once_and_warn_on_failure(self):
         (self.root / "tools").mkdir()

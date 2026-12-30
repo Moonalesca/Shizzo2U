@@ -39,10 +39,11 @@ from optional_discs import (
     saved_game_source,
     skipped_discs,
 )
-from disc_source import resolve_disc_file
-from extract_iso import extract, redact_private, run_logged, sha256
-from build_prerequisites import (ensure_linux_sdl3_cache, extract_xiso, fetch_verified, ffmpeg, llvm_mingw,
-                                 mediafire_link, ninja, prefetch_cmake_downloads)
+from disc_source import Xdvdfs, resolve_disc_file
+from extract_iso import check_path, extract, find_on_path, redact_private, run_logged, sha256
+from build_prerequisites import (ensure_linux_sdl3_cache, ensure_windows_sdl3_cache, extract_xiso, fetch_verified,
+                                 ffmpeg, find_windows_sdl3_cache, llvm_mingw, mediafire_link, ninja,
+                                 prefetch_cmake_downloads)
 from game_process import RUNNING_MESSAGE, costume_publish_guard, refuse_if_running
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -340,6 +341,169 @@ def precompile_shaders(logs):
         messages = [run_one(r) for r in runners]
     for message in messages:
         print(message, flush=True)
+
+
+_STUB_EBP_RE = re.compile(r"\n[ \t]+uint32_t ebp;[ \r]*\n")
+_STUB_DEVICE_RE = re.compile(r"(\(|[^k] = )0xF(D[0-8]|E8[0-7]|EC0|ED0|EF0)[0-9A-F]+u")
+_STUB_DEF_RE = re.compile(r"void[ \t\r\n]+(sub_[0-9A-Fa-f]+)[ \t\r\n]*\([ \t\r\n]*void[ \t\r\n]*\)[ \t\r\n]*\{")
+_STUB_REF_RE = re.compile(r"sub_[0-9A-Fa-f]+")
+
+
+def prepare_program_stubs(generated, manifest_sha256):
+    """Pre-compute runtime-sources/recomp_program_missing.c + its CMake stamp in Python.
+
+    CMake's own regex engine takes ~15s scanning 156 MB of generated C on a cold configure;
+    matching its exact stamp format lets CMake reuse the verified stubs in milliseconds.
+    """
+    rules = ROOT / "recomp-runtime" / "CMakeLists.txt"
+    if not rules.is_file():
+        return
+    derived_dir = generated.parent / "runtime-sources"
+    missing_source = derived_dir / "recomp_program_missing.c"
+    stamp_path = derived_dir / "recomp_program_missing.c.stamp"
+    scan_key = f"{manifest_sha256} {sha256(rules)}"
+    if stamp_path.is_file() and missing_source.is_file():
+        try:
+            if stamp_path.read_text(encoding="utf-8") == f"{scan_key} {sha256(missing_source)}":
+                return
+        except OSError:
+            pass
+    chunks = sorted(generated.glob("recomp_[0-9][0-9][0-9][0-9].c"))
+    c_files = [*chunks, generated / "recomp_dispatch.c"]
+    if not chunks or not (generated / "recomp_dispatch.c").is_file():
+        return
+
+    def scan_one(path):
+        text = path.read_text(encoding="utf-8", errors="replace")
+        if _STUB_EBP_RE.search(text):
+            raise ValueError(f"Authenticated program {path.name} has an uninitialized EBP prologue")
+        has_dev = bool(_STUB_DEVICE_RE.search(text))
+        defs = set(_STUB_DEF_RE.findall(text))
+        refs = set(_STUB_REF_RE.findall(text))
+        return path.name, has_dev, defs, refs
+
+    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4)) as pool:
+        scanned = list(pool.map(scan_one, c_files))
+    first_device = next((name for name, has_dev, _, _ in scanned if has_dev), "")
+    defined = set()
+    referenced = set()
+    for _, _, defs, refs in scanned:
+        defined.update(defs)
+        referenced.update(refs)
+    missing = sorted(referenced - defined)
+    derived_dir.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f"/* checked from {first_device} */\n",
+        "#include <stdint.h>\n",
+        "void recomp_program_missing(uint32_t);\n",
+        *(f"void {sym}(void) {{ recomp_program_missing(0x{sym[4:]}u); }}\n" for sym in missing),
+    ]
+    missing_source.write_text("".join(lines), encoding="utf-8", newline="\n")
+    stamp_path.write_text(f"{scan_key} {sha256(missing_source)}", encoding="utf-8", newline="\n")
+
+
+def stage_xbes_from_iso(iso):
+    """Extract and authenticate only DOA2.xbe (+ Doa1.xbe) from an Xbox ISO via Xdvdfs (~50 ms).
+
+    Writes fixed filenames into a private temporary directory so image-provided names are never
+    touched before extract-xiso listing validation. Returns (staged_dict, temp_dir) or (None, None).
+    """
+    if not iso.is_file():
+        return None, None
+    try:
+        xdvdfs = Xdvdfs(str(iso))
+    except (OSError, ValueError):
+        return None, None
+    stage_dir = None
+    try:
+        doa2u_data = doa1u_data = None
+        for name in sorted(xdvdfs.list(""), key=str.casefold):
+            if not name.lower().endswith(".xbe"):
+                continue
+            data = xdvdfs.read(name)
+            if not data:
+                continue
+            digest = hashlib.sha256(data).hexdigest()
+            if digest == XBE_SHA256 and doa2u_data is None:
+                doa2u_data = data
+            elif digest in DOA1U_XBE_SHA256S and doa1u_data is None:
+                doa1u_data = data
+        if doa2u_data is None:
+            return None, None
+        private = ROOT / "private"
+        if any(p.is_symlink() or getattr(p, "is_junction", lambda: False)()
+               for p in (private, *private.parents)):
+            return None, None
+        private.mkdir(parents=True, exist_ok=True)
+        stage_dir = tempfile.TemporaryDirectory(prefix="xbe-stage-", dir=private, ignore_cleanup_errors=True)
+        stage = Path(stage_dir.name)
+        staged = {}
+        doa2u_path = stage / "doa2u.xbe"
+        doa2u_path.write_bytes(doa2u_data)
+        staged["doa2u"] = doa2u_path.resolve()
+        if doa1u_data is not None:
+            doa1u_path = stage / "doa1u.xbe"
+            doa1u_path.write_bytes(doa1u_data)
+            staged["doa1u"] = doa1u_path.resolve()
+        return staged, stage_dir
+    except (OSError, ValueError):
+        if stage_dir is not None:
+            stage_dir.cleanup()
+        return None, None
+    finally:
+        xdvdfs.close()
+
+
+def _costume_pack_cache_dir():
+    return ROOT / "private/costume-pack-cache"
+
+
+def _prefetch_costume_packs():
+    """Download missing DOA3 mod costume packs concurrently in the background during build()."""
+    try:
+        if not extras_on(ROOT, "addedCostumes"):
+            return
+        if not (ROOT / "tools" / "import_doa3_costumes.py").is_file():
+            return
+        if importlib.util.find_spec("numpy") is None and (
+                sys.platform == "win32" or Path(sys.prefix).resolve() != (ROOT / "private/venv").resolve()):
+            return
+        mods = ROOT / "mods"
+        cache = _costume_pack_cache_dir()
+        pending = []
+        for mod, author, _megabytes, page, digest, _stems in COSTUME_PACKS:
+            if (mods / mod).exists() or (mods / f"_{mod}").exists():
+                continue
+            if any((cache / f"{mod}{ext}").is_file() and sha256(cache / f"{mod}{ext}") == digest
+                   for ext in (".rar", ".zip")):
+                continue
+            pending.append((mod, author, page, digest))
+        if not pending:
+            return
+        cache.mkdir(parents=True, exist_ok=True)
+
+        def fetch_one(item):
+            mod, author, page, digest = item
+            try:
+                link = mediafire_link(page)
+                ext = ".rar" if ".rar" in link.lower() else ".zip"
+                if ext == ".rar":
+                    bsdtar()  # skip downloading a RAR we cannot unpack
+                dest = cache / f"{mod}{ext}"
+                partial = dest.with_name(dest.name + f".part-{os.getpid()}")
+                partial.unlink(missing_ok=True)
+                try:
+                    fetch_verified(link, digest, partial, f"{author} costume pack")
+                    os.replace(partial, dest)
+                finally:
+                    partial.unlink(missing_ok=True)
+            except (OSError, ValueError, http.client.HTTPException):
+                pass  # update_costume_packs() retries and prints the user-facing skip notice
+
+        with ThreadPoolExecutor(max_workers=len(pending)) as pool:
+            list(pool.map(fetch_one, pending))
+    except Exception:
+        pass  # best-effort prefetch must never fail or mask a build error
 
 
 def program_manifest(generated):
@@ -667,39 +831,76 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
                       " a new Python version may have no prebuilt Pillow yet.")
         if sys.platform != "darwin":
             ensure_numpy(subprocess.call)
-    if iso is not None:
-        if not lift_only:
-            check_free_space()
-        import_disc(iso, extractor)
-    # Fetch the compiler and Ninja before the long lift, so a failed download stops early.
-    compiler = llvm_mingw(ROOT) if windows and not lift_only else None
-    ninja_exe = ninja(ROOT) if windows and not lift_only else None
-    build_dir = runner_path().parent
-    linux_cc = linux_compilers() if sys.platform.startswith("linux") and not lift_only else None
+    staged_xbes = None
+    xbe_stage_dir = None
+    defer_iso_import = False
+    resolved_extractor = extractor
     background_pool = None
-    prefetch_future = ffmpeg_future = None
-    if not lift_only:
-        # Overlap CMake archive downloads (and Windows ffmpeg, or first-run Linux SDL3 cache build)
-        # with the lift and compile.
-        background_pool = ThreadPoolExecutor(max_workers=2 if windows else 1)
-
-        def prepare_cmake():
-            prefetch_cmake_downloads(build_dir)
-            if sys.platform.startswith("linux"):
-                sdl_jobs = max(2, (os.cpu_count() or 4) // 2)
-                return ensure_linux_sdl3_cache(build_dir, compilers=linux_cc, jobs=sdl_jobs)
-            return None
-
-        prefetch_future = background_pool.submit(prepare_cmake)
-        if windows:
-            def fetch_ffmpeg():
-                try:
-                    ffmpeg(ROOT)
-                except (OSError, ValueError) as error:
-                    print(f"{error} The DOA4 hit voices and soundtrack need an ffmpeg on PATH until a build fetches one.")
-
-            ffmpeg_future = background_pool.submit(fetch_ffmpeg)
+    prefetch_future = ffmpeg_future = import_future = packs_future = None
+    build_ok = False
     try:
+        if iso is not None:
+            if not lift_only:
+                check_free_space()
+            imported = ROOT / "private/imported-disc"
+            already_extracted = (imported / "receipt.json").is_file() and extracted_disc(imported).is_dir()
+            if iso.is_file() and not lift_only and not disassemble and not already_extracted:
+                # Validate path encoding and extractor availability up front so fast errors
+                # never wait until after lifting and compiling.
+                check_path(iso)
+                check_path(imported)
+                bundled = ROOT / "tools/artifacts/extract-xiso.exe"
+                resolved_extractor = extractor or (bundled if bundled.is_file() else extract_xiso(ROOT))
+                extractor_ready = (
+                    find_on_path("extract-xiso") is not None
+                    if resolved_extractor == "extract-xiso"
+                    else Path(resolved_extractor).is_file()
+                )
+                if extractor_ready:
+                    staged_xbes, xbe_stage_dir = stage_xbes_from_iso(iso)
+                    defer_iso_import = staged_xbes is not None
+            if not defer_iso_import:
+                import_disc(iso, resolved_extractor)
+        # Fetch the compiler and Ninja before the long lift, so a failed download stops early.
+        compiler = llvm_mingw(ROOT) if windows and not lift_only else None
+        ninja_exe = ninja(ROOT) if windows and not lift_only else None
+        build_dir = runner_path().parent
+        linux_cc = linux_compilers() if sys.platform.startswith("linux") and not lift_only else None
+        if not lift_only:
+            # Overlap CMake archive downloads, cached SDL3 build, Windows ffmpeg, deferred ISO
+            # extraction, and MediaFire costume pack downloads with lifting and compiling.
+            background_pool = ThreadPoolExecutor(max_workers=4 if windows else 3)
+            if defer_iso_import:
+                import_future = background_pool.submit(import_disc, iso, resolved_extractor)
+
+            def prepare_cmake():
+                sdl_jobs = max(2, (os.cpu_count() or 4) // 2)
+                if windows:
+                    patch = ROOT / "recomp-runtime/sdl3_d3d12_patch.cmake"
+                    cached = find_windows_sdl3_cache(compiler, patch)
+                    prefetch_cmake_downloads(build_dir, need_sdl3=(cached is None))
+                    if cached is not None:
+                        return cached
+                    return ensure_windows_sdl3_cache(build_dir, compiler, ninja_exe, patch, jobs=sdl_jobs)
+                prefetch_cmake_downloads(build_dir)
+                if sys.platform.startswith("linux"):
+                    return ensure_linux_sdl3_cache(build_dir, compilers=linux_cc, jobs=sdl_jobs)
+                return None
+
+            prefetch_future = background_pool.submit(prepare_cmake)
+            if windows:
+                def fetch_ffmpeg():
+                    try:
+                        ffmpeg(ROOT)
+                    except (OSError, ValueError, http.client.HTTPException) as error:
+                        print(f"{error} The DOA4 hit voices and soundtrack need an ffmpeg on PATH until a build fetches one.")
+
+                ffmpeg_future = background_pool.submit(fetch_ffmpeg)
+            has_doa2u_disc = iso is not None or resolve_disc_file(
+                extracted_disc(ROOT / "private/imported-disc"), "DOA2/datahdd2.afs"
+            ) is not None
+            if doa2u and has_doa2u_disc:
+                packs_future = background_pool.submit(_prefetch_costume_packs)
         import capstone
         revision = lifter_revision()
         logs = ROOT / "private/build-logs" / uuid.uuid4().hex[:8]
@@ -708,12 +909,17 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
         selected_games = []
         doa2u_xbe = None
         if doa2u:
-            doa2u_xbe = selected_xbe()
+            doa2u_xbe = staged_xbes["doa2u"] if staged_xbes is not None else selected_xbe()
             selected_games.append(("doa2u", doa2u_xbe, ROOT / "private/program", FUNCTIONS,
                                    ROOT / "tools/doa2u/seed_functions.json", "Dead or Alive 2 Ultimate", checked))
         if doa1u:
             try:
-                doa1u_xbe = selected_xbe("doa1u")
+                if staged_xbes is not None:
+                    doa1u_xbe = staged_xbes.get("doa1u")
+                    if doa1u_xbe is None:
+                        raise ValueError("No supported Dead or Alive 1 Ultimate (Xbox, USA) executable found")
+                else:
+                    doa1u_xbe = selected_xbe("doa1u")
             except (OSError, ValueError, KeyError) as error:
                 if not doa2u:
                     raise
@@ -801,7 +1007,11 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
                 print(f"Warning: {title} failed ({error}); continuing with Dead or Alive 2 Ultimate.", flush=True)
                 progress.finished = progress.plan.index("configure")
         if lift_only:
+            build_ok = True
             return
+        if import_future is not None and import_future.done():
+            import_future.result()
+            import_future = None
         cached_sdl3 = None
         if prefetch_future is not None:
             try:
@@ -811,12 +1021,16 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
         drop_moved_cache(build_dir, ROOT / "recomp-runtime")
         if windows:
             drop_stale_cache(build_dir, None, "Ninja")
-            generator = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release",
+            generator = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DRECOMP_BUILD_TESTS=OFF",
                          f"-DCMAKE_MAKE_PROGRAM={ninja_exe.as_posix()}",
                          f"-DCMAKE_C_COMPILER={compiler.as_posix()}",
                          f"-DCMAKE_CXX_COMPILER={compiler.with_name('clang++.exe').as_posix()}"]
+            if cached_sdl3 is not None:
+                generator += ["-DRECOMP_USE_CACHED_SDL3=ON", f"-DSDL3_DIR={cached_sdl3.as_posix()}"]
+            else:
+                generator += ["-DRECOMP_USE_CACHED_SDL3=OFF", "-USDL3_DIR"]
         else:
-            generator = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release"]
+            generator = ["-G", "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DRECOMP_BUILD_TESTS=OFF"]
         clang = sys.platform == "darwin"  # Apple's cc is clang
         if sys.platform.startswith("linux"):
             if cached_sdl3 is not None:
@@ -859,6 +1073,8 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
                 targets.append("recomp_doa1u_runner_vulkan")
         else:
             cmake_defs.append("-URECOMP_DOA1U_*")
+        for generated, _, _, receipt in built.values():
+            prepare_program_stubs(generated, receipt["manifest_sha256"])
         progress.run(["cmake", "-S", ROOT / "recomp-runtime", "-B", build_dir, *generator, *cmake_defs],
                      logs / "configure.log")
         # Generated chunks are large; outside Windows, size the jobs to the free memory.
@@ -877,6 +1093,15 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
             del built["doa1u"]
             print("Warning: Dead or Alive 1 Ultimate failed to compile;"
                   " continuing with Dead or Alive 2 Ultimate.", flush=True)
+        if import_future is not None:
+            import_future.result()
+            import_future = None
+        if staged_xbes is not None:
+            for game_id, (_, _, recipe, _) in built.items():
+                if sha256(selected_xbe(game_id)) != recipe["xbe_sha256"]:
+                    raise ValueError(
+                        f"Extracted {game_id} executable differs from the staged executable; rerun the build"
+                    )
         version = installed_version()
         for game_id, (_, receipt_path, _, receipt) in built.items():
             receipt["runner_sha256"] = sha256(runner_path(game=game_id))
@@ -889,12 +1114,27 @@ def build(build_only=False, lift_only=False, iso=None, disassemble=False, extrac
             precompile_shaders(logs)
         if iso is not None and not build_only:
             drop_owned_extraction()
+        build_ok = True
         return set(built)
     finally:
-        if ffmpeg_future is not None:
-            ffmpeg_future.result()
+        if xbe_stage_dir is not None:
+            xbe_stage_dir.cleanup()
         if background_pool is not None:
-            background_pool.shutdown(wait=True)
+            try:
+                if build_ok:
+                    if ffmpeg_future is not None:
+                        ffmpeg_future.result()
+                    if packs_future is not None:
+                        try:
+                            packs_future.result()
+                        except Exception:
+                            pass
+                elif any(f is not None and not f.done()
+                         for f in (import_future, prefetch_future, ffmpeg_future, packs_future)):
+                    print("Waiting for background tasks to finish...", flush=True)
+            finally:
+                # Cancel queued tasks on error and join any already-running writers before releasing build_lock().
+                background_pool.shutdown(wait=True, cancel_futures=not build_ok)
 
 
 def resolve_optional_discs(args):
@@ -1165,10 +1405,20 @@ def update_costume_packs():
                                              ignore_cleanup_errors=True) as work:
                 archive, folder = Path(work, "pack"), Path(work, "costumes")
                 folder.mkdir()
-                link = mediafire_link(page)
-                tar = bsdtar() if ".rar" in link.lower() else None  # before a download it could not unpack
-                print(f"Downloading {author}'s DOA3 mod costumes ({megabytes} MB)...", flush=True)
-                fetch_verified(link, digest, archive, f"{author} costume pack")
+                cache = _costume_pack_cache_dir()
+                cached_pack = next(
+                    (cache / f"{mod}{ext}" for ext in (".rar", ".zip")
+                     if (cache / f"{mod}{ext}").is_file() and sha256(cache / f"{mod}{ext}") == digest),
+                    None,
+                )
+                if cached_pack is not None:
+                    tar = bsdtar() if cached_pack.suffix.lower() == ".rar" else None
+                    archive = cached_pack
+                else:
+                    link = mediafire_link(page)
+                    tar = bsdtar() if ".rar" in link.lower() else None  # before a download it could not unpack
+                    print(f"Downloading {author}'s DOA3 mod costumes ({megabytes} MB)...", flush=True)
+                    fetch_verified(link, digest, archive, f"{author} costume pack")
                 if tar:
                     subprocess.run([tar, "-xf", str(archive), "-C", str(folder)], check=True)
                 else:
@@ -1181,6 +1431,8 @@ def update_costume_packs():
                         str(script), "--folder", str(folder), "--name", mod, "--disc", str(disc), "--out", str(mods),
                         "--only", *stems.split(),
                     ])
+                if result == 0 and cached_pack is not None:
+                    cached_pack.unlink(missing_ok=True)
         except (OSError, ValueError, subprocess.CalledProcessError, http.client.HTTPException,
                 zipfile.BadZipFile) as error:
             print(f"Skipped {author}'s DOA3 mod costumes; the game still plays, and the next build tries again. {error}",

@@ -8,6 +8,7 @@ from array import array
 from concurrent.futures import ProcessPoolExecutor
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import struct
@@ -258,23 +259,17 @@ def _mt_keystream_bytes(seed, word_count, new=True):
     else:
         for i in range(1, 624):
             mt[i] = (69069 * mt[i - 1]) & 0xFFFFFFFF
-    out = array("I")
-    produced = 0
-    while produced < word_count:
-        for i in range(624):
-            y = (mt[i] & 0x80000000) | (mt[(i + 1) % 624] & 0x7FFFFFFF)
-            mt[i] = mt[(i + 397) % 624] ^ (y >> 1) ^ (0x9908B0DF if (y & 1) else 0)
-        take = min(624, word_count - produced)
-        block = [0] * take
-        for i in range(take):
-            v = mt[i]
-            v ^= v >> 11
-            v ^= (v << 7) & 0x9D2C5680
-            v ^= (v << 15) & 0xEFC60000
-            v ^= v >> 18
-            block[i] = (v + 0x31415926) & 0xFFFFFFFF
-        out.extend(block)
-        produced += take
+    # Only the seeding and the added constant are DOA2U's own; the twist and tempering
+    # are stock MT19937, which the stdlib runs in C.
+    generator = random.Random()
+    generator.setstate((3, (*mt, 624), None))
+    raw = generator.randbytes(4 * word_count)  # each word little-endian on every host
+    if np is not None:
+        return (np.frombuffer(raw, "<u4") + np.uint32(0x31415926)).astype("<u4", copy=False).tobytes()
+    words = array("I", raw)
+    if sys.byteorder != "little":
+        words.byteswap()
+    out = array("I", [(v + 0x31415926) & 0xFFFFFFFF for v in words])
     if sys.byteorder != "little":
         out.byteswap()
     return out.tobytes()
@@ -287,8 +282,12 @@ def doa2u_xor(buf, key, new=True):
         return bytes(buf)
     body_len = 4 * word_count
     stream = _mt_keystream_bytes(key, word_count, new=new)
-    xored = int.from_bytes(buf[:body_len], "little") ^ int.from_bytes(stream, "little")
-    return xored.to_bytes(body_len, "little") + bytes(buf[body_len:])
+    if np is not None:
+        body = (np.frombuffer(buf, "<u4", word_count) ^ np.frombuffer(stream, "<u4")).astype("<u4", copy=False).tobytes()
+    else:
+        xored = int.from_bytes(buf[:body_len], "little") ^ int.from_bytes(stream, "little")
+        body = xored.to_bytes(body_len, "little")
+    return body + bytes(buf[body_len:])
 
 
 def decrypt_doa2u_xpr(data):

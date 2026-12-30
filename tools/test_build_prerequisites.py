@@ -698,6 +698,53 @@ class PrerequisiteTests(unittest.TestCase):
         self.assertIn("attempts: 3/3", res.stderr)
         self.assertIn(f"size={len(b'keep-me')}", res.stderr)
 
+    def test_ensure_windows_sdl3_cache_reuses_ready_prefix_and_invalidates_on_patch_change(self):
+        cache_root = self.root / "localappdata"
+        patch_cmake = self.root / "sdl3_d3d12_patch.cmake"
+        probes_cmake = self.root / "llvm_mingw_probes.cmake"
+        patch_cmake.write_text("# patch v1\n", encoding="utf-8")
+        probes_cmake.write_text("# probes v1\n", encoding="utf-8")
+        x64_ver = "clang version 23.1.3\nTarget: x86_64-w64-windows-gnu\n"
+        arm64_ver = "clang version 23.1.3\nTarget: aarch64-w64-windows-gnu\n"
+        msvc_ver = "clang version 23.1.3\nTarget: x86_64-pc-windows-msvc\n"
+        compiler_id = "clang version 23.1.3 | Target: x86_64-w64-windows-gnu"
+        stamp = prerequisites._windows_sdl3_stamp(patch_cmake, probes_cmake, compiler_id)
+        prefix = prerequisites.windows_sdl3_cache_dir(cache_root, stamp=stamp)
+        cmake_dir = prefix / "lib" / "cmake" / "SDL3"
+        cmake_dir.mkdir(parents=True)
+        (cmake_dir / "SDL3Config.cmake").write_text("# cached\n", encoding="utf-8")
+        (prefix / "lib" / "libSDL3.dll.a").write_bytes(b"!<arch>\n")
+        (prefix / "bin").mkdir(parents=True)
+        (prefix / "bin" / "SDL3.dll").write_bytes(b"MZ")
+        (prefix / ".doa2u-sdl3-ready").write_text(stamp, encoding="utf-8")
+        with mock.patch.object(prerequisites.platform, "machine", return_value="AMD64"), \
+                mock.patch.object(prerequisites.subprocess, "check_output", return_value=x64_ver), \
+                mock.patch.object(prerequisites.subprocess, "run") as run:
+            found = prerequisites.ensure_windows_sdl3_cache(
+                self.root / "build", self.root / "clang.exe", self.root / "ninja.exe",
+                patch_cmake, probes_cmake=probes_cmake, cache_root=cache_root,
+            )
+            self.assertEqual(found, cmake_dir)
+            run.assert_not_called()
+            # Changing the D3D12 patch gives a distinct cache dir so concurrent worktrees never clash.
+            patch_cmake.write_text("# patch v2\n", encoding="utf-8")
+            self.assertIsNone(prerequisites.find_windows_sdl3_cache(
+                self.root / "clang.exe", patch_cmake, probes_cmake=probes_cmake, cache_root=cache_root,
+            ))
+            # ARM64 and MSVC Clang targets skip the x86-64 llvm-mingw cache cleanly.
+            patch_cmake.write_text("# patch v1\n", encoding="utf-8")
+            for other_ver in (arm64_ver, msvc_ver):
+                with mock.patch.object(prerequisites.subprocess, "check_output", return_value=other_ver):
+                    self.assertIsNone(prerequisites.find_windows_sdl3_cache(
+                        self.root / "clang.exe", patch_cmake, probes_cmake=probes_cmake, cache_root=cache_root,
+                    ))
+            # Missing import library or DLL invalidates the cached prefix.
+            (prefix / "lib" / "libSDL3.dll.a").unlink()
+            self.assertIsNone(prerequisites._find_cached_windows_sdl3_cmake_dir(prefix, stamp))
+            (prefix / "lib" / "libSDL3.dll.a").write_bytes(b"!<arch>\n")
+            (prefix / "bin" / "SDL3.dll").unlink()
+            self.assertIsNone(prerequisites._find_cached_windows_sdl3_cmake_dir(prefix, stamp))
+
 
 if __name__ == "__main__":
     unittest.main()
