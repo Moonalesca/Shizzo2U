@@ -787,6 +787,8 @@ static bool testPipelineCache()
         if (entry.path().extension() != ".pipeline")
             std::filesystem::copy_file(entry.path(), root / "cache" / entry.path().filename(), error);
     }
+    const char *previous = std::getenv("RECOMP_SHADER_CACHE");
+    const std::string suite_cache = previous != nullptr ? previous : "";
     _putenv_s("RECOMP_SHADER_CACHE", (root / "cache").string().c_str());
     constexpr unsigned kDraws = 3u;
     const auto run = [&](const char *name, unsigned ready, std::string &picture) {
@@ -855,6 +857,7 @@ static bool testPipelineCache()
         std::fprintf(stderr, "FAIL pipeline cache changed the picture\n");
         passed = false;
     }
+    _putenv_s("RECOMP_SHADER_CACHE", suite_cache.c_str());
     _putenv_s("RECOMP_D3D_FRAME_DUMP", "");
     std::filesystem::remove_all(root, error);
     if (passed) std::puts("PASS pipelines of an earlier run are built before the first draw");
