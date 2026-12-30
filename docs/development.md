@@ -36,6 +36,10 @@ cmake --build build/recomp-runtime --config Debug
 ctest --test-dir build/recomp-runtime -C Debug --output-on-failure
 ```
 
+Add `-DRECOMP_BUILD_RUNNER_STUB_CHECK=ON` to also compile and link the shipping
+runners (and the Linux launcher) over a stub program, as CI does; they run no
+game. The costume importer tests need `numpy` and `Pillow` and skip without them.
+
 To also test real PCM consumption on this PC's audio endpoint, configure with
 `-DRECOMP_NATIVE_AUDIO_TEST=ON`. Passing tests does not establish game
 compatibility.
@@ -70,7 +74,9 @@ entry also names the host `source` and `symbol`; the runtime replacement stays
 in `recomp-runtime/program_manual.c` or the adapter's own manual lookup. Raw
 decompiler output, generated C and retail bytes stay under `private/`.
 
-The README's progress table is generated from this registry. For whole-binary
+The README's registry table is generated from this registry. Its replaced-code
+table counts `RECOMP_DECOMP` bindings instead; the audit below prints the
+expected table when it is stale. For whole-binary
 progress (functions and x86 bytes across game-owned `.text` vs SDK/middleware)
 and hygiene checks (duplicate bindings, untested `RECOMP_DECOMP` groups, and
 registry/README drift), run `python tools/decomp_audit.py --clusters --check`.
