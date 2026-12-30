@@ -1192,7 +1192,7 @@ ImDrawData *recomp_overlay_imgui_render(RecompOverlayImgui &state, uint32_t widt
         buildTextPanel(*text, io.DisplaySize.x, io.DisplaySize.y);
     }
     buildChatPanel(io.DisplaySize.x, io.DisplaySize.y, display_aspect);
-    buildNotice(io.DisplaySize.x, io.DisplaySize.y);
+    if (!has_modal_text) buildNotice(io.DisplaySize.x, io.DisplaySize.y);
     RecompOverlayMessages messages;
     if (recomp_overlay_hud_take_messages(&messages)) {
         const RecompOverlayHudLayout layout = recomp_overlay_hud_compute_layout(
