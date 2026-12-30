@@ -28,6 +28,7 @@
 #include "jukebox.h"
 #include "jukebox_import.h"
 #include "jukebox_toast.h"
+#include "milestones.h"
 #include "mod_loader.h"
 #include "ko_replay.h"
 #include "big_xpr.h"
@@ -300,7 +301,9 @@ static void pcSettingChanged(unsigned setting, unsigned choice, void *)
     case RECOMP_PC_FPS: recomp_d3d_presenter_set_fps(recomp_pc_fps_value(choice)); break;
     case RECOMP_PC_FIGHT_HUD: if (!pcHudLocked) recomp_combo_hud_set_choice(choice); break;
     case RECOMP_PC_JUKEBOX_TOAST: recomp_jukebox_toast_set_enabled(choice == 1u); break;
-    case RECOMP_PC_REMEMBER_PICKS: recomp_select_memory_set_enabled(choice == 1u); break;
+    case RECOMP_PC_REMEMBER_PICKS:
+        recomp_select_memory_set_enabled(!scriptedInputOnly && choice == 1u);
+        break;
     case RECOMP_PC_KEYBOARD_PORT: recomp_input_host_set_keyboard_port(choice); break;
     case RECOMP_PC_FRAME_DATA:
         if (!pcHudLocked) recomp_combo_hud_set_frame_data(hudScopeEnabled(choice, onlineApplied));
@@ -478,7 +481,7 @@ static void installPcSettings(bool online)
     recomp_hold_feedback_set_enabled(hudScopeEnabled(choices[RECOMP_PC_HOLD_FEEDBACK], online));
     recomp_combo_hud_set_choice(choices[RECOMP_PC_FIGHT_HUD]);
     recomp_jukebox_toast_set_enabled(choices[RECOMP_PC_JUKEBOX_TOAST] == 1u);
-    recomp_select_memory_set_enabled(choices[RECOMP_PC_REMEMBER_PICKS] == 1u);
+    recomp_select_memory_set_enabled(!scriptedInputOnly && choices[RECOMP_PC_REMEMBER_PICKS] == 1u);
     recomp_sparring_dummy_set_online(online);
     recomp_sparring_dummy_set_enabled(choices[RECOMP_PC_SPARRING_DUMMY] == 1u);
     recomp_sparring_record_set_loop(choices[RECOMP_PC_DUMMY_PLAYBACK] == 1u);
@@ -763,8 +766,27 @@ static void applyOnlineSwitch()
         online ? "logged on to DOA ONLINE: online mode on" : "left DOA ONLINE: online mode off");
 }
 
+/* Ends a scripted run at its --stop-on-milestone; see milestones.h. */
+static void stopAtMilestone(const char *milestone)
+{
+    if (milestone != nullptr) recomp_stop(0, "milestone:%s", milestone);
+}
+
+/* --input-from-menu: START and A by turns open the main menu, past whatever
+   dialogs the saves bring up, and the input schedule counts its polls from
+   there. The pause rides in inputPulses, so a SyncTest rewind restores it. */
+static void openMenu(std::uint32_t frame)
+{
+    if (!inputPulses.paused) return;
+    if (recomp_game_progress() == RECOMP_GAME_PROGRESS_MENU) inputPulses.paused = false;
+    else if (frame % 64u == 0u) recomp_input_pulse_source_press_buttons(&inputPulses, RECOMP_INPUT_BUTTON_START);
+    else if (frame % 64u == 32u) recomp_input_pulse_source_press_analog(&inputPulses, RECOMP_INPUT_ANALOG_A);
+}
+
 static void onSwap(std::uint32_t frame)
 {
+    stopAtMilestone(recomp_milestones_frame(frame));
+    openMenu(frame);
     applyOnlineSwitch();
     recomp_ko_replay_frame(); // steers the replay before hit_voice listens to it
     if (recomp_hit_voice_wants_hints()) {
@@ -821,6 +843,7 @@ static void onFrameBoundary(std::uint32_t frame)
     const RecompSyncTestResult result = recomp_synctest_frame(frame);
     if (result == RECOMP_SYNCTEST_MISMATCH) recomp_stop(2, "synctest:mismatch");
     if (result == RECOMP_SYNCTEST_SKIP) recomp_stop(3, "synctest:skip");
+    if (result == RECOMP_SYNCTEST_MATCH) stopAtMilestone(recomp_milestones_synctest_match(frame));
     if (result == RECOMP_SYNCTEST_MATCH && !recomp_synctest_loop())
         recomp_stop(0, "synctest:match");
 }
@@ -891,6 +914,10 @@ int main(int argc, char **argv)
         if (argument == "--input-script-only") {
             scriptedInputOnly = true;
             inputPulses.base = nullptr;
+            continue;
+        }
+        if (argument == "--input-from-menu") {
+            inputPulses.paused = true;
             continue;
         }
         if (argument == "--story-finale") {
@@ -983,6 +1010,13 @@ int main(int argc, char **argv)
             }
             continue;
         }
+        if (argument == "--stop-on-milestone" && i + 1 < argc) {
+            if (!recomp_milestones_stop_on(argv[++i])) {
+                std::cerr << "recomp runner: unknown milestone or bad count: " << argv[i] << '\n';
+                return 64;
+            }
+            continue;
+        }
         if ((argument != "--xbe" && argument != "--disc-root" &&
              argument != "--expect-stop" && argument != "--milestone-log") || i + 1 >= argc) {
             std::cerr << "usage: recomp_program_runner --xbe <path> [--disc-root <path>]"
@@ -991,8 +1025,8 @@ int main(int argc, char **argv)
                 " [--input-buttons-pulse-at <poll> <decimal-mask>]"
                 " [--input-analog-pulse-at <poll> <button-index>]"
                 " [--input-analog-pulse-every <first-poll> <period> <last-poll> <button-index>]"
-                " [--input-script-only] [--story-finale] [--skip-intro] [--no-unlock-all]"
-                " [--precompile-shaders]\n";
+                " [--input-script-only] [--input-from-menu] [--story-finale] [--skip-intro] [--no-unlock-all]"
+                " [--precompile-shaders] [--stop-on-milestone <name>[:<count>]]\n";
             return 64;
         }
         const std::string value = argv[++i];
@@ -1104,7 +1138,8 @@ static void bootGuest()
     recomp_costume_inject_install();
     /* Christie plays once tools/import_christie.py has put her files in private/christie (installMods). */
     recomp_christie_set_enabled(true);
-    recomp_select_memory_install((privateFolder() + "/last-picks.json").c_str(), online);
+    /* Scripted isolated runs leave private/last-picks.json untouched while still reading launcher.json. */
+    recomp_select_memory_install(scriptedInputOnly ? nullptr : (privateFolder() + "/last-picks.json").c_str(), online);
     recomp_language_settings_install(recomp_disc_root_path, online);
     installHitVoices();
     recomp_ko_replay_install(online);
