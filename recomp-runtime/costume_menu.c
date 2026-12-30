@@ -227,11 +227,13 @@ static void loader_collect(void)
         loader.built[b] = NULL;
         SDL_UnlockMutex(loader.lock);
         if (index < 0) continue;
-        if (!a) {
-            menu.failed[index] = true;
+        /* pool_get may have built it here meanwhile. Either build is enough. */
+        const bool built = recomp_costume_cache_find(&menu.cache, menu.pack, doaxbv_disc(), index) != NULL;
+        menu.failed[index] = !a && !built;
+        if (built) {
+            recomp_costume_asset_free(a);
+        } else if (!a) {
             fprintf(stderr, "recomp costume inject: failed to load %s\n", suit_label(index));
-        } else if (recomp_costume_cache_find(&menu.cache, menu.pack, doaxbv_disc(), index)) {
-            recomp_costume_asset_free(a); /* built here meanwhile */
         } else {
             recomp_costume_cache_put(&menu.cache, menu.pack, doaxbv_disc(), index, a,
                 menu.worn, RECOMP_COSTUME_FIGHTERS);
@@ -277,11 +279,11 @@ static unsigned edited(unsigned team)
     return menu.editable < 0 ? team : (unsigned)menu.editable;
 }
 
-static void choose_bank(unsigned bank, int index)
+static void choose_bank(unsigned bank, int index, bool block)
 {
     const unsigned team = bank % RECOMP_COSTUME_TEAMS;
     const int g = bank_girl(bank);
-    RecompCostumeAsset *a = index >= 0 ? pool_get(bank, index, false) : NULL;
+    RecompCostumeAsset *a = index >= 0 ? pool_get(bank, index, block) : NULL;
     if (index < 0) loader_want(bank, -1);
     if (index >= 0 && !a) {
         if (!menu.failed[index]) return; /* still building: the poll asks again */
@@ -622,7 +624,7 @@ void recomp_costume_menu_poll(uint32_t present)
         if (at == present && edited(0) < RECOMP_COSTUME_TEAMS) {
             const unsigned b = active_bank(edited(0));
             scroll_bank(b, 1, now);
-            choose_bank(b, menu.pending[b]);
+            choose_bank(b, menu.pending[b], false);
         }
         c = *end == ',' ? end + 1 : end;
     }
@@ -680,7 +682,7 @@ void recomp_costume_menu_poll(uint32_t present)
     for (unsigned b = 0; b < RECOMP_COSTUME_FIGHTERS; ++b)
         if (!menu.picker_active[b % RECOMP_COSTUME_TEAMS] &&
             menu.pending[b] != menu.choice[b] && now - menu.pending_ms[b] >= 150u)
-            choose_bank(b, menu.pending[b]);
+            choose_bank(b, menu.pending[b], false);
     static bool shown;
     if (recomp_free_camera_active() && !menu.modifier_held) { shown = false; return; }
     const bool want_overlay = now < menu.overlay_until || menu.modifier_held;
@@ -723,7 +725,10 @@ static void set_choice(unsigned team, int girl, int index)
     menu.selected[team][girl] = teams.choice[team][girl] = index;
     for (unsigned f = team; f < RECOMP_COSTUME_FIGHTERS; f += RECOMP_COSTUME_TEAMS) {
         if (teams.bank_girl[f] != girl) continue;
-        if (changed || index == RECOMP_COSTUME_UNSET) loader_want(f, -1);
+        if (changed || index == RECOMP_COSTUME_UNSET) {
+            loader_want(f, -1);
+            menu.pending[f] = menu.choice[f]; /* over a shortcut's pick still building */
+        }
         if (index != RECOMP_COSTUME_UNSET) continue;
         teams.bank_girl[f] = -1;
         menu.worn[f] = NULL;
@@ -810,11 +815,15 @@ RecompCostumeAsset *recomp_costume_menu_fighter_asset(unsigned f, unsigned slot,
             suit_label(teams.choice[team][girl]));
     }
     const bool fighting = recomp_game_in_fight();
+    /* A fight does not open on a stand-in: its first draw builds here, a
+       shortcut's pick that is still loading included. */
+    const bool opening = fighting && !menu.fighting[f];
+    if (opening && girl >= 0 && !menu.picker_active[team] && menu.pending[f] != menu.choice[f])
+        choose_bank(f, menu.pending[f], true);
     const int want = girl >= 0 ? teams.choice[team][girl] : RECOMP_COSTUME_UNSET;
     if (want != RECOMP_COSTUME_UNSET && menu.choice[f] != want) {
-        /* A fight does not open on a stand-in: its first draw builds here.
-           Otherwise the fighter keeps her suit until the new one is built. */
-        RecompCostumeAsset *a = want >= 0 ? pool_get(f, want, fighting && !menu.fighting[f]) : NULL;
+        /* Outside that draw the fighter keeps her suit until the new one is built. */
+        RecompCostumeAsset *a = want >= 0 ? pool_get(f, want, opening) : NULL;
         if (want < 0 || a) {
             menu.worn[f] = a;
             menu.choice[f] = menu.pending[f] = want;

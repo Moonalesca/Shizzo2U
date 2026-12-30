@@ -47,6 +47,7 @@ static bool free_camera_on, in_fight;
 /* The stub cache: every suit starts built, so only section 6 uses the loader. */
 static bool cached[STUB_SUITS] = {true, true, true, true, true, true};
 static int sync_builds;
+static bool sync_broken;
 /* The loader thread's side: builds wait while `gate` is set. */
 static SDL_AtomicInt gate, entered, broken, builds[STUB_SUITS];
 
@@ -131,8 +132,12 @@ RecompCostumeAsset *recomp_costume_cache_get(RecompCostumeCache *cache,
     RecompSuitPack *pack, RecompSuitDisc *disc, int index, bool *failed,
     RecompCostumeAsset *const *worn, unsigned worn_count)
 {
-    (void)cache; (void)pack; (void)disc; (void)failed; (void)worn; (void)worn_count;
+    (void)cache; (void)pack; (void)disc; (void)worn; (void)worn_count;
     ++sync_builds;
+    if (sync_broken) {
+        failed[index] = true;
+        return NULL;
+    }
     cached[index] = true;
     return &stub_assets[index];
 }
@@ -465,6 +470,50 @@ int main(void)
     CHECK(P1_DRAW() == &stub_assets[4] && !recomp_costume_menu_select(0u, 3, 0));
     recomp_costume_menu_get_suits(0u, suits);
     CHECK(suits[3] == 42);
+    /* A fight that starts while the L3 menu's pick is building opens in that pick. */
+    cached[5] = false;
+    SDL_SetAtomicInt(&broken, 5);
+    SDL_SetAtomicInt(&gate, 1);
+    SDL_SetAtomicInt(&entered, 0);
+    recomp_costume_inject_browse(0u, 1);
+    SDL_Delay(170u);
+    recomp_costume_menu_poll(present++);
+    WAIT(SDL_GetAtomicInt(&entered) == 5 + 1);
+    CHECK(P1_DRAW() == &stub_assets[4] && recomp_costume_inject_pending(0u));
+    in_fight = true;
+    CHECK(P1_DRAW() == &stub_assets[5] && sync_builds == 2 && !recomp_costume_inject_pending(0u));
+    /* The background build of the same suit failing later does not take it back. */
+    SDL_SetAtomicInt(&gate, 0);
+    for (int i = 0; i < 100; ++i) {
+        SDL_Delay(1u);
+        CHECK(P1_DRAW() == &stub_assets[5] && !recomp_costume_menu_failed(5));
+    }
+    /* Nor does the fight's own failed build outlast a background one that worked. */
+    in_fight = false;
+    CHECK(P1_DRAW() == &stub_assets[5]);
+    cached[1] = false;
+    SDL_SetAtomicInt(&broken, -1);
+    SDL_SetAtomicInt(&gate, 1);
+    SDL_SetAtomicInt(&entered, 0);
+    CHECK(recomp_costume_menu_select(0u, 3, 1));
+    CHECK(P1_DRAW() == &stub_assets[5]);
+    WAIT(SDL_GetAtomicInt(&entered) == 1 + 1);
+    in_fight = sync_broken = true;
+    CHECK(P1_DRAW() == &stub_assets[5] && recomp_costume_menu_failed(1));
+    in_fight = sync_broken = false;
+    SDL_SetAtomicInt(&gate, 0);
+    WAIT((recomp_costume_menu_poll(present++), !recomp_costume_menu_failed(1)));
+    CHECK(recomp_costume_menu_select(0u, 3, 1) && P1_DRAW() == &stub_assets[1]);
+    /* A new selection drops a shortcut's pick that is still building. */
+    cached[4] = false;
+    SDL_SetAtomicInt(&gate, 1);
+    recomp_costume_inject_browse(0u, 1);
+    SDL_Delay(170u);
+    recomp_costume_menu_poll(present++);
+    CHECK(recomp_costume_inject_pending(0u) && recomp_costume_menu_select(0u, 3, 5));
+    CHECK(!recomp_costume_inject_pending(0u));
+    SDL_SetAtomicInt(&gate, 0);
+    CHECK(P1_DRAW() == &stub_assets[5]);
 #undef P1_DRAW
 
     remove(fav_path);

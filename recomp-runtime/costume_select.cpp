@@ -708,6 +708,8 @@ bool input(unsigned slot, uint8_t character, uint32_t pad, const PadButtons &but
         if (refreshed) pressed &= ~(accept | y);
         if (pressed) p.notice = nullptr;
         if (pressed & back) {
+            // The suit to go back to failed to build after all: keep the one worn.
+            if (recomp_costume_menu_failed(p.beforeBrowseSuit)) p.beforeBrowseSuit = p.suitIndex;
             if (p.previewingCostume || p.beforeBrowseSuit != p.suitIndex) {
                 if (!restoreBaseCostume(p)) {
                     p.notice = "Could not restore previous costume";

@@ -1698,8 +1698,10 @@ bool test_browser_filters()
     const int picked = chosen[1];
     brokenLater = failIndex = picked;
     stepList(0);
+    const int fallback = chosen[1];
+    check(picked >= 0 && fallback >= 0 && fallback != picked, "a suit that fails after being picked steps on");
+    check(!stepList(0x200).suits[1].browsing && chosen[1] == fallback, "and Back closes the browser on the fallback");
     brokenLater = failIndex = -1;
-    check(picked >= 0 && chosen[1] >= 0 && chosen[1] != picked, "a suit that fails after being picked steps on");
 
     nextPickSlot = 0xffffffffu;
     hasDisc = false;
