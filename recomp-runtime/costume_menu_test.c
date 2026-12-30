@@ -461,6 +461,62 @@ int main(void)
     recomp_costume_menu_poll(present++);
     CHECK(!recomp_costume_inject_pending(0u) && !recomp_costume_inject_pending(1u));
     recomp_input_keyboard_reset();
+
+    /* Online L3 stick click: works on Character Select, auto-closes and stays
+       disabled for fighters during online fights (never swallowing buttons),
+       still opens for online spectators and offline fights. */
+    SDL_JoystickID online_pad_id = 0;
+    SDL_Joystick *online_pad = attach_pad("Online Pad", 0x045e, 0x028e, &online_pad_id);
+    CHECK(online_pad != NULL);
+    CHECK(recomp_input_host_sample(0u, &pad) && recomp_input_host_pad_connected(0u));
+    recomp_costume_menu_set_editable(0);
+    in_fight = false;
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_SOUTH, true);
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
+    CHECK(recomp_input_host_sample(0u, &pad) && recomp_costume_inject_menu_open());
+    CHECK(pad.analog_buttons[RECOMP_INPUT_ANALOG_A] == 0u);
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, false);
+    CHECK(recomp_input_host_sample(0u, &pad) && recomp_costume_inject_menu_open());
+    recomp_costume_menu_poll(present++);
+    /* Entering an online fight auto-closes the open menu and restores gameplay buttons. */
+    in_fight = true;
+    CHECK(!recomp_costume_inject_menu_open());
+    CHECK(recomp_input_host_sample(0u, &pad));
+    CHECK(pad.analog_buttons[RECOMP_INPUT_ANALOG_A] == 0xffu);
+    recomp_costume_menu_poll(present++);
+    /* Clicking L3 during an online fight must not open the menu or eat gameplay input. */
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
+    CHECK(recomp_input_host_sample(0u, &pad) && !recomp_costume_inject_menu_open());
+    CHECK(pad.analog_buttons[RECOMP_INPUT_ANALOG_A] == 0xffu);
+    /* Holding L3 across fight end must not spuriously trigger back in menus. */
+    in_fight = false;
+    CHECK(recomp_input_host_sample(0u, &pad) && !recomp_costume_inject_menu_open());
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, false);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    /* Spectators during an online fight can still open the read-only L3 overlay. */
+    recomp_costume_menu_set_editable(RECOMP_COSTUME_TEAMS);
+    in_fight = true;
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
+    CHECK(recomp_input_host_sample(0u, &pad) && recomp_costume_inject_menu_open());
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, false);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    /* Becoming an active fighter mid-fight closes the menu immediately. */
+    recomp_costume_menu_set_editable(1);
+    CHECK(!recomp_costume_inject_menu_open());
+    /* Offline fights keep L3 enabled. */
+    recomp_costume_menu_set_editable(-1);
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
+    CHECK(recomp_input_host_sample(0u, &pad) && recomp_costume_inject_menu_open());
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, false);
+    CHECK(recomp_input_host_sample(0u, &pad));
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, true);
+    CHECK(recomp_input_host_sample(0u, &pad) && !recomp_costume_inject_menu_open());
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_LEFT_STICK, false);
+    SDL_SetJoystickVirtualButton(online_pad, SDL_GAMEPAD_BUTTON_SOUTH, false);
+    SDL_CloseJoystick(online_pad);
+    CHECK(SDL_DetachVirtualJoystick(online_pad_id));
+    CHECK(recomp_input_host_sample(0u, &pad) && !recomp_input_host_pad_connected(0u));
+    in_fight = false;
     recomp_costume_menu_set_editable(-1);
 
     /* 6. Suits not built yet load in the background. */

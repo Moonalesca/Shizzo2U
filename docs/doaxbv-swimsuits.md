@@ -177,9 +177,12 @@ sessions.
 
 ### Online
 
-On DOA ONLINE, **L3** opens the same menu on Character Select and in the fight,
-and **LB / LT**, **RB / RT** or **1** dress your own fighter, whichever side you
-are on. She keeps the suit for the next fights until you leave DOA ONLINE.
+On DOA ONLINE, **L3** opens the same menu on Character Select, and **LB / LT**,
+**RB / RT** or **1** dress your own fighter, whichever side you are on. For the
+active fighters, **L3** is disabled during online fights (and closes
+automatically when a fight starts) so an accidental stick click cannot interrupt
+a match; spectators can still open it read-only. She keeps the suit for the next
+fights until you leave DOA ONLINE.
 
 Everyone in the room who has a DOAXBV disc set sees it, spectators too: the
 games tell each other which suit is worn, never its files, and each draws it

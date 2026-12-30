@@ -541,6 +541,18 @@ static int held_steps(Hold *h, bool down, uint64_t now)
     return held > 3500u ? 10 : held > 1500u ? 3 : 1;
 }
 
+/* Active fighters in an online match must not have an accidental L3 stick
+   click open the swimsuit menu and swallow gameplay inputs. */
+static bool online_player_fighting(void)
+{
+    return menu.editable >= 0 && menu.editable < RECOMP_COSTUME_TEAMS && recomp_game_in_fight();
+}
+
+static void close_pad_menus(void)
+{
+    for (unsigned port = 0; port < PADS; ++port) pad_state[port].open = false;
+}
+
 static bool pad_hook(uint32_t port, const RecompInputGamepad *g)
 {
     if (port >= PADS) return false;
@@ -562,8 +574,11 @@ static bool pad_hook(uint32_t port, const RecompInputGamepad *g)
     pad_state[port].y = g->analog_buttons[RECOMP_INPUT_ANALOG_Y] != 0u;
     pad_state[port].b = g->analog_buttons[RECOMP_INPUT_ANALOG_B] != 0u;
     const bool l3 = (g->buttons & 0x0040u) != 0;
-    if (l3 && !pad_state[port].l3 && (pad_state[port].open || !recomp_free_camera_active()))
+    if (online_player_fighting()) {
+        pad_state[port].open = false;
+    } else if (l3 && !pad_state[port].l3 && (pad_state[port].open || !recomp_free_camera_active())) {
         pad_state[port].open = !pad_state[port].open;
+    }
     pad_state[port].l3 = l3;
     pad_state[port].r3 = (g->buttons & 0x0080u) != 0;
     return pad_state[port].open;
@@ -650,6 +665,7 @@ bool recomp_costume_inject_enabled(void) { return recomp_costume_menu_enabled();
 
 bool recomp_costume_inject_menu_open(void)
 {
+    if (online_player_fighting()) return false;
     for (unsigned port = 0; port < PADS; ++port)
         if (pad_state[port].open) return true;
     return false;
@@ -728,6 +744,7 @@ void recomp_costume_menu_poll(uint32_t present)
 #undef KEY
     static Hold suit_hold[PADS][4], opacity_hold[PADS][2];
     static bool star_down[PADS][RECOMP_COSTUME_TEAMS], y_down[PADS];
+    if (online_player_fighting()) close_pad_menus();
     menu.modifier_held = false;
     for (unsigned port = 0; port < PADS; ++port) {
         const bool held = pad_state[port].open, both = held && pad_state[port].r3;
@@ -826,6 +843,7 @@ bool recomp_costume_menu_select(unsigned team, int girl, int index)
 void recomp_costume_menu_set_editable(int team)
 {
     menu.editable = team;
+    if (online_player_fighting()) close_pad_menus();
     memcpy(menu.pending, menu.choice, sizeof menu.pending); /* the fighter there may now be another player's */
 }
 
