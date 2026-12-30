@@ -1017,6 +1017,36 @@ class ImportAndCliTests(unittest.TestCase):
         optional_discs.queue_extras(self.root, doa3)
         self.assertFalse(optional_discs.doa3_costumes_failed(self.root, doa3.resolve()))
 
+    def test_extras_turned_off_leave_only_the_music(self):
+        doa3, doa4 = self.base / "doa3.iso", self.base / "doa4.iso"
+        make_doa3_iso(doa3)
+        make_doa4_iso(doa4)
+        (self.root / "tools").mkdir(parents=True, exist_ok=True)
+        for name in ("import_christie.py", "import_doa3_costumes.py", "import_doa4_costumes.py"):
+            (self.root / "tools" / name).write_text("# stub\n", encoding="utf-8")
+        (self.root / "private").mkdir(exist_ok=True)
+        settings = self.root / "private/launcher.json"
+
+        self.assertEqual(optional_discs.missing_assets(self.root, "doa3"), ["ost", "christie", "costumes"])
+        settings.write_text(json.dumps({"christie": False}), encoding="utf-8")
+        self.assertEqual(optional_discs.missing_assets(self.root, "doa3"), ["ost", "costumes"])
+        settings.write_text(json.dumps({"addedCostumes": False}), encoding="utf-8")
+        self.assertEqual(optional_discs.missing_assets(self.root, "doa3"), ["ost", "christie"])
+        optional_discs.queue_extras(self.root, doa3)
+
+        settings.write_text(json.dumps({"addedCostumes": False, "christie": False}), encoding="utf-8")
+        self.assertEqual(optional_discs.missing_assets(self.root, "doa3"), ["ost"])
+        self.assertEqual(optional_discs.missing_assets(self.root, "doa4"), ["ost", "voices"])
+        run = Mock(return_value=0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            optional_discs.import_queued_extras(self.root, run)  # queued before both were turned off
+            self.assertEqual(optional_discs.import_costumes(self.root, doa3, run=run), 1)
+            run.assert_not_called()
+            optional_discs.import_optional_assets(self.root, {"doa3": doa3}, run=run)
+        self.assertEqual([Path(call.args[0][1]).name for call in run.call_args_list], ["import_soundtrack.py"])
+        with self.assertRaisesRegex(ValueError, "Turn on Added Costumes or Christie"):
+            optional_discs.queue_extras(self.root, doa4)
+
     def test_queued_extras_survive_what_stops_them(self):
         doa3, doa4 = self.base / "doa3.iso", self.base / "doa4.iso"
         make_doa3_iso(doa3)

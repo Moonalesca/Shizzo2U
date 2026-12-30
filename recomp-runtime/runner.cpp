@@ -424,7 +424,10 @@ static std::string installMods(const std::string &discRoot)
         const std::string combined = digest + '\n' + hex;
         digest = doaxbv::sha256Hex(std::vector<std::uint8_t>(combined.begin(), combined.end()));
     }
-    recomp_christie_install((privateFolder() + "/christie").c_str());
+    /* The launchers' Christie: Off; she then plays as if never imported. */
+    const char *christie = std::getenv("RECOMP_CHRISTIE");
+    if (christie == nullptr || std::string(christie) != "0")
+        recomp_christie_install((privateFolder() + "/christie").c_str());
     /* Games pair only when these match, so a play log shows whether the base build or the mods differed at once. */
     std::fprintf(stderr, "recomp netplay: build %.16s (base %.16s, mods: %u %016llx)\n",
         digest.c_str(), recomp_netplay_build, recomp_mod_loader_count(),

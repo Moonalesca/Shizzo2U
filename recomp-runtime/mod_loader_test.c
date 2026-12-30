@@ -1042,6 +1042,47 @@ static void test_costume_bones(const char *root)
     recomp_mod_loader_shutdown();
 }
 
+static void set_added_costumes(const char *value)
+{
+#ifdef _WIN32
+    _putenv_s("RECOMP_ADDED_COSTUMES", value);
+#else
+    setenv("RECOMP_ADDED_COSTUMES", value, 1);
+#endif
+}
+
+/* Added Costumes: Off leaves out a costume importer's folder, but not its mod's
+   other files or a costume the player added by hand. */
+static void test_added_costumes_off(const char *root)
+{
+    char disc[512], mods[512], path[600];
+    snprintf(disc, sizeof disc, "%s/off-disc", root); make_dir(disc);
+    snprintf(mods, sizeof mods, "%s/off-mods", root); make_dir(mods);
+    static const char *const FOLDERS[] = {"doa3-disc", "doa3-disc/costumes", "doa3-disc/costumes/05", "doa3-disc/doa2",
+        "own", "own/costumes", "own/costumes/06"};
+    for (unsigned i = 0u; i < sizeof FOLDERS / sizeof FOLDERS[0]; ++i) {
+        snprintf(path, sizeof path, "%s/%s", mods, FOLDERS[i]); make_dir(path);
+    }
+    static const char *const FILES[] = {"doa3-disc/costumes/._doa3_manifest.json", "doa3-disc/costumes/05/00.cat",
+        "doa3-disc/doa2/movie.sfd", "own/costumes/06/00.cat"};
+    for (unsigned i = 0u; i < sizeof FILES / sizeof FILES[0]; ++i) {
+        snprintf(path, sizeof path, "%s/%s", mods, FILES[i]); write_file(path, "{}", 2u);
+    }
+    static const char *const VALUES[] = {"1", "0"};
+    uint64_t digests[2];
+    for (unsigned i = 0u; i < 2u; ++i) {
+        set_added_costumes(VALUES[i]);
+        CHECK(recomp_mod_loader_install(mods, disc));
+        CHECK((recomp_mod_replacement("costumes/05/00.cat") != NULL) == (i == 0u));
+        CHECK(recomp_mod_replacement("costumes/06/00.cat") != NULL);
+        CHECK(recomp_mod_replacement("doa2/movie.sfd") != NULL);
+        digests[i] = recomp_mod_loader_digest();
+    }
+    CHECK(digests[0] != 0u && digests[0] == digests[1]); /* both still meet online */
+    set_added_costumes("1");
+    recomp_mod_loader_shutdown();
+}
+
 int main(void)
 {
     char root[512];
@@ -1068,6 +1109,7 @@ int main(void)
     test_atomic_file(root);
     test_cache_recovery(root);
     test_costume_bones(root);
+    test_added_costumes_off(root);
     test_big_xpr_data(root);
     test_big_xpr_shared_header(root);
     if (failures == 0) printf("mod loader: ok\n");

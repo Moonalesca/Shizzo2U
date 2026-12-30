@@ -27,6 +27,7 @@ from optional_discs import (
     disc_partially_imported,
     discover_discs,
     ensure_numpy,
+    extras_on,
     import_optional_assets,
     mark_skipped_discs,
     plan_optional_discs,
@@ -1243,9 +1244,10 @@ def main():
                 enable_voices=not args.update or args.doa4 is not None,
             )
         update_soundtrack()
-        update_booster_costumes()
-        update_doa1u_costumes()
-        update_costume_packs()
+        if extras_on(ROOT, "addedCostumes"):
+            update_booster_costumes()
+            update_doa1u_costumes()
+            update_costume_packs()
     if args.iso is not None:
         print("Build complete. " + ("Run DOA2U.exe to play." if sys.platform == "win32"
                                     else "Run ./launcher.sh to play."))

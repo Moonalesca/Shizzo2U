@@ -306,6 +306,32 @@
       {"value": true, "label": "Random"}
     ]
   },
+  "addedCostumes": {
+    "page": "Gameplay",
+    "label": "Added Costumes",
+    "description": "Off hides costumes imported from other DOA games and stops importing more; your own mods stay",
+    "type": "bool",
+    "default": true,
+    "platforms": ["windows", "macos", "linux"],
+    "doa1u": false,
+    "choices": [
+      {"value": false, "label": "Off"},
+      {"value": true, "label": "On"}
+    ]
+  },
+  "christie": {
+    "page": "Gameplay",
+    "label": "Christie",
+    "description": "Off takes Christie off the roster, gives Random its slot back and stops importing her",
+    "type": "bool",
+    "default": true,
+    "platforms": ["windows", "macos", "linux"],
+    "doa1u": false,
+    "choices": [
+      {"value": false, "label": "Off"},
+      {"value": true, "label": "On"}
+    ]
+  },
   "dedicationCard": {
     "page": "Gameplay",
     "label": "Dedication Card",

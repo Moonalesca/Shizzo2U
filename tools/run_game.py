@@ -269,6 +269,9 @@ def settings_env(env, cli, saved, swimsuits=None):
         env["RECOMP_D3D_FPS"] = str(options["fps"])
     if "resolution" in options:
         env["RECOMP_D3D_SCALE"] = str(options["resolution"] / 480)
+    for name, setting in (("RECOMP_ADDED_COSTUMES", "addedCostumes"), ("RECOMP_CHRISTIE", "christie")):
+        if saved and not optional_discs.extras_on(ROOT, setting):
+            env[name] = "0"
     use_swimsuits = swimsuits if swimsuits is not None else (saved and swimsuits_enabled())
     if swimsuits is False or (saved and not use_swimsuits):
         for key in ("RECOMP_DOAXBV_DISC", "RECOMP_COSTUME_PACK", "RECOMP_COSTUME_START_FAVORITE"):

@@ -247,7 +247,7 @@ func expectedSchemaChoices(_ key: String) -> [(SchemaValue, [String: SchemaValue
     case "menuCategories", "unlockAll", "dedicationCard":
         return [(.bool(true), [:]), (.bool(false), [:])]
     case "smaa", "ambientOcclusion", "uiUpscale", "vrr", "surround", "skipIntro",
-         "randomCpuCostumes", "classicStageSelect", "freeCamera", "swimsuits",
+         "randomCpuCostumes", "addedCostumes", "christie", "classicStageSelect", "freeCamera", "swimsuits",
          "swimsuit_start_favorite", "checkUpdates":
         return [(.bool(false), [:]), (.bool(true), [:])]
     default: return nil
@@ -491,6 +491,10 @@ final class LauncherView: NSView {
                             ["Off", "On"], boolSetting("swimsuit_start_favorite", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
     let cpuCostumes = Row("CPU Costumes", "Random dresses CPU opponents in any unlocked costume; offline only", ["Default", "Random"],
                           boolSetting("randomCpuCostumes", false) ? 1 : 0, defaultIndex: 0)
+    let addedCostumes = Row("Added Costumes", "Off hides costumes imported from other DOA games and stops importing more; your own mods stay",
+                            ["Off", "On"], boolSetting("addedCostumes", true) ? 1 : 0, defaultIndex: 1, isToggle: true)
+    let christie = Row("Christie", "Off takes Christie off the roster, gives Random its slot back and stops importing her",
+                       ["Off", "On"], boolSetting("christie", true) ? 1 : 0, defaultIndex: 1, isToggle: true)
     let dedication = Row("Dedication Card", "Tomonobu Itagaki memorial card before the Story Mode credits", ["Show", "Hide"],
                          boolSetting("dedicationCard", true) ? 0 : 1, defaultIndex: 0)
     let stageSelect = Row("Stage Select", "Wide Hero shows a large live preview and every stage; Original keeps the game's strip", ["Wide Hero", "Original"],
@@ -511,7 +515,7 @@ final class LauncherView: NSView {
         Page(name: "Audio", info: "Surround output, DOA4 hit voice volume and online chat",
              rows: [surround, hitVoices, voiceChat, textChat], hasDefaults: true),
         Page(name: "Gameplay", info: gameplayHint,
-             rows: [intro, mainMenu, unlock, cpuCostumes, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort, keyBindingsRow], hasDefaults: true),
+             rows: [intro, mainMenu, unlock, cpuCostumes, addedCostumes, christie, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort, keyBindingsRow], hasDefaults: true),
         Page(name: "Jukebox", info: jukeboxStatus(),
              rows: [musicFolder], hasDefaults: false),
         Page(name: "Updates", info: updaterAvailable ? "Checks GitHub for a newer release and installs it"
@@ -620,6 +624,7 @@ final class LauncherView: NSView {
             "uiUpscale": uiUpscale, "vrr": vrr, "surround": surround, "hitVoiceVolume": hitVoices,
             "voiceChat": voiceChat, "textChat": textChat,
             "skipIntro": intro, "menuCategories": mainMenu, "unlockAll": unlock, "randomCpuCostumes": cpuCostumes,
+            "addedCostumes": addedCostumes, "christie": christie,
             "dedicationCard": dedication, "classicStageSelect": stageSelect, "freeCamera": freeCamera,
             "swimsuits": swimsuits, "swimsuit_start_favorite": startFavorite, "textureDump": textureDump,
             "keyboardPort": keyboardPort, "checkUpdates": checkAtStart,
@@ -641,7 +646,7 @@ final class LauncherView: NSView {
         !(doa1uSelected && m == LauncherView.jukeboxPage)
     }
     // Settings only DOA2U honours (runner.cpp) stay hidden while DOA1U is selected.
-    lazy var doa2uOnlyRows: [Row] = [hitVoices, intro, mainMenu, unlock, cpuCostumes, dedication,
+    lazy var doa2uOnlyRows: [Row] = [hitVoices, intro, mainMenu, unlock, cpuCostumes, addedCostumes, christie, dedication,
                                      stageSelect, freeCamera, swimsuits, startFavorite, textureDump, importDiscRow]
     func isRowVisible(_ r: Row) -> Bool {
         !doa1uSelected || !doa2uOnlyRows.contains { $0 === r }
@@ -719,6 +724,8 @@ final class LauncherView: NSView {
             "unlockAll": unlock.index == 0,
             "freeCamera": freeCamera.index == 1,
             "randomCpuCostumes": cpuCostumes.index == 1,
+            "addedCostumes": addedCostumes.index == 1,
+            "christie": christie.index == 1,
             "swimsuits": swimsuits.index == 1,
             "swimsuit_start_favorite": startFavorite.index == 1,
             "dedicationCard": dedication.index == 0,
@@ -1029,6 +1036,7 @@ final class LauncherView: NSView {
         guard buildProcess == nil, !planningOptional, !supportRunning else { return }
         if installing { notice = "Wait for the update to finish"; return }
         if gameSource.isEmpty { notice = "Choose your Disc 2 ISO first"; return }
+        saveSettings() // the plan and the build read Added Costumes and Christie
         let disc = gameSource
         optionalPlanToken += 1
         let token = optionalPlanToken
@@ -1149,6 +1157,7 @@ final class LauncherView: NSView {
     }
 
     func startTask(_ executable: String, _ args: [String], kind: TaskKind) {
+        saveSettings()
         let logURL = kind == .discImport ? root.appendingPathComponent("private/import.log") : buildLogURL
         let manager = FileManager.default
         try? manager.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)

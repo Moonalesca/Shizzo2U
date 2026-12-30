@@ -267,7 +267,10 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
   In Tag she has the generic tag throw, plus DOA3's special tag throws
   (66F+P+K) and intro/win poses with Helena. She has no special tag throw with
   anyone else. Her life-bar face is made from her Character Select icon.
-  Delete `private/christie` to remove her.
+  Set **Christie** to **Off** on the launcher's **Gameplay** page to play
+  without her: Random returns to its slot, and builds and disc imports skip
+  her. Her files stay, so **On** brings her back; delete `private/christie` to
+  remove them.
 - **Stage Select additions and alternate variants.**
   - **Wide Hero layout:** One wide card shows the highlighted stage live, with
     its neighbours at the edges and every stage in a filmstrip below. Offline,
@@ -572,8 +575,8 @@ saved `private/launcher.json` settings.
   (Resolution, Display Mode, Aspect Ratio, Frame Rate, MSAA, SMAA, Sharpening,
   Ambient Occlusion, Lighting, UI Upscaling, VRR), **Audio** (Output, Hit Voices,
   Voice Chat, Text Chat), **Gameplay**
-  (Intro Movies, Main Menu, Unlocks, CPU Costumes, Dedication Card, Stage Select,
-  Free Camera, Swimsuits, Start In Favorite, Texture Dump, Keyboard Player,
+  (Intro Movies, Main Menu, Unlocks, CPU Costumes, Added Costumes, Christie,
+  Dedication Card, Stage Select, Free Camera, Swimsuits, Start In Favorite, Texture Dump, Keyboard Player,
   Key Bindings), **Jukebox** (Music Folder), and **Updates** (Release Check,
   Check at Startup, Backup Account, Restore Account, Create Bug Report).
 - **Create Bug Report** writes `private/bug-reports/doa2u-bug-report-<time>.zip`
@@ -720,6 +723,20 @@ The DOA3 import adds 31 costumes (29 from the USA disc) that DOA2U, its
 Booster Pack costumes and DOA4 do not have. Hayate's are on Ein. Bass's blue
 one is too large to import. Add `--include-duplicates` for Kasumi's DOA3
 versions of outfits DOA2U already has.
+
+To play without them, set **Added Costumes** to **Off** on the launcher's
+**Gameplay** page. The game then leaves out every costume these imports made,
+and builds and disc imports skip costumes and the packs below but still import
+music and hit voices. Your own costume mods stay, and DOAXBV swimsuits have
+their own **Swimsuits** switch. Nothing is deleted. After you turn it back **On**,
+the next start imports missing costumes from your saved DOA3 and DOA4 discs. If
+you built the game while it was **Off**, build it again (choose **Disc 2 ISO**)
+for the ones from Disc 2 and the packs.
+
+Neither this switch nor **Christie** splits players online. With **Added
+Costumes** off you see a stock costume where the other player wears an imported
+one, and they still see their own. With **Christie** off, nobody can pick her in
+a match with you, and you cannot watch a fight she is in.
 
 Setup also downloads two DOA3 mod costume packs from their authors (about
 220 MB): 73 costumes by Gultigargar in `mods/doa3-gultigargar` and 26 by usagiZ

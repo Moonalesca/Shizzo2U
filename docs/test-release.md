@@ -64,6 +64,10 @@ image or folder on Launcher.exe. Each comes from your own copy:
 - DOA2: Hardcore (PS2, USA) and Dead or Alive (PlayStation, USA; choose the
   .cue): extra costumes.
 
+To keep only the music and hit voices, set GAMEPLAY > Added Costumes and
+GAMEPLAY > Christie to Off in the launcher. With Christie off, Random returns
+to its slot on Character Select.
+
 In DOA2 Ultimate, BONUS > JUKEBOX on the main menu swaps in-game music, and
 MP3, WAV or FLAC files in the user_music folder join it.
 
