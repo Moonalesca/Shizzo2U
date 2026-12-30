@@ -79,12 +79,14 @@ bool waitForMenu(HWND window, bool open, unsigned ms)
 /* Opens the title-bar menu's own loop on the window's thread. A click needs the
    foreground, and the game's window procedure swallows the keyboard's command. */
 constexpr UINT kOpenMenu = WM_APP + 0x100u;
-WNDPROC game_proc;
+std::atomic<WNDPROC> game_proc{nullptr};
 
 LRESULT CALLBACK menuProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
 {
     if (message == kOpenMenu) return DefWindowProcW(window, WM_SYSCOMMAND, SC_KEYMENU, 0);
-    return CallWindowProcW(game_proc, window, message, wparam, lparam);
+    WNDPROC const prev = game_proc.load(std::memory_order_acquire);
+    return prev != nullptr ? CallWindowProcW(prev, window, message, wparam, lparam)
+                           : DefWindowProcW(window, message, wparam, lparam);
 }
 
 void testMenus(RecompD3dPresenter *presenter, HWND window, uint32_t &swap)
@@ -95,8 +97,19 @@ void testMenus(RecompD3dPresenter *presenter, HWND window, uint32_t &swap)
     if (menuOpen(window)) PostMessageW(window, WM_CANCELMODE, 0, 0);
     waitForMenu(window, false, 2000u);
 
-    game_proc = reinterpret_cast<WNDPROC>(
-        SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(menuProc)));
+    // Publish the original WNDPROC before installing menuProc so messages on the
+    // window thread never observe a null or racing previous procedure.
+    WNDPROC const original = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(window, GWLP_WNDPROC));
+    game_proc.store(original, std::memory_order_release);
+    SetLastError(0);
+    WNDPROC const replaced = original != nullptr
+        ? reinterpret_cast<WNDPROC>(
+            SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(menuProc)))
+        : nullptr;
+    expect("the menu test hook installs", replaced != nullptr);
+    if (replaced == nullptr) return;
+    if (replaced != original) game_proc.store(replaced, std::memory_order_release);
+
     PostMessageW(window, kOpenMenu, 0, 0);
     expect("the title-bar menu opens", waitForMenu(window, true, 3000u));
     /* Without the timer the first frames below wait for the menu, so it is
@@ -114,7 +127,11 @@ void testMenus(RecompD3dPresenter *presenter, HWND window, uint32_t &swap)
     closer.join();
     expect("frames keep going while the title-bar menu is open", shown == 20u && open);
     expect("the menu closes", waitForMenu(window, false, 2000u));
-    SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(game_proc));
+    SetLastError(0);
+    expect("the menu test hook restores",
+        SetWindowLongPtrW(window, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(replaced)) != 0);
+    // Barrier so any in-flight message on the window thread exits menuProc before returning.
+    SendMessageW(window, WM_NULL, 0, 0);
 }
 
 std::vector<std::string> shots(const std::filesystem::path &folder)
@@ -129,24 +146,48 @@ std::vector<std::string> shots(const std::filesystem::path &folder)
 
 void testScreenshots(RecompD3dPresenter *presenter, uint32_t &swap)
 {
-    const std::filesystem::path folder = std::filesystem::temp_directory_path() /
-        ("recomp-shots-" + std::to_string(GetCurrentProcessId()));
-    std::filesystem::create_directory(folder);
-    _putenv_s("RECOMP_SCREENSHOT_DIR", folder.string().c_str());
-    RecompOverlayMessages messages;
-    bool ok = !recomp_overlay_hud_take_messages(&messages);
-    // The second shot is taken while the first one's toast is on the window.
-    for (int shot = 0; shot < 2; ++shot) {
-        recomp_screenshot_request();
-        for (int i = 0; i < 3; ++i) ok &= frame(presenter, ++swap);
-        ok &= recomp_d3d_presenter_flush(presenter, true) == RECOMP_D3D_PRESENTER_OK;
-        ok &= recomp_overlay_hud_take_messages(&messages) &&
-            std::strcmp(messages.toast.text, "Screenshot saved") == 0;
+    std::error_code ec;
+    const std::filesystem::path temp_root = std::filesystem::temp_directory_path(ec);
+    std::filesystem::path folder;
+    bool created_folder = false;
+    if (!ec) {
+        const unsigned long pid = GetCurrentProcessId();
+        const unsigned long long stamp = GetTickCount64();
+        for (unsigned attempt = 0u; attempt < 64u; ++attempt) {
+            const std::filesystem::path candidate = temp_root /
+                (L"recomp-shots-" + std::to_wstring(pid) + L"-" + std::to_wstring(stamp) +
+                 L"-" + std::to_wstring(attempt));
+            ec.clear();
+            if (std::filesystem::create_directory(candidate, ec) && !ec) {
+                folder = candidate;
+                created_folder = true;
+                break;
+            }
+            if (ec) break;
+        }
     }
-    expect("a screenshot is followed by its toast", ok);
-    const auto files = shots(folder);
-    expect("no screenshot holds the toast", files.size() == 2u && !files[0].empty() && files[0] == files[1]);
-    std::filesystem::remove_all(folder);
+    expect("a fresh screenshot directory is created", created_folder);
+    if (!created_folder) return;
+
+    const bool env_ok = _wputenv_s(L"RECOMP_SCREENSHOT_DIR", folder.c_str()) == 0;
+    expect("RECOMP_SCREENSHOT_DIR is set", env_ok);
+    if (env_ok) {
+        RecompOverlayMessages messages;
+        bool ok = !recomp_overlay_hud_take_messages(&messages);
+        // The second shot is taken while the first one's toast is on the window.
+        for (int shot = 0; shot < 2; ++shot) {
+            recomp_screenshot_request();
+            for (int i = 0; i < 3; ++i) ok &= frame(presenter, ++swap);
+            ok &= recomp_d3d_presenter_flush(presenter, true) == RECOMP_D3D_PRESENTER_OK;
+            ok &= recomp_overlay_hud_take_messages(&messages) &&
+                std::strcmp(messages.toast.text, "Screenshot saved") == 0;
+        }
+        expect("a screenshot is followed by its toast", ok);
+        const auto files = shots(folder);
+        expect("no screenshot holds the toast", files.size() == 2u && !files[0].empty() && files[0] == files[1]);
+        _wputenv_s(L"RECOMP_SCREENSHOT_DIR", L"");
+    }
+    std::filesystem::remove_all(folder, ec);
 }
 
 } // namespace

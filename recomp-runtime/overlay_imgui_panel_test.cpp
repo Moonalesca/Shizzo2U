@@ -413,9 +413,9 @@ int main()
     expect("a toast is overlay content", recomp_overlay_imgui_has_content(&empty_text));
     const int toast_vertices = drawnVertices(empty_text);
     expect("the toast draws in photo mode", toast_vertices > 0);
-    recomp_overlay_hud_publish_notice("WAITING FOR OPPONENT", "ENDING THE SESSION IN 14 S");
+    recomp_overlay_hud_publish_notice_at("WAITING FOR OPPONENT", "ENDING THE SESSION IN 14 S", 0.0);
     expect("the netplay notice draws", drawnVertices(empty_text) > toast_vertices);
-    recomp_overlay_hud_publish_notice(nullptr, nullptr);
+    recomp_overlay_hud_publish_notice_at(nullptr, nullptr, 0.0);
     recomp_overlay_hud_show_toast_at("", -1e9); /* over long ago */
     recomp_overlay_hud_set_hidden(false);
 

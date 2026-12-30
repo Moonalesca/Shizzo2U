@@ -320,9 +320,17 @@ VOID CALLBACK drawDuringModalLoop(HWND, UINT, UINT_PTR, DWORD)
     if (in_run_packet || timer_thread == nullptr || timer_backend == nullptr) return;
     fail(*timer_thread, catchHostError("in modal loop", [] {
         // At most one queue's worth, so the modal loop still gets the player's input.
-        for (unsigned packets = 0u;
-            packets < kPacketCount && runPacket(*timer_thread, timer_backend, timer_querying);
+        unsigned packets = 0u;
+        for (; packets < kPacketCount && runPacket(*timer_thread, timer_backend, timer_querying);
             ++packets) {
+        }
+        // Keep polling pending visibility queries on idle timer ticks while the modal loop runs.
+        if (packets == 0u && timer_querying) {
+            struct Guard {
+                Guard() { in_run_packet = true; }
+                ~Guard() { in_run_packet = false; }
+            } guard;
+            timer_querying = resolveVisibility(*timer_thread, timer_backend);
         }
         return RECOMP_D3D_PRESENTER_OK;
     }));
