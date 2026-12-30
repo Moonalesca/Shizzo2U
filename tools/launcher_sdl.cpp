@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -42,7 +43,7 @@ constexpr float kHeaderY = kTopH + 14, kListTopY = kTopH + 62;
 constexpr float kGameHeroH = 196, kGameListTopY = kTopH + 14 + kGameHeroH + 16;
 constexpr float kFooterY = kHeight - 52, kFooterH = 52;
 constexpr float kTaskBarH = 30, kTaskBarY = kFooterY - kTaskBarH - 8;
-constexpr float kRowH = 32, kRowGap = 2, kGameRowH = 42, kSectionH = 18, kSectionGap = 6;
+constexpr float kRowH = 32, kRowGap = 2, kGameRowH = 42, kSectionH = 22, kSectionGap = 8;
 constexpr const char *kDiscordUrl = "https://discord.gg/56TGGxZnE3";
 
 const int kHeights[] = {480, 720, 1080, 1440, 2160};
@@ -83,7 +84,7 @@ enum Item {
 };
 // One row per Item, in Item order: label, option count, toggle flag, optional section heading, and description.
 struct Row { const char *label; int count; bool is_toggle; const char *section; const char *info; };
-const Row kRows[] = {
+Row kRows[] = {
     {"Resolution", static_cast<int>(std::size(kHeights)), false, "Display", "Sets the render height; width follows the chosen aspect ratio"},
     {"Display Mode", static_cast<int>(std::size(kDisplayModes)), false, nullptr, "Windowed, borderless fullscreen over the monitor, or exclusive fullscreen"},
     {"MSAA", static_cast<int>(std::size(kSamples)), false, "Image Quality", "Smooths polygon edges; falls back to the GPU's highest supported sample count"},
@@ -121,11 +122,24 @@ const Row kRows[] = {
 };
 static_assert(std::size(kRows) == ITEM_COUNT, "kRows needs one row per Item");
 
+// The rows' keys in tools/launcher_settings_schema.json, and the choice labels it supplies.
+const std::pair<Item, const char *> kSchemaKeys[] = {
+    {GAME, "game"}, {CHOOSE_ISO, "game_source"}, {RESOLUTION, "height"}, {DISPLAY_MODE, "displayMode"}, {WIDESCREEN, "screen"}, {FPS, "fps"},
+    {MSAA, "msaa"}, {SMAA, "smaa"}, {SHARPEN, "sharpen"}, {AO, "ambientOcclusion"}, {LIGHTING, "lighting"},
+    {UI_UPSCALE, "uiUpscale"}, {VRR, "vrr"}, {SURROUND, "surround"}, {HIT_VOICES, "hitVoiceVolume"},
+    {VOICE_CHAT, "voiceChat"}, {TEXT_CHAT, "textChat"},
+    {SKIP_INTRO, "skipIntro"}, {MAIN_MENU, "menuCategories"}, {UNLOCKS, "unlockAll"},
+    {CPU_COSTUMES, "randomCpuCostumes"}, {DEDICATION, "dedicationCard"}, {STAGE_SELECT, "classicStageSelect"},
+    {FREE_CAMERA, "freeCamera"}, {SWIMSUITS, "swimsuits"}, {START_FAVORITE, "swimsuit_start_favorite"},
+    {TEXTURE_DUMP, "textureDump"}, {KEYBOARD_PORT, "keyboardPort"}, {CHECK_UPDATES, "checkUpdates"},
+};
+std::vector<std::string> g_choice_labels[ITEM_COUNT];
+
 struct Page { const char *name, *info; bool has_defaults; std::vector<int> rows; };
 const Page kPages[] = {
     {"Game", "Starts the game, builds it from your Disc 2 ISO, or imports optional DOA discs", false, {PLAY, GAME, CHOOSE_ISO, IMPORT_DISC}},
-    {"Video", "Display, frame rate, anti-aliasing, post-processing, aspect ratio, and variable refresh rate", true,
-        {RESOLUTION, DISPLAY_MODE, VRR, WIDESCREEN, FPS, MSAA, SMAA, SHARPEN, AO, LIGHTING, UI_UPSCALE}},
+    {"Video", "Display, frame rate, anti-aliasing, post-processing, and aspect ratio settings", true,
+        {RESOLUTION, DISPLAY_MODE, WIDESCREEN, FPS, MSAA, SMAA, SHARPEN, AO, LIGHTING, UI_UPSCALE, VRR}},
     {"Audio", "Surround output, DOA4 hit voice volume and online chat", true,
         {SURROUND, HIT_VOICES, VOICE_CHAT, TEXT_CHAT}},
     {"Gameplay", kGameplayHint, true,
@@ -341,6 +355,47 @@ bool jsonString(const std::string &text, size_t &at)
     return false;
 }
 
+// The comma or closing bracket that ends the value at at, or text.size() when nothing does.
+size_t jsonValueEnd(const std::string &text, size_t at)
+{
+    int depth = 0;
+    bool quoted = false;
+    for (; at < text.size(); ++at) {
+        const char c = text[at];
+        if (quoted) {
+            if (c == '\\') ++at;
+            else if (c == '"') quoted = false;
+        } else if (c == '"') {
+            quoted = true;
+        } else if (c == '{' || c == '[') {
+            ++depth;
+        } else if (c == '}' || c == ']') {
+            if (depth == 0) return at; // the enclosing bracket
+            --depth;
+        } else if (c == ',' && depth == 0) {
+            return at;
+        }
+    }
+    return text.size();
+}
+
+// The array's raw elements; empty when raw is not an array.
+std::vector<std::string> jsonElements(const std::string &raw)
+{
+    std::vector<std::string> elements;
+    if (raw.empty() || raw.front() != '[') return elements;
+    for (size_t at = 1; at < raw.size(); ++at) {
+        at = raw.find_first_not_of(" \t\r\n", at);
+        if (at == std::string::npos || raw[at] == ']') break;
+        const size_t end = jsonValueEnd(raw, at);
+        if (end >= raw.size()) break;
+        elements.push_back(raw.substr(at, end - at));
+        if (raw[end] == ']') break;
+        at = end;
+    }
+    return elements;
+}
+
 // The object's top-level keys and raw values, in file order. Values are copied
 // verbatim, so nested objects and arrays survive; false means malformed.
 bool jsonEntries(const std::string &text, std::vector<std::pair<std::string, std::string>> &entries)
@@ -361,24 +416,7 @@ bool jsonEntries(const std::string &text, std::vector<std::pair<std::string, std
         at = text.find_first_not_of(" \t\r\n", ++at);
         if (at == std::string::npos) return false;
         const size_t value_start = at;
-        int depth = 0;
-        bool quoted = false;
-        for (; at < text.size(); ++at) {
-            const char c = text[at];
-            if (quoted) {
-                if (c == '\\') ++at;
-                else if (c == '"') quoted = false;
-            } else if (c == '"') {
-                quoted = true;
-            } else if (c == '{' || c == '[') {
-                ++depth;
-            } else if (c == '}' || c == ']') {
-                if (depth == 0) break; // the object's own brace
-                --depth;
-            } else if (c == ',' && depth == 0) {
-                break;
-            }
-        }
+        at = jsonValueEnd(text, at);
         if (at >= text.size()) return false;
         size_t value_end = at;
         while (value_end > value_start && std::string(" \t\r\n").find(text[value_end - 1]) != std::string::npos)
@@ -514,14 +552,34 @@ bool discMissingDoa1u(const std::string &root)
     return has_disc;
 }
 
-Settings loadSettings(const std::string &path)
+using SettingEntries = std::vector<std::pair<std::string, std::string>>;
+
+// The file is shared: the Windows launcher, the in-game PC SETTINGS page
+// and run_game.py read keys this launcher does not write, so keep every entry it does not own.
+bool readEntries(const std::string &path, SettingEntries &entries)
+{
+    std::ifstream existing(path, std::ios::binary);
+    if (existing.is_open()) {
+        const std::string text{std::istreambuf_iterator<char>(existing), std::istreambuf_iterator<char>()};
+        existing.close();
+        if (text.find_first_not_of(" \t\r\n") != std::string::npos && !jsonEntries(text, entries))
+            return false;
+    } else {
+        std::error_code error;
+        if (std::filesystem::exists(path, error) || error) return false;
+    }
+    return true;
+}
+
+Settings loadSettings(const std::string &path, SettingEntries *out_entries = nullptr, bool *out_readable = nullptr)
 {
     Settings settings;
-    std::ifstream file(path, std::ios::binary);
-    if (!file) return settings;
-    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
-    std::vector<std::pair<std::string, std::string>> entries;
-    if (!jsonEntries(text, entries)) return settings;
+    SettingEntries entries;
+    const bool readable = readEntries(path, entries);
+    if (out_readable != nullptr) *out_readable = readable;
+    if (!readable) return settings;
+    if (out_entries != nullptr) *out_entries = entries;
+    if (entries.empty()) return settings;
     settings.game = entryStr(entries, "game", "doa2u");
     if (settings.game != "doa1u") settings.game = "doa2u";
     settings.height = entryInt(entries, "height", 0);
@@ -565,25 +623,6 @@ int hitVoicesChoice(const Settings &settings)
         : settings.hit_voice_volume == "quiet" ? 1 : settings.hit_voice_volume == "loud" ? 3 : 2;
 }
 
-using SettingEntries = std::vector<std::pair<std::string, std::string>>;
-
-// The file is shared: the Windows launcher, the in-game PC SETTINGS page
-// and run_game.py read keys this launcher does not write, so keep every entry it does not own.
-bool readEntries(const std::string &path, SettingEntries &entries)
-{
-    std::ifstream existing(path, std::ios::binary);
-    if (existing.is_open()) {
-        const std::string text{std::istreambuf_iterator<char>(existing), std::istreambuf_iterator<char>()};
-        existing.close();
-        if (text.find_first_not_of(" \t\r\n") != std::string::npos && !jsonEntries(text, entries))
-            return false;
-    } else {
-        std::error_code error;
-        if (std::filesystem::exists(path, error) || error) return false;
-    }
-    return true;
-}
-
 void putEntry(SettingEntries &entries, const char *key, const std::string &value)
 {
     for (auto &entry : entries)
@@ -602,7 +641,8 @@ bool saveHitVoicesOff(const std::string &path)
     return writeEntries(path, entries);
 }
 
-bool saveSettings(const std::string &path, const Settings &settings)
+bool saveSettings(const std::string &path, const Settings &settings,
+                  bool write_voice_chat = true, bool write_text_chat = true)
 {
     SettingEntries entries;
     if (!readEntries(path, entries)) return false;
@@ -629,8 +669,13 @@ bool saveSettings(const std::string &path, const Settings &settings)
     // Off preserves the previously chosen volume (matching pc_settings_store.cpp).
     if (settings.hit_voices)
         put("hitVoiceVolume", std::string("\"") + settings.hit_voice_volume + "\"");
-    put("voiceChat", std::string("\"") + settings.voice_chat + "\"");
-    put("textChat", std::string("\"") + settings.text_chat + "\"");
+    // Keep newer in-game chat settings unless this launcher row was edited or missing on disk.
+    if (write_voice_chat || findEntry(entries, "voiceChat") == nullptr) {
+        put("voiceChat", std::string("\"") + settings.voice_chat + "\"");
+    }
+    if (write_text_chat || findEntry(entries, "textChat") == nullptr) {
+        put("textChat", std::string("\"") + settings.text_chat + "\"");
+    }
     put("freeCamera", settings.free_camera ? "true" : "false");
     put("swimsuits", settings.swimsuits ? "true" : "false");
     put("swimsuit_start_favorite", settings.start_favorite ? "true" : "false");
@@ -913,6 +958,8 @@ struct Launcher {
     bool waiting_optional_file = false;
     std::string voice_receipt_before_build;
     bool hit_voices_edited_during_task = false;
+    bool voice_chat_edited = false;
+    bool text_chat_edited = false;
     std::string optional_last_error;
     // Disc detection via tools/import_soundtrack.py --detect.
     SDL_Process *detect = nullptr;
@@ -1001,7 +1048,7 @@ struct Launcher {
     bool hasTaskBar() const { return hasTask() || installing; }
     bool canCancelTask() const { return build != nullptr || optional_plan != nullptr || detect != nullptr; }
     float listStartY() const { return menu == kGamePage ? kGameListTopY : kListTopY; }
-    float listBottom() const { return hasTaskBar() ? kTaskBarY - 6 : kFooterY - 4; }
+    float listBottom() const { return hasTaskBar() ? kTaskBarY - 6 : kFooterY - 8; }
     float currentRowH() const { return menu == kGamePage ? kGameRowH : kRowH; }
 
     int rowIndexOf(int item) const
@@ -1072,6 +1119,7 @@ struct Launcher {
 
     static std::string choiceText(int item, int value)
     {
+        if (value >= 0 && value < static_cast<int>(g_choice_labels[item].size())) return g_choice_labels[item][value];
         switch (item) {
         case RESOLUTION: return std::to_string(kHeights[value]) + "p";
         case DISPLAY_MODE: return kDisplayLabels[value];
@@ -1166,6 +1214,8 @@ struct Launcher {
     {
         choice[item] = value;
         if (item == HIT_VOICES && build != nullptr) hit_voices_edited_during_task = true;
+        if (item == VOICE_CHAT) voice_chat_edited = true;
+        if (item == TEXT_CHAT) text_chat_edited = true;
         if (item == GAME) refreshGameState();
     }
 
@@ -3125,8 +3175,11 @@ struct Launcher {
                 const bool on = choice[item] != 0;
                 const SDL_FRect track{rr.x + rr.w - 42 - 10, rr.y + (rr.h - 22) * 0.5f, 42, 22};
                 seg_rects[i] = {track};
-                drawTextIn({track.x - 46, rr.y, 38, rr.h}, on ? "On" : "Off", kMetaStyle, on ? kGold : kMuted, 255, AlignRight);
-                drawTextIn({rr.x + 12, rr.y, std::max(60.0f, track.x - 46 - 8 - (rr.x + 12)), rr.h}, row_def.label,
+                const std::string state = choiceText(item, choice[item]);
+                const float max_state_w = std::max(38.0f, track.x - 8 - (rr.x + 80));
+                const float state_w = std::min(max_state_w, std::max(38.0f, textWidth(state, kMetaStyle) + 4.0f));
+                drawTextIn({track.x - state_w - 8, rr.y, state_w, rr.h}, state, kMetaStyle, on ? kGold : kMuted, 255, AlignRight);
+                drawTextIn({rr.x + 12, rr.y, std::max(60.0f, track.x - state_w - 16 - (rr.x + 12)), rr.h}, row_def.label,
                     selected ? kRowBoldStyle : kRowStyle, selected ? kWhite : kSoft);
                 rounded(track, 11, on ? kGold : kWhite, on ? 255 : 20);
                 roundedOutline(track, 11, on ? kGold : kWhite, on ? 255 : 42, 1.0f);
@@ -3228,6 +3281,186 @@ struct Launcher {
     }
 };
 
+enum class SchemaKind { Null, Bool, Int, String };
+struct SchemaValue {
+    SchemaKind kind;
+    bool b = false;
+    int n = 0;
+    const char *s = nullptr;
+    static SchemaValue makeNull() { return {SchemaKind::Null, false, 0, nullptr}; }
+    static SchemaValue makeBool(bool v) { return {SchemaKind::Bool, v, 0, nullptr}; }
+    static SchemaValue makeInt(int v) { return {SchemaKind::Int, false, v, nullptr}; }
+    static SchemaValue makeString(const char *v) { return {SchemaKind::String, false, 0, v}; }
+};
+struct SchemaChoiceSpec {
+    SchemaValue value;
+    std::vector<std::pair<const char *, SchemaValue>> also;
+};
+
+bool schemaValueMatches(const std::string &raw, const SchemaValue &expected)
+{
+    switch (expected.kind) {
+    case SchemaKind::Null: return raw == "null";
+    case SchemaKind::Bool: return raw == (expected.b ? "true" : "false");
+    case SchemaKind::Int: return raw == std::to_string(expected.n);
+    case SchemaKind::String: {
+        std::string decoded;
+        return jsonDecodeString(raw, decoded) && decoded == expected.s;
+    }
+    }
+    return false;
+}
+
+bool expectedSchemaChoices(Item item, std::vector<SchemaChoiceSpec> &out)
+{
+    out.clear();
+    switch (item) {
+    case GAME:
+        for (const char *v : kGames) out.push_back({SchemaValue::makeString(v), {}});
+        return true;
+    case RESOLUTION:
+        for (int v : kHeights) out.push_back({SchemaValue::makeInt(v), {}});
+        return true;
+    case DISPLAY_MODE:
+        for (const char *v : kDisplayModes) out.push_back({SchemaValue::makeString(v), {}});
+        return true;
+    case WIDESCREEN:
+        for (size_t i = 0; i < std::size(kScreens); ++i)
+            out.push_back({SchemaValue::makeString(kScreens[i]), {{"widescreen", SchemaValue::makeBool(i != 0)}}});
+        return true;
+    case FPS:
+        for (int v : kFpsValues) out.push_back({SchemaValue::makeInt(v), {}});
+        return true;
+    case MSAA:
+        for (int v : kSamples) out.push_back({SchemaValue::makeInt(v), {}});
+        return true;
+    case SHARPEN:
+        for (const char *v : kSharpens) out.push_back({SchemaValue::makeString(v), {}});
+        return true;
+    case LIGHTING:
+        out.push_back({SchemaValue::makeString("original"), {}});
+        out.push_back({SchemaValue::makeString("per-pixel"), {}});
+        return true;
+    case HIT_VOICES:
+        out.push_back({SchemaValue::makeNull(), {{"hitVoices", SchemaValue::makeBool(false)}}});
+        out.push_back({SchemaValue::makeString("quiet"), {{"hitVoices", SchemaValue::makeBool(true)}}});
+        out.push_back({SchemaValue::makeString("normal"), {{"hitVoices", SchemaValue::makeBool(true)}}});
+        out.push_back({SchemaValue::makeString("loud"), {{"hitVoices", SchemaValue::makeBool(true)}}});
+        return true;
+    case VOICE_CHAT:
+        for (const char *v : kVoiceChats) out.push_back({SchemaValue::makeString(v), {}});
+        return true;
+    case TEXT_CHAT:
+        for (const char *v : kTextChats) out.push_back({SchemaValue::makeString(v), {}});
+        return true;
+    case TEXTURE_DUMP:
+        for (const char *v : kDumps) out.push_back({SchemaValue::makeString(v), {}});
+        return true;
+    case KEYBOARD_PORT:
+        for (int i = 0; i < 4; ++i) out.push_back({SchemaValue::makeInt(i), {}});
+        return true;
+    case MAIN_MENU: case UNLOCKS: case DEDICATION:
+        out.push_back({SchemaValue::makeBool(true), {}});
+        out.push_back({SchemaValue::makeBool(false), {}});
+        return true;
+    case SMAA: case AO: case UI_UPSCALE: case VRR: case SURROUND: case SKIP_INTRO:
+    case CPU_COSTUMES: case STAGE_SELECT: case FREE_CAMERA: case SWIMSUITS:
+    case START_FAVORITE: case CHECK_UPDATES:
+        out.push_back({SchemaValue::makeBool(false), {}});
+        out.push_back({SchemaValue::makeBool(true), {}});
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool schemaChoicesMatch(const std::vector<SchemaChoiceSpec> &expected, const std::vector<SettingEntries> &parsed)
+{
+    if (parsed.size() != expected.size()) return false;
+    for (size_t i = 0; i < expected.size(); ++i) {
+        const std::string *value = findEntry(parsed[i], "value");
+        if (value == nullptr || !schemaValueMatches(*value, expected[i].value)) return false;
+        const std::string *more = findEntry(parsed[i], "also");
+        if (expected[i].also.empty()) {
+            if (more != nullptr && *more != "null") {
+                SettingEntries also;
+                if (!jsonEntries(*more, also) || !also.empty()) return false;
+            }
+        } else {
+            SettingEntries also;
+            if (more == nullptr || !jsonEntries(*more, also) || also.size() != expected[i].also.size()) return false;
+            for (const auto &[also_key, also_expected] : expected[i].also) {
+                const std::string *actual = findEntry(also, also_key);
+                if (actual == nullptr || !schemaValueMatches(*actual, also_expected)) return false;
+            }
+        }
+    }
+    return true;
+}
+
+// Text and defaults from the shared schema; a missing or mismatched entry keeps the built-in ones.
+void applySchema(Launcher &launcher, const SettingEntries &saved, bool settings_readable)
+{
+    SettingEntries schema;
+    if (!readEntries(launcher.root + "/tools/launcher_settings_schema.json", schema)) return;
+    static std::deque<std::string> texts; // owns what kRows points at
+    for (const auto &[item, key] : kSchemaKeys) {
+        const std::string *raw = findEntry(schema, key);
+        SettingEntries entry;
+        if (raw == nullptr || !jsonEntries(*raw, entry)) continue;
+        Row &row = kRows[item];
+        const auto text = [&entry](const char *&field, const char *name) {
+            const std::string *value = findEntry(entry, name);
+            std::string decoded;
+            if (value != nullptr && jsonDecodeString(*value, decoded)) field = texts.emplace_back(decoded).c_str();
+        };
+        const std::string *list = findEntry(entry, "choices");
+        if (item == CHOOSE_ISO) {
+            if (list != nullptr) continue;
+            text(row.label, "label");
+            text(row.section, "section");
+            continue;
+        }
+        std::vector<SettingEntries> parsed_choices;
+        std::vector<SchemaChoiceSpec> expected;
+        if (list != nullptr) {
+            const std::vector<std::string> choices = jsonElements(*list);
+            if (static_cast<int>(choices.size()) != row.count || !expectedSchemaChoices(item, expected)) continue;
+            parsed_choices.resize(choices.size());
+            bool ok = true;
+            for (size_t i = 0; i < choices.size(); ++i)
+                if (!jsonEntries(choices[i], parsed_choices[i])) { ok = false; break; }
+            if (!ok || !schemaChoicesMatch(expected, parsed_choices)) continue;
+        }
+        text(row.label, "label");
+        text(row.info, "description");
+        text(row.section, "section");
+        if (list == nullptr) continue;
+        std::vector<std::string> labels;
+        labels.reserve(parsed_choices.size());
+        for (int i = 0; i < row.count; ++i) {
+            std::string label = entryStr(parsed_choices[static_cast<size_t>(i)], "label", "");
+            if (label.find_first_not_of(" \t\r\n") == std::string::npos)
+                label = Launcher::choiceText(item, i);
+            labels.push_back(std::move(label));
+        }
+        g_choice_labels[item] = std::move(labels);
+        const std::string *fallback = findEntry(entry, "default");
+        if (fallback == nullptr || *fallback == "null") continue;
+        int index = -1;
+        for (int i = 0; i < row.count; ++i) {
+            if (schemaValueMatches(*fallback, expected[static_cast<size_t>(i)].value)) { index = i; break; }
+        }
+        if (index < 0) continue;
+        launcher.defaults[item] = index;
+        bool is_saved = !settings_readable || findEntry(saved, key) != nullptr;
+        for (const auto &spec : expected)
+            for (const auto &other : spec.also)
+                is_saved = is_saved || findEntry(saved, other.first) != nullptr;
+        if (!is_saved) launcher.choice[item] = index;
+    }
+}
+
 // Direction from every open gamepad's d-pad and left stick.
 void heldDirection(int &dx, int &dy)
 {
@@ -3269,7 +3502,9 @@ int main(int argc, char **argv)
     }
     const std::string root = argc > 1 ? argv[1] : ".";
     const std::string settings_path = root + "/private/launcher.json";
-    Settings settings = loadSettings(settings_path);
+    SettingEntries saved_entries;
+    bool settings_readable = true;
+    Settings settings = loadSettings(settings_path, &saved_entries, &settings_readable);
     // Older builds kept Jukebox albums in private/jukebox; tools/import_soundtrack.py writes jukebox/.
     {
         std::error_code ec;
@@ -3389,7 +3624,6 @@ int main(int argc, char **argv)
     launcher.defaults[GAME] = 0;
 
     launcher.choice[GAME] = settings.game == "doa1u" ? 1 : 0;
-    launcher.refreshGameState();
     launcher.choice[RESOLUTION] = nearestHeight(settings.height);
     launcher.choice[DISPLAY_MODE] = settings.display_mode == "windowed" ? 0 : settings.display_mode == "fullscreen" ? 2 : 1;
     launcher.choice[MSAA] = static_cast<int>(std::upper_bound(std::begin(kSamples), std::end(kSamples),
@@ -3415,8 +3649,6 @@ int main(int argc, char **argv)
         if (settings.text_chat == kTextChats[i]) launcher.choice[TEXT_CHAT] = i;
     launcher.choice[SKIP_INTRO] = settings.skip_intro ? 1 : 0;
     launcher.choice[CHECK_UPDATES] = settings.check_updates ? 1 : 0;
-    if (launcher.updater_available && settings.check_updates) launcher.startUpdate(true);
-    if (launcher.needs_rebuild) launcher.startUpdateBuild();
     launcher.choice[UNLOCKS] = settings.unlock_all ? 0 : 1;
     launcher.choice[CPU_COSTUMES] = settings.random_cpu_costumes ? 1 : 0;
     launcher.choice[FREE_CAMERA] = settings.free_camera ? 1 : 0;
@@ -3427,10 +3659,15 @@ int main(int argc, char **argv)
     for (int i = 0; i < static_cast<int>(std::size(kDumps)); ++i)
         if (settings.texture_dump == kDumps[i]) launcher.choice[TEXTURE_DUMP] = i;
     launcher.choice[KEYBOARD_PORT] = settings.keyboard_port & 3;
-    launcher.row = launcher.built ? kPlayRow : kDiscRow;
-
     const Settings loaded = settings;
-    const int shown_screen = launcher.choice[WIDESCREEN];
+    const int loaded_screen = launcher.choice[WIDESCREEN];
+    applySchema(launcher, saved_entries, settings_readable);
+    const int loaded_voice_chat = launcher.choice[VOICE_CHAT];
+    const int loaded_text_chat = launcher.choice[TEXT_CHAT];
+    launcher.refreshGameState();
+    if (launcher.updater_available && launcher.choice[CHECK_UPDATES] != 0) launcher.startUpdate(true);
+    if (launcher.needs_rebuild) launcher.startUpdateBuild();
+    launcher.row = launcher.built ? kPlayRow : kDiscRow;
 
     int result = -1;
     int held_dx = 0, held_dy = 0;
@@ -3629,8 +3866,10 @@ int main(int argc, char **argv)
         settings.texture_dump = kDumps[launcher.choice[TEXTURE_DUMP]];
         settings.keyboard_port = launcher.choice[KEYBOARD_PORT] & 3;
         settings.game_source = launcher.game_source;
-        if (result != 0 && launcher.choice[WIDESCREEN] == shown_screen) settings.screen = loaded.screen;
-        if (!saveSettings(settings_path, settings)) {
+        if (result != 0 && launcher.choice[WIDESCREEN] == loaded_screen) settings.screen = loaded.screen;
+        const bool write_voice_chat = launcher.voice_chat_edited || launcher.choice[VOICE_CHAT] != loaded_voice_chat;
+        const bool write_text_chat = launcher.text_chat_edited || launcher.choice[TEXT_CHAT] != loaded_text_chat;
+        if (!saveSettings(settings_path, settings, write_voice_chat, write_text_chat)) {
             std::fprintf(stderr, "launcher: cannot write %s\n", settings_path.c_str());
             if (result == 0) result = 1;
         }

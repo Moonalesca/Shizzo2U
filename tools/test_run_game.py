@@ -41,6 +41,15 @@ class ErrorDialogTests(unittest.TestCase):
         self.assertEqual(len(lines), 2 + 20 + 2)
         self.assertIn("Full log:", failure_message("Gone.", Path(folder) / "missing.log"))
 
+    def test_failure_message_escapes_nul_bytes_in_log_lines(self):
+        with tempfile.TemporaryDirectory() as folder:
+            log = Path(folder) / "session.log"
+            log.write_bytes(b"ok\x00line\n")
+            text = failure_message("Stopped\x00.", log)
+        self.assertNotIn("\x00", text)
+        self.assertIn("Stopped\\x00.", text)
+        self.assertIn("ok\\x00line", text)
+
     def test_only_a_player_without_a_terminal_gets_a_dialog(self):
         terminal = MagicMock()
         terminal.isatty.return_value = True
@@ -75,6 +84,22 @@ class ErrorDialogTests(unittest.TestCase):
                 show_error("doa1u", "text")
             self.assertEqual(tried.call_count, 3)
             self.assertIn("Dead or Alive 1 Ultimate", tried.call_args.args[0])
+            # Zenity exiting 1 from GTK startup failure falls back to kdialog...
+            with patch("run_game.subprocess.run", side_effect=[
+                MagicMock(returncode=1, stderr=""),  # launcher --error-dialog failure
+                MagicMock(returncode=1, stderr="(zenity:1): Gtk-WARNING **: cannot open display: :99\n"),
+                MagicMock(returncode=0, stderr=""),
+            ]) as tried:
+                show_error("doa2u", "text")
+            self.assertEqual([call.args[0][0] for call in tried.call_args_list],
+                             [str(launcher), "zenity", "kdialog"])
+            # ...while Zenity exiting 1 after the user closes the dialog does not open a second dialog.
+            with patch("run_game.subprocess.run", side_effect=[
+                OSError,
+                MagicMock(returncode=1, stderr=""),
+            ]) as tried:
+                show_error("doa2u", "text")
+            self.assertEqual([call.args[0][0] for call in tried.call_args_list], [str(launcher), "zenity"])
 
     def test_a_failed_game_shows_once_and_a_quit_or_soft_reset_does_not(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -117,12 +142,13 @@ if ($env:RECOMP_LAUNCHER_TEST_LAST -eq '1') {
     $initial = $type.GetMethod('Settings').Invoke($form, $null)
     if ($initial['screen'] -ne '16:9' -or $initial['widescreen'] -ne $true) { throw 'Missing first-launch aspect ratio' }
 }
-# Both exit and Play should keep a newer aspect ratio unless the row was changed.
-[IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{"screen":"4:3","widescreen":false}')
+# Both exit and Play should keep a newer aspect ratio and untouched chat settings unless changed.
+[IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{"screen":"4:3","widescreen":false,"voiceChat":"off","textChat":"off"}')
 $build = $type.GetMethod('BuildSettings', [Reflection.BindingFlags]'NonPublic, Instance')
 foreach ($play in $false, $true) {
     $kept = $build.Invoke($form, @($play))
     if ($kept['screen'] -ne '4:3' -or $kept['widescreen'] -ne $false) { throw 'Overwrote the in-game aspect ratio' }
+    if ($kept['voiceChat'] -ne 'off' -or $kept['textChat'] -ne 'off') { throw 'Overwrote the in-game chat settings' }
 }
 [IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{')
 try {

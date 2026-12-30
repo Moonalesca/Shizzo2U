@@ -62,6 +62,7 @@ void listen(int request)
     if (source >= 0 || other >= 0) {
         listening = 0;
         settling = true;
+        recomp_rebind_save(); // now: quitting from the screen never closes it
     }
 }
 
@@ -247,6 +248,7 @@ void recomp_rebind_filter(uint32_t port, RecompInputGamepad *pad)
             recomp_input_host_pad_reset(id);
             changed = true;
         }
+        recomp_rebind_save();
     }
     held[port] = anyHeld(*pad);
     const int request = listening;

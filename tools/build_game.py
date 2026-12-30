@@ -11,6 +11,7 @@ import os
 import re
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -514,22 +515,56 @@ def hardlinks_work(folder):
     return True
 
 
+def _reclaimable_bytes(folder, device):
+    total = 0
+    if not folder.exists():
+        return 0
+    for path in folder.rglob("*"):
+        try:
+            info = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode) and info.st_dev == device:
+            total += info.st_size
+    return total
+
+
+def _existing_target(path):
+    """The nearest existing ancestor that holds path's destination filesystem."""
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
 def check_free_space():
     """Stop before a long first build that would run out of disk: about 6 GB for the extracted disc
     and the build, and 10 GB where the first launch copies the disc instead of hard-linking it."""
     imported = ROOT / "private/imported-disc"
     if (imported / "receipt.json").is_file() and extracted_disc(imported).is_dir():
         return  # the disc is already on this drive
-    (ROOT / "private").mkdir(exist_ok=True)
-    needed, note = 6, ""
-    if not hardlinks_work(ROOT / "private"):
-        needed, note = 10, " (it has no hard links, as on FAT32 or exFAT, so the disc is copied)"
-    # An unfinished extraction is removed before the new one.
-    free = shutil.disk_usage(ROOT).free + sum(path.stat().st_size for path in imported.rglob("*") if path.is_file())
-    if free < needed * 1024**3:
-        raise ValueError(f"Not enough free disk space to build: {free / 1024**3:.1f} GB free and about {needed} GB"
-                         f" needed on the drive holding {redact_private(str(ROOT))}{note}. Free up space, or move"
-                         " this whole folder to a drive with more room, then build again")
+    private_dir = ROOT / "private"
+    private_dir.mkdir(exist_ok=True)
+    extract_need, build_need, note = 4, 2, ""
+    if not hardlinks_work(private_dir):
+        extract_need, note = 8, " (it has no hard links, as on FAT32 or exFAT, so the disc is copied)"
+    build_target = _existing_target(ROOT / "build")
+    private_dev = os.stat(private_dir).st_dev
+    build_dev = os.stat(build_target).st_dev
+    if private_dev == build_dev:
+        checks = [(private_dir, private_dev, extract_need + build_need, note)]
+    else:
+        checks = [
+            (private_dir, private_dev, extract_need, note),
+            (build_target, build_dev, build_need, ""),
+        ]
+    # An unfinished extraction is removed before the new one; credit its bytes only on its own filesystem.
+    for target, device, needed, target_note in checks:
+        free = shutil.disk_usage(target).free + _reclaimable_bytes(imported, device)
+        if free < needed * 1024**3:
+            shown = ROOT if private_dev == build_dev and os.stat(ROOT).st_dev == device else target
+            raise ValueError(f"Not enough free disk space to build: {free / 1024**3:.1f} GB free and about {needed} GB"
+                             f" needed on the drive holding {redact_private(str(shown))}{target_note}. Free up space,"
+                             " or move this whole folder to a drive with more room, then build again")
 
 
 def installed_version(root=ROOT):

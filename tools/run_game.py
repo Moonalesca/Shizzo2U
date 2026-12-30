@@ -452,14 +452,16 @@ def sync_pending_doa4_extras(disc):
 
 def failure_message(headline, log_path=None):
     """The dialog text, as the Windows launcher words it: the play log's last lines and where it is."""
+    headline = headline.replace("\x00", "\\x00")
     if log_path is None:
         return headline
     try:
         lines = log_path.read_text(encoding="utf-8", errors="replace").splitlines()[-20:]
     except OSError:
         lines = []
-    return "\n".join([headline, "", *(line[:160] for line in lines), "",
-                      f"Full log: {redact_private(str(log_path))}"])
+    sanitized = [line.replace("\x00", "\\x00")[:160] for line in lines]
+    return "\n".join([headline, "", *sanitized, "",
+                      f"Full log: {redact_private(str(log_path))}".replace("\x00", "\\x00")])
 
 
 def wants_dialog(gui_errors, play):
@@ -496,11 +498,38 @@ def dialog_commands(title, message):
     return commands
 
 
+_ZENITY_STARTUP_ERRORS = (
+    "cannot open display",
+    "failed to open display",
+    "unable to init server",
+    "could not connect",
+    "unknown option",
+    "this option is not available",
+    "error while loading shared libraries",
+)
+
+
+def _dialog_shown(command, result):
+    if result.returncode == 0:
+        return True
+    tool = Path(command[0]).name
+    if tool == "zenity" and result.returncode == 1:
+        # Zenity returns 1 both when the player dismisses the dialog and when GTK cannot open the display.
+        stderr = (result.stderr or "").lower() if isinstance(result.stderr, str) else ""
+        return not any(marker in stderr for marker in _ZENITY_STARTUP_ERRORS)
+    if tool == "kdialog" and result.returncode == 1:
+        stderr = (result.stderr or "").lower() if isinstance(result.stderr, str) else ""
+        return "could not connect" not in stderr and "cannot connect" not in stderr
+    return False
+
+
 def show_error(game, message):
     title = "Dead or Alive 1 Ultimate" if game == "doa1u" else "Dead or Alive 2 Ultimate"
-    for command in dialog_commands(title, message):
+    safe_message = message.replace("\x00", "\\x00")
+    for command in dialog_commands(title, safe_message):
         try:
-            if subprocess.run(command).returncode in (0, 1):  # 1: the player closed the dialog
+            result = subprocess.run(command, stderr=subprocess.PIPE, text=True)
+            if _dialog_shown(command, result):
                 return
         except OSError:
             pass

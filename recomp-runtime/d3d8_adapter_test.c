@@ -514,9 +514,12 @@ static int fit_tests(void)
         effect.layer_scale[0] == 1.0f && fabsf(effect.layer_scale[1] - 0.9f) < 1e-5f);
     passed &= create_wide(32.0f / 9.0f);
     effect.layer_scale[0] = effect.layer_scale[1] = 0.0f;
+    memcpy(effect.scissor, full, sizeof full);
     recomp_d3d8_fit_2d_layer(&effect);
     passed &= expect("32:9 pillarboxes the movie",
-        effect.layer_scale[0] == 0.5f && effect.layer_scale[1] == 1.0f);
+        effect.layer_scale[0] == 0.5f && effect.layer_scale[1] == 1.0f &&
+        effect.scissor[0] == 180 && effect.scissor[1] == 0 &&
+        effect.scissor[2] == 540 && effect.scissor[3] == 480);
     effect = layer_band(0.0f, 480.0f, true, true, effect_vertices);
     effect.target.offscreen = true;
     recomp_d3d8_fit_2d_layer(&effect);
