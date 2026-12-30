@@ -1123,7 +1123,7 @@ static int test_callee_binding(void)
     return 1;
 }
 
-/* Run as its own CTest entry with RECOMP_DECOMP naming only fighter_cloth: the
+/* Run as its own CTest entry (disabled-group), RECOMP_DECOMP naming only fighter_cloth: the
    real filter leaves the transforms unbound, so callers must not inline them. */
 static int test_callee_group_disabled(void)
 {
@@ -1155,9 +1155,9 @@ static int run_suite(void)
         test_callee_binding();
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
-    if (getenv("RECOMP_DECOMP") != NULL)
+    if (argc > 1 && strcmp(argv[1], "disabled-group") == 0)
         return test_run_ram_modes(test_callee_group_disabled, "game_math_xform_test");
     return test_run_ram_modes(run_suite, "game_math_xform_test");
 }

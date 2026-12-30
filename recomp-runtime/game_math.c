@@ -260,6 +260,13 @@ static void atan2_u16(void)
     kernel_return_caller_cleanup(angle);
 }
 
+/* RECOMP_WATCH sees a write at the next guest lookup, so a body whose last
+   lookup came before its last writes makes one more to be named their writer. */
+static inline void poll_guest_watch(void)
+{
+    (void)game_guest_memory(GUEST_WORLD_MATRIX, 1u);
+}
+
 /* Rotates rows a and b of g_matrix_current by (s, c), all four lanes:
    a' = c*a + s*b, b' = c*b - s*a. */
 static void rotate_world_rows(unsigned row_a, unsigned row_b, float s, float c)
@@ -303,6 +310,7 @@ static void matrix_stack_rotate_rows(unsigned row_a, unsigned row_b, uint32_t ca
         memcpy(game_guest_memory(entry_esp - sizeof frame, sizeof frame), frame,
             sizeof frame);
     }
+    poll_guest_watch();
 
     recomp_runtime.registers.ecx = entry_esp - 8u;
     recomp_runtime.registers.edx = c_bits;
@@ -331,6 +339,7 @@ static void matrix_stack_rotate_rows_rad(unsigned row_a, unsigned row_b, uint32_
     *recomp_memory_u32(entry_esp - 0x0cu) = s_bits;
     *recomp_memory_u32(entry_esp - 0x14u) = recomp_runtime.registers.ecx;
     rotate_world_rows(row_a, row_b, game_bits_to_f32(s_bits), game_bits_to_f32(c_bits));
+    poll_guest_watch();
     kernel_return_caller_cleanup(recomp_runtime.registers.eax);
 }
 
