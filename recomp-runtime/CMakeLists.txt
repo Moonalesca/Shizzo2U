@@ -634,6 +634,8 @@ add_executable(recomp_christie_test
 add_test(NAME recomp-runtime-christie COMMAND recomp_christie_test)
 add_executable(recomp_sparring_dummy_test sparring_dummy.c sparring_dummy_test.c)
 add_test(NAME recomp-runtime-sparring-dummy COMMAND recomp_sparring_dummy_test)
+add_executable(recomp_sparring_record_test sparring_record.c sparring_dummy.c overlay_hud.c sparring_record_test.c)
+add_test(NAME recomp-runtime-sparring-record COMMAND recomp_sparring_record_test)
 add_executable(recomp_pc_settings_test pc_settings.c pc_settings_text.c button_config.c rebind_art.c controller_names.c runner_assets.c d3d_texture_model.c
     pc_settings_test.c)
 add_test(NAME recomp-runtime-pc-settings COMMAND recomp_pc_settings_test)
@@ -1065,12 +1067,15 @@ set(RECOMP_PRESENTER_SHARED d3d_draw_shader.cpp d3d_vertex_program.cpp d3d_draw_
     d3d_texture_model.c d3d_vblank.cpp d3d_shader_cache.cpp d3d_interp.cpp d3d_interp_math.cpp
     d3d_interp_pacing.cpp d3d_interp_runner.cpp)
 # Both presenters draw the runtime's overlays, chat and save screenshots.
-add_library(recomp_live_chat STATIC live_chat.c netplay_names.c)
+add_library(recomp_live_chat STATIC live_chat.c host_notice.c netplay_names.c)
 target_include_directories(recomp_live_chat PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(recomp_live_chat PUBLIC recomp_keyboard)
 add_executable(recomp_live_chat_test live_chat_test.c)
 target_link_libraries(recomp_live_chat_test PRIVATE recomp_live_chat)
 add_test(NAME recomp-runtime-live-chat COMMAND recomp_live_chat_test)
+add_executable(recomp_host_notice_test host_notice_test.c)
+target_link_libraries(recomp_host_notice_test PRIVATE recomp_live_chat)
+add_test(NAME recomp-runtime-host-notice COMMAND recomp_host_notice_test)
 set(RECOMP_PRESENTER_SHARED ${RECOMP_PRESENTER_SHARED} overlay_imgui_panel.cpp
     overlay_hud_draw.cpp overlay_hud_frame_data.cpp overlay_hud_netplay.cpp
     overlay_stage_select.c overlay_stage_select_draw.cpp
@@ -1614,7 +1619,7 @@ if(RECOMP_PROGRAM_DIR)
         pc_settings_store.cpp settings_file.cpp runner_assets.c menu_quit.c menu_categories.c quit_icon.c jukebox.c user_music.cpp jukebox_import.c jukebox_toast.c
         language_settings.cpp
         fight_menu.c
-        story_roster.c vs_cpu.c sparring_dummy.c christie.c christie_cameras.c christie_ui.c christie_combat.c christie_records.c christie_online.c
+        story_roster.c vs_cpu.c sparring_dummy.c sparring_record.c christie.c christie_cameras.c christie_ui.c christie_combat.c christie_records.c christie_online.c
         netplay_profile.cpp netplay_session.cpp netplay_desync_dump.cpp game_state.c game_rollback_config.c
         discord_presence.cpp overlay.c
         live_client.c live_tv_wire.c live_identity.c ed25519.c live_bridge.cpp
