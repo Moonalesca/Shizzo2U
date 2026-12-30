@@ -2,6 +2,9 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
 #endif
+#ifdef __APPLE__
+#define _DARWIN_C_SOURCE /* _SC_NPROCESSORS_ONLN */
+#endif
 #include "mod_loader.h"
 #include "adx_encoder.h"
 #include "adx_decoder.h"
@@ -913,6 +916,15 @@ static uint64_t digest_file(uint64_t hash, const char *key, const char *entry, c
 
 static const uint64_t basis = 0xcbf29ce484222325ull;
 
+/* Leaves the hash 0 if the file does not open. */
+static void hash_costume(unsigned r)
+{
+    HostFile file;
+    if (strncmp(replacements[r].key, "costumes/", 9u) != 0 || !host_open(&file, replacements[r].path)) return;
+    replacements[r].hash = digest_file(basis, "", "", &file);
+    host_close(&file);
+}
+
 /* Costume files are hashed on several host threads: each hash stands alone, and
    the mods can hold hundreds of megabytes of them. A worker takes the next
    replacement and writes only that one's hash. */
@@ -932,10 +944,7 @@ static void *hash_costumes(void *unused)
         const unsigned r = __atomic_fetch_add(&next_hash, 1u, __ATOMIC_RELAXED);
 #endif
         if (r >= replacement_count) return 0;
-        HostFile file;
-        if (strncmp(replacements[r].key, "costumes/", 9u) != 0 || !host_open(&file, replacements[r].path)) continue;
-        replacements[r].hash = digest_file(basis, "", "", &file);
-        host_close(&file);
+        hash_costume(r);
     }
 }
 
@@ -973,6 +982,9 @@ static void hash_all_costumes(void)
         pthread_join(workers[i], NULL);
 #endif
     }
+    /* The workers' open files can use up the process's limit; theirs are closed now. */
+    for (unsigned r = 0u; r < replacement_count; ++r)
+        if (replacements[r].hash == 0u) hash_costume(r);
 }
 
 /* A CAT's script section, 0 without one, and its i-th (value, tag) entry. */

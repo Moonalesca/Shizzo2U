@@ -660,6 +660,31 @@ bool testModalLoopResolvesPendingVisibility()
     return ok;
 }
 
+// Swap's guest wait sleeps until a slot is freed, so a packet without a signal is a stall.
+bool testEachPacketSignalsItsSlot()
+{
+    constexpr unsigned kPackets = 5u;
+    next_display_cfg = {kRefresh60Ns, true, 0, true};
+    RecompD3dPresenter *presenter = nullptr;
+    if (recomp_d3d_presenter_create(&kConfig, &presenter) != RECOMP_D3D_PRESENTER_OK) return false;
+    const unsigned before = slot_signals.load();
+    bool ok = true;
+    for (unsigned i = 1u; i <= kPackets; ++i) {
+        RecompD3dPresenterCommand cmd{};
+        cmd.type = RECOMP_D3D_PRESENTER_COMMAND_CLEAR;
+        cmd.data.clear = {true, false, false, 0xff000000u, 1.0f, 0u, {}};
+        ok &= recomp_d3d_presenter_submit(presenter, &cmd) == RECOMP_D3D_PRESENTER_OK &&
+            recomp_d3d_presenter_flush(presenter, true) == RECOMP_D3D_PRESENTER_OK;
+        // The worker signals just after it frees the slot that ends the flush.
+        const auto deadline = Clock::now() + std::chrono::seconds(2);
+        while (slot_signals.load() - before < i && Clock::now() < deadline) Sleep(1);
+        ok &= slot_signals.load() - before == i;
+    }
+    ok &= recomp_d3d_presenter_destroy(&presenter) == RECOMP_D3D_PRESENTER_OK;
+    std::printf("%s the worker wakes Swap's guest wait once for each freed slot\n", ok ? "PASS" : "FAIL");
+    return ok;
+}
+
 } // namespace
 
 int main()
@@ -679,9 +704,6 @@ int main()
     ok &= testSlowGpuKeepsItsPicture();
     ok &= testSkippedFlipKeepsOtherWork();
     ok &= testModalLoopResolvesPendingVisibility();
-    const unsigned signals = slot_signals.load();
-    std::printf("%s the worker wakes Swap's guest wait for each freed slot (%u signals)\n",
-        signals != 0u ? "PASS" : "FAIL", signals);
-    ok &= signals != 0u;
+    ok &= testEachPacketSignalsItsSlot();
     return ok ? 0 : 1;
 }

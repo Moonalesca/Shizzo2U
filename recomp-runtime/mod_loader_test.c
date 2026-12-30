@@ -22,6 +22,8 @@
 #else
 #include <unistd.h>
 #include <dirent.h>
+#include <fcntl.h>
+#include <sys/resource.h>
 #define make_dir(p) mkdir(p, 0777)
 #define MOD_SEP "/"
 #endif
@@ -605,8 +607,9 @@ static void test_keys(void)
     CHECK(!recomp_mod_key("C:\\Game\\disc", "C:\\Game\\disc\\.recomp-storage\\partition1\\save.dat", key, sizeof key));
 }
 
-/* Workers share the costume hashing; each file must still get its own hash. */
-static void test_costume_hashes(const char *root)
+/* Workers share the costume hashing; each file must still get its own hash,
+   also when there are too few file descriptors for all of them (scarce). */
+static void test_costume_hashes(const char *root, bool scarce)
 {
     enum { FILES = 60 };
     char dir[768], disc[768], mods[768], path[768], key[64];
@@ -623,7 +626,24 @@ static void test_costume_hashes(const char *root)
         snprintf(path, sizeof path, "%s/m1/costumes/05/%02u.xpr", mods, i);
         write_file(path, data, i * 700u);
     }
+#ifndef _WIN32
+    struct rlimit limit, low;
+    CHECK(getrlimit(RLIMIT_NOFILE, &limit) == 0);
+    if (scarce) {
+        const int next = open("/dev/null", O_RDONLY);
+        CHECK(next >= 0);
+        close(next);
+        low = limit;
+        low.rlim_cur = (rlim_t)next + 2u;
+        CHECK(setrlimit(RLIMIT_NOFILE, &low) == 0);
+    }
+#else
+    (void)scarce;
+#endif
     CHECK(recomp_mod_loader_install(mods, disc));
+#ifndef _WIN32
+    CHECK(setrlimit(RLIMIT_NOFILE, &limit) == 0);
+#endif
     for (unsigned i = 0u; i < FILES; ++i) {
         const uint64_t size = i * 700u;
         uint64_t expect = 0xcbf29ce484222325ull;
@@ -1099,7 +1119,8 @@ int main(void)
     test_atomic_file(root);
     test_cache_recovery(root);
     test_costume_bones(root);
-    test_costume_hashes(root);
+    test_costume_hashes(root, false);
+    test_costume_hashes(root, true);
     test_big_xpr_data(root);
     test_big_xpr_shared_header(root);
     if (failures == 0) printf("mod loader: ok\n");
