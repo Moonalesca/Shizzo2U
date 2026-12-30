@@ -204,6 +204,12 @@ bool recomp_input_host_sample(std::uint32_t port, RecompInputGamepad *gamepad)
     return true;
 }
 bool recomp_input_pulse_source_sample(RecompInputPulseSource *, RecompInputGamepad *) { return false; }
+static bool hostPadConnected = true;
+bool recomp_input_host_pad_connected(std::uint32_t) { return hostPadConnected; }
+static bool hostPadInUse = true;
+bool recomp_input_host_pad_in_use(std::uint32_t) { return hostPadConnected && hostPadInUse; }
+static std::uint32_t hostKeyboardPort;
+std::uint32_t recomp_input_host_keyboard_port(void) { return hostKeyboardPort; }
 
 static bool roundLive = true;
 bool recomp_game_in_fight(void) { return ram[modeAddress] == 5u; }
@@ -2776,8 +2782,39 @@ static void testGapTapSurvivesDelayDrop()
     runFrame(); // frame 13 -> queues pad 14
     std::uint16_t pad14 = 0u;
     CHECK(sentPad(14u, &pad14) && pad14 == 0x0004u);
-    peer.goodbye();
+    // The local pad unplugged: the stats report it, and the keyboard plays from whichever port it is on.
+    RecompNetplayStatsSample stats;
+    CHECK(recomp_netplay_session_stats(&stats) && stats.pad_connected && stats.pad_in_use && hostSamplePort == 1u);
+    hostPadInUse = false;
+    CHECK(recomp_netplay_session_stats(&stats) && stats.pad_connected && !stats.pad_in_use);
+    hostPadInUse = true;
+    const std::vector<std::uint8_t> ramBefore(ram, ram + RECOMP_XBOX_RAM_SIZE);
+    hostPadConnected = false;
+    CHECK(recomp_netplay_session_stats(&stats) && !stats.pad_connected && !stats.pad_in_use &&
+        std::memcmp(ram, ramBefore.data(), ramBefore.size()) == 0);
     runFrame();
+    CHECK(hostSamplePort == hostKeyboardPort);
+    hostPadConnected = true;
+    runFrame();
+    CHECK(hostSamplePort == 1u);
+    hostPadConnected = false;
+    // Lockstep handback preserves host-side keyboard fallback on the local port until pad reconnect or fight exit.
+    hostSampleButtons = 0x0008u;
+    peer.goodbye(ENDED_MAGIC, 1u + RECOMP_LIVE_END_REWIND);
+    CHECK(!runFrame().ran && !recomp_live_rollback_active());
+    CHECK(recomp_netplay_session_stats(&stats) && stats.fallback == RECOMP_NETPLAY_STATS_FALLBACK);
+    RecompInputGamepad fallbackPad{};
+    bool fallbackPresent = false;
+    hostSamplePort = 99u;
+    CHECK(recomp_netplay_session_pad(1u, &fallbackPad, &fallbackPresent) && fallbackPresent &&
+        hostSamplePort == hostKeyboardPort && fallbackPad.buttons == 0x0008u);
+    CHECK(!recomp_netplay_session_pad(0u, &fallbackPad, &fallbackPresent));
+    hostPadConnected = true;
+    CHECK(!recomp_netplay_session_pad(1u, &fallbackPad, &fallbackPresent));
+    hostPadConnected = false;
+    ram[modeAddress] = 0u;
+    CHECK(!recomp_netplay_session_pad(1u, &fallbackPad, &fallbackPresent));
+    hostPadConnected = true;
     ends();
     recomp_netplay_session_init(testHost);
     setRollbackDelayEnv("0");

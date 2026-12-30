@@ -181,6 +181,11 @@ typedef struct RecompOverlayRandomHint {
     char key[RECOMP_OVERLAY_STAGE_KEY_SIZE];
 } RecompOverlayRandomHint;
 
+typedef struct RecompOverlayHudNotice {
+    bool visible;
+    char text[80]; /* UTF-8 */
+} RecompOverlayHudNotice;
+
 typedef enum RecompOverlaySparringState {
     RECOMP_OVERLAY_SPARRING_SAVED = 0,
     RECOMP_OVERLAY_SPARRING_RECORDING = 1,
@@ -198,6 +203,7 @@ typedef struct RecompOverlayHudSnapshot {
     RecompOverlayNetplayStats netplay;
     RecompOverlayStageVariant stage_variant;
     RecompOverlayRandomHint random_hint;
+    RecompOverlayHudNotice hud_notice;
     RecompOverlaySparringRecord sparring_record;
 } RecompOverlayHudSnapshot;
 
@@ -231,6 +237,10 @@ void recomp_overlay_hud_publish_stage_variant_at(const RecompOverlayStageVariant
 
 void recomp_overlay_hud_publish_random_hint(const RecompOverlayRandomHint *hint);
 void recomp_overlay_hud_publish_random_hint_at(const RecompOverlayRandomHint *hint, double now_ms);
+
+/* One line at the top of the picture; NULL text clears it. */
+void recomp_overlay_hud_publish_hud_notice(const char *text);
+void recomp_overlay_hud_publish_hud_notice_at(const char *text, double now_ms);
 
 void recomp_overlay_hud_publish_sparring_record(const RecompOverlaySparringRecord *record);
 void recomp_overlay_hud_publish_sparring_record_at(const RecompOverlaySparringRecord *record, double now_ms);

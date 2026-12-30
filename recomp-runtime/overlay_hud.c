@@ -11,6 +11,7 @@ static double published_frame_data_ms;
 static RecompOverlayNetplayStats published_netplay;
 static RecompOverlayStageVariant published_stage_variant;
 static RecompOverlayRandomHint published_random_hint;
+static RecompOverlayHudNotice published_hud_notice;
 static RecompOverlaySparringRecord published_sparring_record;
 static RecompOverlayNotice published_notice;
 static RecompOverlayToast published_toast;
@@ -20,6 +21,7 @@ static RecompHostSpinlock hud_lock = RECOMP_HOST_SPINLOCK_INIT;
 static double published_netplay_ms;
 static double published_stage_variant_ms;
 static double published_random_hint_ms;
+static double published_hud_notice_ms;
 static double published_sparring_record_ms;
 static double published_notice_ms;
 static double published_toast_ms;
@@ -55,6 +57,11 @@ static bool stage_variant_fresh(double now_ms)
 static bool random_hint_fresh(double now_ms)
 {
     return snapshot_fresh(published_random_hint.visible, published_random_hint_ms, now_ms);
+}
+
+static bool hud_notice_fresh(double now_ms)
+{
+    return snapshot_fresh(published_hud_notice.visible, published_hud_notice_ms, now_ms);
 }
 
 static bool sparring_record_fresh(double now_ms)
@@ -134,6 +141,20 @@ void recomp_overlay_hud_publish_random_hint(const RecompOverlayRandomHint *hint)
     recomp_overlay_hud_publish_random_hint_at(hint, recomp_host_monotonic_ms());
 }
 
+void recomp_overlay_hud_publish_hud_notice_at(const char *text, double now_ms)
+{
+    recomp_host_spinlock_lock(&hud_lock);
+    published_hud_notice.visible = text != NULL;
+    snprintf(published_hud_notice.text, sizeof published_hud_notice.text, "%s", text != NULL ? text : "");
+    published_hud_notice_ms = text != NULL ? now_ms : 0.0;
+    recomp_host_spinlock_unlock(&hud_lock);
+}
+
+void recomp_overlay_hud_publish_hud_notice(const char *text)
+{
+    recomp_overlay_hud_publish_hud_notice_at(text, recomp_host_monotonic_ms());
+}
+
 void recomp_overlay_hud_publish_sparring_record_at(const RecompOverlaySparringRecord *record, double now_ms)
 {
     recomp_host_spinlock_lock(&hud_lock);
@@ -162,11 +183,12 @@ bool recomp_overlay_hud_take_all_at(RecompOverlayHudSnapshot *out, double now_ms
         if (netplay_fresh(now_ms)) out->netplay = published_netplay;
         if (stage_variant_fresh(now_ms)) out->stage_variant = published_stage_variant;
         if (random_hint_fresh(now_ms)) out->random_hint = published_random_hint;
+        if (hud_notice_fresh(now_ms)) out->hud_notice = published_hud_notice;
         if (sparring_record_fresh(now_ms)) out->sparring_record = published_sparring_record;
     }
     recomp_host_spinlock_unlock(&hud_lock);
     return out->frame_data.visible || netplay_shown(&out->netplay) || out->stage_variant.visible ||
-        out->random_hint.visible || out->sparring_record.visible;
+        out->random_hint.visible || out->hud_notice.visible || out->sparring_record.visible;
 }
 
 bool recomp_overlay_hud_take_all(RecompOverlayHudSnapshot *out)
@@ -259,7 +281,7 @@ bool recomp_overlay_hud_any_visible(void)
     recomp_host_spinlock_lock(&hud_lock);
     const bool any = !hud_hidden &&
         (frame_data_fresh(now_ms) || netplay_fresh(now_ms) || stage_variant_fresh(now_ms) ||
-         random_hint_fresh(now_ms) || sparring_record_fresh(now_ms));
+         random_hint_fresh(now_ms) || hud_notice_fresh(now_ms) || sparring_record_fresh(now_ms));
     recomp_host_spinlock_unlock(&hud_lock);
     return any;
 }

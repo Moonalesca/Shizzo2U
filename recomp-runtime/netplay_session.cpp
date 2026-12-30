@@ -223,6 +223,15 @@ static std::uint32_t liveRemotePort(std::uint32_t local)
     return local == 0u ? 1u : 0u;
 }
 
+/* One player is here: without a pad on the local port, the keyboard plays from any port. */
+static bool sampleLocalKeyboardFallback(std::uint32_t port, RecompInputGamepad *pad)
+{
+    const std::uint32_t keyboard = recomp_input_host_keyboard_port();
+    if (keyboard == port || recomp_input_host_pad_connected(port)) return false;
+    (void)recomp_input_host_sample(keyboard, pad);
+    return true;
+}
+
 static RecompInputGamepad localPad(std::uint32_t frame)
 {
     RecompInputGamepad pad{};
@@ -232,6 +241,7 @@ static RecompInputGamepad localPad(std::uint32_t frame)
     const std::uint32_t port = liveLocalPort();
     if (port != 0u) (void)recomp_input_host_sample(port, &pad);
     else (void)recomp_input_pulse_source_sample(host.pulses, &pad);
+    (void)sampleLocalKeyboardFallback(port, &pad);
     return pad;
 }
 
@@ -1579,6 +1589,11 @@ bool recomp_netplay_session_stats(RecompNetplayStatsSample *sample)
     sample->delay = rollback.cur.delay;
     sample->relay = rollback.mode == RollbackMode::Live &&
         recomp_live_transport_relay(recomp_net_addr_ipv4(&rollback.net.peer));
+    if (rollback.mode == RollbackMode::Live) {
+        const std::uint32_t port = liveLocalPort();
+        sample->pad_connected = recomp_input_host_pad_connected(port);
+        sample->pad_in_use = recomp_input_host_pad_in_use(port);
+    }
     return sample->active || inFallback;
 }
 
@@ -1694,6 +1709,14 @@ bool recomp_netplay_session_pad(std::uint32_t port, RecompInputGamepad *pad, boo
         // Loopback has no local player, so its port stays empty.
         *present = !(rollback.mode == RollbackMode::Loopback && port == rollback.player);
         if (*present) *pad = rollback.cur.pads[port];
+        return true;
+    }
+    // Preserve host-side keyboard fallback for the local port after rollback hands back to lockstep.
+    clearFallbackIfFightLeft();
+    if (rollback.mode == RollbackMode::Live && !host.scriptedInput &&
+        rollback.cur.fallback != RECOMP_NETPLAY_STATS_NONE && port == liveLocalPort() &&
+        sampleLocalKeyboardFallback(port, pad)) {
+        *present = true;
         return true;
     }
     return false;

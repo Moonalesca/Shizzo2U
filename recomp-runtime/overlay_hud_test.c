@@ -158,6 +158,14 @@ int main(void)
     recomp_overlay_hud_publish_sparring_record(NULL);
     expect("clearing stage variant hides overlay", !recomp_overlay_hud_any_visible());
 
+    recomp_overlay_hud_publish_hud_notice_at("Lost", 3000.0);
+    expect("hud notice round-trips", recomp_overlay_hud_take_all_at(&all, 3100.0) && all.hud_notice.visible &&
+        strcmp(all.hud_notice.text, "Lost") == 0);
+    expect("stale hud notice expires",
+        !recomp_overlay_hud_take_all_at(&all, 3000.0 + (double)RECOMP_OVERLAY_HUD_STALE_MS + 1.0));
+    recomp_overlay_hud_publish_hud_notice(NULL);
+    expect("clearing the hud notice hides overlay", !recomp_overlay_hud_take_all_at(&all, 3100.0));
+
     /* The netplay notice and the toast show whether or not the HUDs are hidden. */
     RecompOverlayMessages messages;
     recomp_overlay_hud_set_hidden(true);
