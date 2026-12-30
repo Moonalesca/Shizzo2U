@@ -115,6 +115,11 @@ int main()
         if (passed) passed = checkReverbCapture(recording, 1, false);
         if (passed) passed = checkReverbCapture(recording, 1, true);
         if (passed) {
+            {
+                /* XAudio2 keeps a submix that a retired voice still sends to. */
+                ScopedSrwLock lock(output_mutex);
+                joinReaper();
+            }
             reverb_voice->DestroyVoice();
             reverb_voice = nullptr;
             passed = check("fresh stereo reverb", recomp_audio_output_set_reverb(&parameters) != 0);

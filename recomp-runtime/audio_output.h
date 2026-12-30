@@ -27,6 +27,9 @@ enum {
     RECOMP_AUDIO_OUTPUT_SLOTS = RECOMP_AUDIO_OUTPUT_HOST_VOICE_SLOT_BASE + RECOMP_AUDIO_OUTPUT_HOST_VOICE_SLOTS
 };
 
+/* A submission is dropped when its slot already holds more than this. */
+enum { RECOMP_AUDIO_OUTPUT_MAX_QUEUE_MS = 250 };
+
 /* 6 when RECOMP_AUDIO_SURROUND is set and not "0", otherwise 2. Valid before
    initialize and without a device; an open XAudio2 output keeps its count.
    The game's own setting (XC_AUDIO) may differ in a netplay session; the
