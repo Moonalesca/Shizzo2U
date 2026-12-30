@@ -5,6 +5,7 @@ import contextlib
 from concurrent.futures import ThreadPoolExecutor
 import errno
 import hashlib
+import http.client
 import importlib.util
 import json
 import os
@@ -13,9 +14,11 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import uuid
+import zipfile
 
 from optional_discs import (
     OPTIONAL_DISCS,
@@ -35,8 +38,9 @@ from optional_discs import (
 )
 from disc_source import resolve_disc_file
 from extract_iso import extract, run_logged, sha256
-from build_prerequisites import ensure_linux_sdl3_cache, extract_xiso, ffmpeg, llvm_mingw, ninja, prefetch_cmake_downloads
-from game_process import refuse_if_running
+from build_prerequisites import (ensure_linux_sdl3_cache, extract_xiso, fetch_verified, ffmpeg, llvm_mingw,
+                                 mediafire_link, ninja, prefetch_cmake_downloads)
+from game_process import RUNNING_MESSAGE, costume_publish_guard, refuse_if_running
 
 ROOT = Path(__file__).resolve().parents[1]
 LIFTER = ROOT / "tools/xboxrecomp"
@@ -1046,6 +1050,78 @@ def update_doa1u_costumes():
               " the game still plays.")
 
 
+# DOA3 mod costumes, downloaded from their authors because each is the game's own model edited.
+# Mod folder, author, download size in MB, MediaFire page, SHA-256, and the costumes to import:
+# those DOA2U and the other imports lack and the converter accepts.
+COSTUME_PACKS = [
+    ("doa3-gultigargar", "Gultigargar", 183, "https://www.mediafire.com/file/67i91pv9b5pp1m2/",
+     "801935aa629912fcf8d344a763dad7bb0671fe56ce462d2809f074ebec2da045",
+     "aya07 aya10 aya13 bas05 bas12 bay09 bay11 bay12 bay13 bay14 gen06-red gen08 gen12 gen13 gen15 "
+     "hik07 hik08 hik10 jan05-black jan13 kas23 kas24 kas25 kas26 kas27 kas28 kas33 kas34 kas35 kas36 "
+     "kas37 kas38 kas42 kas43 kas44 kor14 kor16 kor17 kor19 kte04 kte07 kte08 kte09 kte11 kte12 lei08 "
+     "lei10 lei12 lei13 lei14 lei15 nin04 nin05 nin06 nin07 nin08 nin09 nin12 nin12-alt ryu07 ryu08 "
+     "ryu10 ryu11 ryu13 sam09 sam10 sam11 tin08 tin12 tin13 zac06 zac09 zac10"),
+    ("doa3-usagiz", "usagiZ", 29, "https://www.mediafire.com/file/edr7w004jghne10/",
+     "e5a771fb06b801b25c31ca645341d632e19b6edf37280456639af87e157428b4",
+     "ayaa2 ayaa3 ayaa4 ayaa5 basa1 hika1 hika2 hika3 hika4 hika5 hika7 hika8 kasa5 kasa6 kasa7 "
+     "kora2 kora3 kora4 leia1 leia3 leia5 leia6 leia7 leia8 tina1 tina2"),
+]
+
+
+def bsdtar():
+    """The tar that unpacks a RAR: Windows' own, or bsdtar elsewhere."""
+    tar = shutil.which(os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "tar.exe")
+                       if sys.platform == "win32" else "bsdtar")
+    if tar is None:
+        raise ValueError("Unpacking it needs bsdtar (libarchive-tools on Debian and Ubuntu).")
+    return tar
+
+
+def update_costume_packs():
+    """Download and import each DOA3 mod costume pack whose mod folder, active or disabled (`_` prefix), is missing."""
+    script = ROOT / "tools" / "import_doa3_costumes.py"
+    mods = ROOT / "mods"
+    disc = extracted_disc(ROOT / "private/imported-disc")
+    if not script.is_file() or resolve_disc_file(disc, "DOA2/datahdd2.afs") is None:
+        return
+    for mod, author, megabytes, page, digest, stems in COSTUME_PACKS:
+        if (mods / mod).exists() or (mods / f"_{mod}").exists():
+            continue
+        try:
+            # run_costume_import installs it only in build_game.sh's venv; elsewhere every build would download for nothing.
+            if importlib.util.find_spec("numpy") is None and (
+                    sys.platform == "win32" or Path(sys.prefix).resolve() != (ROOT / "private/venv").resolve()):
+                raise ValueError("Converting them needs NumPy: python -m pip install numpy")
+            with tempfile.TemporaryDirectory(prefix="costume-pack-", dir=ROOT / "private",
+                                             ignore_cleanup_errors=True) as work:
+                archive, folder = Path(work, "pack"), Path(work, "costumes")
+                folder.mkdir()
+                link = mediafire_link(page)
+                tar = bsdtar() if ".rar" in link.lower() else None  # before a download it could not unpack
+                print(f"Downloading {author}'s DOA3 mod costumes ({megabytes} MB)...", flush=True)
+                fetch_verified(link, digest, archive, f"{author} costume pack")
+                if tar:
+                    subprocess.run([tar, "-xf", str(archive), "-C", str(folder)], check=True)
+                else:
+                    with zipfile.ZipFile(archive) as contents:
+                        contents.extractall(folder)
+                with costume_publish_guard(ROOT) as game_closed:  # a disc import could take the same slots
+                    if not game_closed:
+                        raise ValueError(RUNNING_MESSAGE)
+                    result = run_costume_import(ROOT, subprocess.call, [
+                        str(script), "--folder", str(folder), "--name", mod, "--disc", str(disc), "--out", str(mods),
+                        "--only", *stems.split(),
+                    ])
+        except (OSError, ValueError, subprocess.CalledProcessError, http.client.HTTPException,
+                zipfile.BadZipFile) as error:
+            print(f"Skipped {author}'s DOA3 mod costumes; the game still plays, and the next build tries again. {error}",
+                  flush=True)
+            continue
+        if result:
+            print(f"Some of {author}'s DOA3 mod costumes were not imported; the game still plays."
+                  f" To try again, delete mods/{mod} if it is there and rebuild.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("iso", type=Path, nargs="?",
@@ -1103,6 +1179,7 @@ def main():
         update_soundtrack()
         update_booster_costumes()
         update_doa1u_costumes()
+        update_costume_packs()
     if args.iso is not None:
         print("Build complete. " + ("Run DOA2U.exe to play." if sys.platform == "win32"
                                     else "Run ./launcher.sh to play."))

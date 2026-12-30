@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import ssl
 import subprocess
@@ -130,12 +131,26 @@ def runs_upstream_linux_binary():
         return False
 
 
-def fetch_verified(url, expected_sha256, archive, name, manual=""):
+def trust_system_roots():
     try:
         import truststore  # the Windows release bundles it; elsewhere Python's own CA store is used
         truststore.inject_into_ssl()
     except ImportError:
         pass
+
+
+def mediafire_link(page):
+    """The file link on a MediaFire page. It expires, so read it before each download."""
+    trust_system_roots()
+    with urllib.request.urlopen(page, timeout=60) as response:
+        link = re.search(r'href="(https://download[^"]+)"', response.read().decode("utf-8", "replace"))
+    if link is None:
+        raise ValueError(f"no download link on {page}")
+    return link.group(1)
+
+
+def fetch_verified(url, expected_sha256, archive, name, manual=""):
+    trust_system_roots()
     try:
         with urllib.request.urlopen(url, timeout=60) as response, archive.open("xb") as file:
             shutil.copyfileobj(response, file)
