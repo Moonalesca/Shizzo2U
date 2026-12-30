@@ -665,7 +665,7 @@ def main(argv=None):
     parser.add_argument("--out", default=str(ROOT / "mods"), help="mods output directory (default: mods/)")
     parser.add_argument("--christie-dir", help="imported Christie folder (default: <disc>/../christie)")
     parser.add_argument("--only", nargs="+", help="convert only these DOA4 costume stems (e.g. kas06 kor01)")
-    parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="parallel worker count")
+    parser.add_argument("--jobs", type=int, default=min(12, os.cpu_count() or 1), help="parallel worker count")
     args = parser.parse_args(argv)
     if Path(args.out).resolve() == (ROOT / "mods").resolve() and refuse_if_running(ROOT):
         return RUNNING_EXIT

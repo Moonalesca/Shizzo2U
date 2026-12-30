@@ -1322,7 +1322,7 @@ def main(argv=None):
                         help="built DOA2U disc folder (default: private/play-disc)")
     parser.add_argument("--out", default=str(ROOT / "mods"), help="mods output directory (default: mods/)")
     parser.add_argument("--only", nargs="+", help="convert only these costume stems")
-    parser.add_argument("--jobs", type=int, default=min(4, os.cpu_count() or 1), help="parallel worker count")
+    parser.add_argument("--jobs", type=int, default=min(12, os.cpu_count() or 1), help="parallel worker count")
     parser.add_argument("--include-duplicates", action="store_true",
                         help="also import DOA3 Booster or disc costumes that duplicate stock DOA2U or DOA4 outfits")
     args = parser.parse_args(argv)
