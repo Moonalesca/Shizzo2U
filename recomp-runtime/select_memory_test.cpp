@@ -1356,7 +1356,7 @@ bool test_browser_accessories()
     check(hats.highlight == 0u && donned[1][RECOMP_ACCESSORY_HEAD] == 2000, "A wears one while still scrolling");
     check(std::strstr(stepList(0x800).suits[1].hint, "swimsuits") != nullptr, "they are not favorites");
     check(shows(stepList(RT).suits[1], "< Glasses >", 1u, "Glasses 1"), "RT opens the next kind");
-    stepList(0x100);
+    check(stepList(0x100).suits[1].browsing && donned[1][RECOMP_ACCESSORY_FACE] == 2501, "A wears that kind too");
     stepList(0x100);
     check(donned[1][RECOMP_ACCESSORY_FACE] == 0 && donned[1][RECOMP_ACCESSORY_HEAD] == 2000 && donned[0][RECOMP_ACCESSORY_HEAD] == 0,
         "A again takes it off, for this side alone");
