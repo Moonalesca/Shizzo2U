@@ -99,27 +99,32 @@ void recomp_live_setup_write(const RecompLiveSetupExchange *exchange, uint8_t ou
     out[12] = exchange->mine.tag;
     out[13] = exchange->mine.stage;
     memcpy(out + 14u, exchange->mine.picks, sizeof exchange->mine.picks);
+    out[22] = exchange->done;
 }
 
 bool recomp_live_setup_take(RecompLiveSetupExchange *exchange, uint32_t from, const uint8_t *data, size_t size)
 {
     if (exchange->peer == 0u || from != exchange->peer || size != RECOMP_LIVE_SETUP_BYTES ||
         data[0] != RECOMP_LIVE_SETUP_MESSAGE || data[1] != RECOMP_LIVE_SETUP_VERSION || data[10] > 1u ||
-        data[13] >= STAGES)
+        data[13] >= STAGES || data[22] > 1u)
         return false;
-    for (unsigned i = 14u; i < RECOMP_LIVE_SETUP_BYTES; i += 2u)
-        if (data[i] >= CHARACTERS || data[i + 1u] >= COSTUMES) return false;
     const uint32_t nonce = get32(data + 2u);
+    if (nonce == 0u) return false;
+    for (unsigned i = 14u; i < 14u + sizeof exchange->theirs.picks; i += 2u)
+        if (data[i] >= CHARACTERS || data[i + 1u] >= COSTUMES) return false;
     const bool answers = get32(data + 6u) == exchange->nonce;
-    /* Done: only this fight's opponent, still without an answer, gets another. Their next
+    const bool peer_done = data[22] != 0u;
+    /* Done: only this fight's opponent, still waiting for our echo, gets another. Their next
        fight has a new nonce, and must wait for this side's next picks. */
-    if (exchange->done) return nonce == exchange->heard && !answers;
+    if (exchange->done) return nonce == exchange->heard && !peer_done;
+    /* A completed message that does not echo this fight's nonce is late from an earlier fight. */
+    if (peer_done && !answers) return false;
     exchange->heard = nonce;
     exchange->done = answers;
     exchange->their_side = data[10];
     exchange->theirs = (RecompLiveMatchSetup){.mode = data[11], .tag = data[12], .stage = data[13]};
     memcpy(exchange->theirs.picks, data + 14u, sizeof exchange->theirs.picks);
-    return true;
+    return !peer_done;
 }
 
 bool recomp_live_setup_agreed(const RecompLiveSetupExchange *exchange, RecompLiveMatchSetup *out)
@@ -174,8 +179,12 @@ void recomp_live_match_setup_agree(void)
     uint64_t sent = 0u;
     while (!current.done) {
         const uint64_t now = netplay_now_ms();
-        if ((*recomp_memory_u32(LOCKSTEP_FLAGS) & LOCKSTEP_LOST) != 0u) return; /* the game ends the match itself */
+        if ((*recomp_memory_u32(LOCKSTEP_FLAGS) & LOCKSTEP_LOST) != 0u) {
+            current = (RecompLiveSetupExchange){0};
+            return; /* the game ends the match itself */
+        }
         if (now - start >= WAIT_MS) {
+            current = (RecompLiveSetupExchange){0};
             log_setup("not answered by the opponent; keeping this side's", &setup);
             return;
         }

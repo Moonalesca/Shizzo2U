@@ -21,13 +21,15 @@ typedef struct RecompLiveMatchSetup {
 } RecompLiveMatchSetup;
 
 /* Content message (live_costumes.c lists the other kinds):
-     setup [6][version][nonce u32][echo u32][side][mode][tag][stage][picks]
-   Echo is the other's nonce, 0 before it is heard. A nonce is new for each
-   fight, so an answer that echoes it cannot be from an earlier one. */
+     setup [6][version][nonce u32][echo u32][side][mode][tag][stage][picks][done]
+   Echo is the other's nonce, 0 before it is heard. Done is 1 once this side
+   has heard its own nonce echoed, so a completed peer can re-echo a waiting
+   peer's retries without starting a reply loop. A nonce is new for each fight,
+   so an answer that echoes it cannot be from an earlier one. */
 enum {
     RECOMP_LIVE_SETUP_MESSAGE = 6u,
     RECOMP_LIVE_SETUP_VERSION = 1u,
-    RECOMP_LIVE_SETUP_BYTES = 22u,
+    RECOMP_LIVE_SETUP_BYTES = 23u,
 };
 
 typedef struct RecompLiveSetupExchange {

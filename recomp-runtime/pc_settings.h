@@ -52,6 +52,7 @@ enum RecompPcSetting {
     RECOMP_PC_SPARRING_DUMMY, /* CPU, 2P: first free pad controls the Sparring dummy (sparring_dummy.h) */
     RECOMP_PC_STAGE_SELECT,  /* Wide Hero, Original: Stage Select's layout (stage_select.h) */
     RECOMP_PC_VERSUS_CPU,    /* Options, Level 1-8: offline Versus CPU difficulty (vs_cpu.h) */
+    RECOMP_PC_DUMMY_PLAYBACK, /* Once, Loop: how a recorded Sparring dummy plays (sparring_record.h) */
     RECOMP_PC_SETTING_COUNT
 };
 
