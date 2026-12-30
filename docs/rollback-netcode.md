@@ -144,6 +144,13 @@ SyncTest.
   peers, outside the fight hash. SyncTest, and Loopback without
   `RECOMP_ROLLBACK_SKIP_HIDDEN_DRAW=1`, still step, save and restore it on
   every frame, since they compare those bytes.
+- The game's own cloth, hair, ribbons, ropes and grids (`0x5a740`) follow the
+  same rule: only draws read them, and they were about a third of a hidden
+  frame. Their nodes live in guest RAM, which a rewind does undo, so
+  `live_fight.c` keeps the last shown frame's nodes and puts them back before
+  the next one. Accessories, which move thrown items, still run on every
+  frame. The node pools (from `0x80b7a8`) differ between peers, outside the
+  fight hash.
 - Frames that write saves or present from the display mode change cannot be
   rewound. A rollback window must not reach back past one.
 - Both peers must produce identical floating-point results. Basic float
@@ -207,10 +214,15 @@ back 594 times (2,376 frames run again) and lag 8 over 900 frames 890 times
 match each other, so separate processes simulate the same frames. File
 times are reported to the guest: a loopback run reads the save folder's
 host write time into guest RAM (8 bytes at `0x49c304`), so two dumps
-compare only while that folder is unchanged between their runs. A hidden
-frame costs about 3.7 ms on the development machine (26.4 s more than the
-paced lag 0 run for 7,120 frames), so about three frames of rollback fit in
-a 60 Hz frame; longer delays need input delay as well.
+compare only while that folder is unchanged between their runs.
+
+With `RECOMP_ROLLBACK_SKIP_HIDDEN_DRAW=1`, as Live runs, a hidden frame at
+lag 8 costs about 0.7 ms in a Story fight and 1.0 to 1.1 ms in a four-fighter
+Tag fight on the development machine, plus about 0.2 ms for its save. Before
+cloth moved only on shown frames and a sound status stopped pumping its
+voice, the same runs, side by side, took 0.8 to 1.0 ms and 1.5 to 1.7 ms. On
+that Tag stage an effect asks for the status of all 40 voices once per
+object, about two million calls a second.
 
 Limits of this stage:
 

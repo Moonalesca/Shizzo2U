@@ -334,27 +334,133 @@ RECOMP_HIDDEN_DRAW_SKIP(001AA820, 0u)  /* stage25_draw_uv_scroll_layers */
    (0x8000) in param_3; never live across a frame boundary. */
 static bool hidden_nodraw_added;
 
-/* fighter_render_task (0x5a740, cdecl RET): still simulates cloth/hair/strands
-   and updates state, while setting bit 15 (0x8000) in param_3 (esp + 12) so
-   mesh skinning skips on hidden frames. live_accessory_item_update clears that
-   hook-added bit around 0x53680 so thrown-item pose writeback (0x53ffb-0x54047)
-   runs while model_draw (0x288aa0) still skips. Caller stack is restored. */
+/* A fighter's cloth, hair, ribbons, ropes and cloth grids: one record per
+   physics slot, which only the cloth code (0x4b000-0x5ae00) reads. Each family
+   is a count byte in the head and a table of entries, whose moving nodes lie in
+   the record's node pool. */
+enum {
+    PHYSICS_RECORDS = 0x0080b7a8u,
+    PHYSICS_STRIDE = 0xf994u,
+    PHYSICS_SLOTS = 4u,
+    PHYSICS_POOL = 0x2f18u,     /* the node pool, from here... */
+    PHYSICS_POOL_END = 0xf958u, /* ...to here */
+    PHYSICS_POOL_BYTES = PHYSICS_POOL_END - PHYSICS_POOL,
+    PHYSICS_NODE = 0x40u,
+    /* Head byte 0's reset bits for the families below. Bit 2 (accessories) moves
+       the fight, and bit 4 belongs to a family that is not skipped. */
+    PHYSICS_RESET_BITS = 0x01u | 0x02u | 0x20u,
+};
+
+static const struct { uint8_t count; uint16_t table, stride, nodes, most; } cloth_families[] = {
+    {0x02u, 0x0010u, 0x68u, 0x48u, 80u}, /* strands (0x591a0) */
+    {0x03u, 0x2090u, 0x7cu, 0x70u, 8u},  /* cloth strands (0x51f20) */
+    {0x08u, 0x2938u, 0x0cu, 0x08u, 16u}, /* ribbons (0x59970) */
+    {0x09u, 0x29f8u, 0xa0u, 0x9cu, 2u},  /* ropes (0x59c90) */
+    {0x0au, 0x2b38u, 0x7cu, 0x70u, 8u},  /* grids (0x57550) */
+};
+enum { CLOTH_FAMILIES = sizeof cloth_families / sizeof cloth_families[0], CLOTH_BLOCKS = 80u + 8u + 16u + 2u + 8u };
+
+typedef struct ClothBlock { uint32_t offset, size; } ClothBlock; /* in the node pool */
+
+/* The nodes as the last shown frame left them. */
+static struct {
+    uint8_t reset;  /* reset bits seen on hidden frames, for the next shown one */
+    bool rewound;   /* hidden frames ran since, so guest RAM holds older nodes */
+    uint32_t count;
+    ClothBlock blocks[CLOTH_BLOCKS];
+    uint8_t nodes[PHYSICS_POOL_BYTES];
+} held_cloth[PHYSICS_SLOTS];
+
+static uint32_t cloth_node_count(uint32_t family, const uint8_t *entry)
+{
+    switch (family) {
+    case 1u: return entry[5] * (entry[6] + 1u); /* the roots, then a row per substep */
+    case 2u: return entry[0] | (uint32_t)entry[1] << 8;
+    case 4u: return entry[5] * (uint32_t)entry[6];
+    default: return entry[0];
+    }
+}
+
+static uint32_t cloth_blocks(uint32_t record, ClothBlock *blocks)
+{
+    uint32_t count = 0u;
+    for (uint32_t f = 0u; f < CLOTH_FAMILIES; ++f) {
+        const uint32_t used = *recomp_memory(record + cloth_families[f].count, 1u);
+        for (uint32_t i = 0u; i < used && i < cloth_families[f].most; ++i) {
+            const uint8_t *entry = recomp_memory(
+                record + cloth_families[f].table + i * cloth_families[f].stride, cloth_families[f].stride);
+            uint32_t nodes;
+            memcpy(&nodes, entry + cloth_families[f].nodes, sizeof nodes);
+            const uint32_t offset = nodes - (record + PHYSICS_POOL);
+            const uint32_t size = cloth_node_count(f, entry) * PHYSICS_NODE;
+            if (offset < PHYSICS_POOL_BYTES && size <= PHYSICS_POOL_BYTES - offset)
+                blocks[count++] = (ClothBlock){offset, size};
+        }
+    }
+    return count;
+}
+
+/* fighter_render_task (0x5a740, cdecl RET): on hidden frames, set bit 15
+   (0x8000) in param_3 (esp + 12) so mesh skinning skips.
+   live_accessory_item_update clears that hook-added bit around 0x53680 so
+   thrown-item pose writeback (0x53ffb-0x54047) runs while model_draw (0x288aa0)
+   still skips. Caller stack is restored.
+
+   Only draws read the cloth, so it moves once per shown frame, from where the
+   last shown frame left it: hidden frames run with the families' counts at zero,
+   and the next shown frame first puts back the nodes a rewind undid. */
 extern void sub_0005A740(void);
 static void live_fighter_render_task(void)
 {
+    const uint32_t slot = *recomp_memory(recomp_runtime.registers.esp + 8u, 1u); /* param_2 */
+    const uint32_t record = PHYSICS_RECORDS + slot * PHYSICS_STRIDE;
     if (!recomp_live_skip_hidden_draw()) {
+        if (slot >= PHYSICS_SLOTS || (!held_cloth[slot].rewound && !recomp_live_skips_hidden_draws())) {
+            sub_0005A740();
+            return;
+        }
+        ClothBlock blocks[CLOTH_BLOCKS];
+        uint8_t *const pool = recomp_memory(record + PHYSICS_POOL, PHYSICS_POOL_BYTES);
+        uint32_t count = cloth_blocks(record, blocks);
+        /* Another costume's nodes stay where its load put them. */
+        if (held_cloth[slot].rewound && count == held_cloth[slot].count &&
+            memcmp(blocks, held_cloth[slot].blocks, count * sizeof *blocks) == 0) {
+            for (uint32_t i = 0u; i < count; ++i)
+                memcpy(pool + blocks[i].offset, held_cloth[slot].nodes + blocks[i].offset, blocks[i].size);
+        }
+        *recomp_memory(record, 1u) |= held_cloth[slot].reset;
+        held_cloth[slot].reset = 0u;
+        held_cloth[slot].rewound = false;
         sub_0005A740();
+        count = cloth_blocks(record, blocks);
+        for (uint32_t i = 0u; i < count; ++i)
+            memcpy(held_cloth[slot].nodes + blocks[i].offset, pool + blocks[i].offset, blocks[i].size);
+        memcpy(held_cloth[slot].blocks, blocks, count * sizeof *blocks);
+        held_cloth[slot].count = count;
         return;
     }
     const uint32_t options_arg = recomp_runtime.registers.esp + 12u;
-    uint32_t *const slot = recomp_memory_u32(options_arg);
-    const uint32_t saved = *slot;
+    uint32_t *const options = recomp_memory_u32(options_arg);
+    const uint32_t saved = *options;
     const bool prev = hidden_nodraw_added;
+    uint8_t counts[CLOTH_FAMILIES] = {0};
+    if (slot < PHYSICS_SLOTS) {
+        /* The task clears the reset bits once it has seen them. */
+        held_cloth[slot].reset |= *recomp_memory(record, 1u) & PHYSICS_RESET_BITS;
+        held_cloth[slot].rewound = true;
+        for (uint32_t f = 0u; f < CLOTH_FAMILIES; ++f) {
+            uint8_t *const used = recomp_memory(record + cloth_families[f].count, 1u);
+            counts[f] = *used;
+            *used = 0u;
+        }
+    }
     hidden_nodraw_added = (saved & 0x8000u) == 0u;
-    *slot = saved | 0x8000u;
+    *options = saved | 0x8000u;
     sub_0005A740();
     hidden_nodraw_added = prev;
     *recomp_memory_u32(options_arg) = saved;
+    for (uint32_t f = 0u; slot < PHYSICS_SLOTS && f < CLOTH_FAMILIES; ++f)
+        *recomp_memory(record + cloth_families[f].count, 1u) = counts[f];
 }
 
 extern void sub_00053680(void); /* fighter_accessory_item_update */
