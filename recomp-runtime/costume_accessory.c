@@ -10,6 +10,7 @@ enum { TEAMS = RECOMP_COSTUME_TEAMS, GIRLS = RECOMP_COSTUME_GIRLS, KINDS = RECOM
 static struct {
     bool configured;
     RecompSuitPack *pack;
+    RecompSuitDisc *disc;
     uint32_t count;
     int8_t *girl;
     bool *failed;
@@ -19,10 +20,14 @@ static struct {
     RecompCostumeAsset *shown[KINDS][RECOMP_COSTUME_BANKS];
 } state;
 
-RecompSuitPack *recomp_accessory_open_pack(void)
+RecompSuitPack *recomp_accessory_open_pack(const RecompSuitDisc *disc)
 {
-    const char *path = getenv("RECOMP_DOAX2_ACCESSORIES");
-    return path && *path ? recomp_suit_pack_open(path) : NULL;
+    const char *path = getenv("RECOMP_DOAX2_ACCESSORIES"), *recipes = getenv("RECOMP_DOAXBV_ACCESSORIES");
+    RecompSuitPack *pack = path && *path ? recomp_suit_pack_open(path) : NULL;
+    if (!disc || !recipes || !*recipes) return pack;
+    if (!pack) return recomp_suit_pack_open(recipes);
+    (void)recomp_suit_pack_append(pack, recipes);
+    return pack;
 }
 
 static int kind_of(uint32_t id)
@@ -35,7 +40,9 @@ bool recomp_accessory_enabled(void)
 {
     if (state.configured) return state.count != 0u;
     state.configured = true;
-    state.pack = recomp_accessory_open_pack();
+    const char *disc = getenv("RECOMP_DOAXBV_DISC");
+    state.disc = disc && *disc ? recomp_suit_disc_open(disc) : NULL;
+    state.pack = recomp_accessory_open_pack(state.disc);
     const uint32_t count = recomp_suit_pack_suit_count(state.pack);
     if (count == 0u) return false;
     state.girl = malloc(count);
@@ -149,7 +156,7 @@ RecompCostumeAsset *recomp_accessory_asset(unsigned bank, int girl, int kind)
     const int index = state.id[team][girl][kind] != 0 ? state.index[team][girl][kind] : -1;
     /* Unlike a suit it is small enough to read in the frame that first draws it. */
     if (index >= 0)
-        asset = recomp_costume_cache_get(&state.cache[kind], state.pack, NULL, index, state.failed,
+        asset = recomp_costume_cache_get(&state.cache[kind], state.pack, state.disc, index, state.failed,
             state.shown[kind], RECOMP_COSTUME_BANKS);
     state.shown[kind][bank] = asset;
     return asset;

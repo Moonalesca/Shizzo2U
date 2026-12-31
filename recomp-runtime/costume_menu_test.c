@@ -230,6 +230,17 @@ int main(void)
         fclose(seed);
     }
 
+    /* DOAXBV's accessory recipes follow the DOAX2 pack, or stand alone, and need a disc. */
+    set_env("RECOMP_DOAXBV_ACCESSORIES", "stub-recipes");
+    CHECK(recomp_accessory_open_pack(NULL) == &stub_accessory_pack && appended == NULL);
+    CHECK(recomp_accessory_open_pack(&stub_disc) == &stub_accessory_pack && strcmp(appended, "stub-recipes") == 0);
+    set_env("RECOMP_DOAX2_ACCESSORIES", "");
+    CHECK(recomp_accessory_open_pack(NULL) == NULL);
+    CHECK(recomp_accessory_open_pack(&stub_disc) == &stub_pack && strcmp(opened_pack, "stub-recipes") == 0);
+    set_env("RECOMP_DOAX2_ACCESSORIES", "stub-accessories");
+    set_env("RECOMP_DOAXBV_ACCESSORIES", "");
+    appended = opened_pack = NULL;
+
     /* The DOAX2 pack follows the DOAXBV recipes, or stands alone without their disc. */
     RecompSuitPack *pack;
     RecompSuitDisc *disc;

@@ -148,7 +148,7 @@ def _convert_accessory(item):
         return item, {}, [str(error)]
 
 
-def write_pack(path, converted, *, guard_root=None, what="swimsuit"):
+def write_pack(path, converted, *, guard_root=None, what="swimsuit", pack_head=PACK_HEAD):
     """Write (suit, {girl: chunks}, errors) results as a pack, storing equal chunks once. Returns its suit count."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -178,7 +178,7 @@ def write_pack(path, converted, *, guard_root=None, what="swimsuit"):
         if at > 0xFFFFFFFF:
             raise ValueError(f"the converted {what} data does not fit a pack")
         suits.sort(key=lambda suit: suit[:2])
-        head = [PACK_HEAD, struct.pack("<4I", len(codes), len(suits), len(places), sum(len(s[3]) for s in suits))]
+        head = [pack_head, struct.pack("<4I", len(codes), len(suits), len(places), sum(len(s[3]) for s in suits))]
         for code in codes:
             name, _shape, up, forward = doax2.GIRLS[code]
             head.append(struct.pack("<16s2f", name.encode(), up, forward))

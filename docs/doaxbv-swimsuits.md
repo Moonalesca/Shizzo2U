@@ -21,6 +21,9 @@ at load time every girl's character-exclusive swimsuits are refitted onto every
 other supported fighter's body so all 328 DOAXBV swimsuits are available to each
 fighter.
 
+The disc's 166 hats, hair ornaments, animal ears, glasses, bracelets and shoes
+come with the suits: see [Accessories](#accessories).
+
 Swimsuits from _Dead or Alive Xtreme 2_ (Xbox 360) can be added too, with or
 without a DOAXBV disc: see
 [DOAX2 swimsuits and accessories](#doax2-swimsuits-and-accessories).
@@ -59,6 +62,18 @@ disc the game is unchanged. If nothing happens on L3, the game log in
 `private/play-logs/` should show a `recomp costume inject: DOAXBV disc ...`
 line; "not usable" or "unset" there means the disc was not found.
 
+### Accessories
+
+Each fighter can wear one each of **Headwear**, **Glasses**, **Wristwear** and
+**Footwear**, from DOAXBV, DOAX2 or both. The first two go with any
+costume, and the last two only with a swimsuit, since they would cut through
+gloves and boots. Pick them on [Character Select](#on-character-select) or in the
+[L3 menu](#in-a-fight). What each fighter wears is kept until the game closes.
+
+DOAXBV's need nothing but its disc. Their recipes
+(`recipes/doaxbv-accessories.pack.gz`) are unpacked to `private/` like the suits'.
+They are named by kind and number, such as _Headwear 12 (DOAXBV)_.
+
 ### DOAX2 swimsuits and accessories
 
 Choose or drop your DOAX2 `.iso` on **Game** > **Import Disc** in the launcher.
@@ -82,11 +97,7 @@ left out. Suits are named by the disc's own code, their colour's number and
 their owner, such as _SP-E 1 Tina (DOAX2)_.
 
 The disc's 176 hats, hair ornaments, glasses, bracelets and shoes come with
-them, placed for each fighter. She can wear one each of **Headwear**,
-**Glasses**, **Wristwear** and **Footwear**. The first two go with any
-costume, and the last two only with a swimsuit, since they would cut through
-gloves and boots. Pick them on [Character Select](#on-character-select) or in the
-[L3 menu](#in-a-fight). What each fighter wears is kept until the game closes.
+them as further [accessories](#accessories), placed for each fighter.
 
 The launcher saves two choices in `private/launcher.json`:
 
@@ -199,9 +210,10 @@ a match; spectators can still open it read-only. She keeps the suit for the next
 fights until you leave DOA ONLINE.
 
 Everyone in the room who has a DOAXBV disc set sees it, spectators too: the
-games tell each other which suit is worn, never its files, and each draws it
-from its own disc. A player without a disc sees the costume under it. The same
-goes for DOAX2 suits and accessories and an imported DOAX2 disc.
+games tell each other which suit and accessories are worn, never their files, and
+each draws them from its own disc. A player without a disc sees the costume under
+them, and one with an older version sees the suit without DOAXBV accessories. The
+same goes for DOAX2 suits and accessories and an imported DOAX2 disc.
 DOA TV viewers do not see the fighters' suits.
 
 ### In Free Camera
@@ -275,9 +287,10 @@ After a cut or a new suit, skirts, chains and cloth start over from a standing
 pose and her legs rise under them in 6 steps, so a raised leg does not start on
 the wrong side. The lowest point of her body is their floor.
 
-A DOAX2 accessory is a rigid mesh on one bone with a placement for each girl.
-The converter moves head pieces from DOAX2's head to DOA2U's by their eyes, and
-makes hats a tenth larger to clear DOA2U's thicker hair. `costume_accessory.c`
+An accessory is a rigid mesh on one bone with a placement for each girl.
+The DOAX2 converter and `tools/doaxbv_accessories.py`, which writes DOAXBV's
+recipes from its disc, move head pieces from that game's head to DOA2U's by the
+eyes, and make hats a tenth larger to clear DOA2U's thicker hair. `costume_accessory.c`
 keeps what each girl of each team wears, and the injector draws it once the
 fighter's own draws are done, so lenses and veils blend over her face. Hats are
 drawn 3 cm nearer the camera, which hides hair just outside them. Heels come
@@ -310,8 +323,11 @@ from.
   used. Ribbons on the head (CS-A, ON-M) go with DOAX2's head, which DOA2U's
   own replaces.
 - Skirts can still clip a little on a fighter who sits or lies with her legs up.
-- Loose bangles do not swing, and long bangs or ribbons can still show through a
+- Loose bangles and DOAXBV's hanging ribbons do not swing, and long bangs or ribbons can still show through a
   hat.
+- DOAXBV's 8 pendants are left out: the disc has no place for them on a girl.
+  Seven of its animal ears are placed for one girl only, and fit the others as
+  they fit her.
 
 ## Runtime options
 
@@ -321,7 +337,8 @@ from.
 | `RECOMP_COSTUME_PACK` | The unpacked recipe pack. `tools/run_game.py` unpacks `recipes/doaxbv-suits.pack.gz` into `private/`. |
 | `RECOMP_DOAX2_PACK` | The imported DOAX2 suits (`private/doax2-suits.pack`). |
 | `RECOMP_DOAX2_ACCESSORIES` | The imported DOAX2 accessories (`private/doax2-accessories.pack`). |
-| `RECOMP_COSTUME_START_ACCESSORIES=<id>,...` | Test: every fighter starts in these accessories. An ID is 2000 (headwear), 2500 (glasses), 3000 (wristwear) or 3500 (footwear) plus the item's place on the disc. |
+| `RECOMP_DOAXBV_ACCESSORIES` | The unpacked DOAXBV accessory recipes (`private/doaxbv-accessories.pack`), used with `RECOMP_DOAXBV_DISC`. |
+| `RECOMP_COSTUME_START_ACCESSORIES=<id>,...` | Test: every fighter starts in these accessories. An ID is 2000 (headwear), 2500 (glasses), 3000 (wristwear) or 3500 (footwear) plus the item's place on the disc, or for DOAXBV's plus 249 and the number in its name (_Headwear 12 (DOAXBV)_ is 2261). |
 | `RECOMP_COSTUME_FAVORITES` | The favorites file. Default: `suit-favorites.txt` beside the recipe pack. |
 | `RECOMP_COSTUME_START_FAVORITE=1` | Each fighter starts in her first favorite (the launcher's **Start In Favorite**). |
 | `RECOMP_COSTUME_NATIVE_HANDS=0` | Uses DOAXBV's hands for every fighter. |

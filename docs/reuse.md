@@ -75,7 +75,9 @@ palette, with host-side drawing only and no guest RAM writes. DOA2U keeps its
 own animated head and, where the first stock costume is bare-handed, its live
 hands (re-seated onto the DOAXBV wrist); the other girls use the suit's
 morph-driven hands. It also keeps its Free Camera suit browsing (`LB` + D-pad).
-No DOA3 guest addresses are reused for the overlay.
+No DOA3 guest addresses are reused for the overlay. The accessory recipes
+(`recipes/doaxbv-accessories.pack.gz`) are this project's own, written by
+`tools/doaxbv_accessories.py`.
 
 The frame-buffer correction follows committed DOA3 fixes `bb479cf` and
 `c10423f`: constant-alpha blend decoding and the shared host-frame flag with

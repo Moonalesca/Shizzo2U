@@ -50,6 +50,7 @@
     "docs/netcode-audit.md",
     "private/README.md",
     "recipes/doaxbv-suits.pack.gz",
+    "recipes/doaxbv-accessories.pack.gz",
     "recomp-runtime/**",
     "tools/extract_iso.py",
     "tools/import_doa4_voices.py",
@@ -91,6 +92,8 @@
     "tools/costume_doax2.py",
     "tools/costume_doax2_physics.py",
     "tools/import_doax2_swimsuits.py",
+    "tools/doaxbv_accessories.py",
+    "tools/test_doaxbv_accessories.py",
     "tools/test_import_doax2_swimsuits.py",
     "tools/test_costume_doax2_physics.py",
     "tools/costume_doa4_rig.py",
@@ -262,6 +265,11 @@
       "path": "recipes/doaxbv-suits.pack.gz",
       "sha256": "d497ec029394220242f71eb4da9f658522ced87535ab8fce19dc0f72791080e4",
       "reason": "DOAXBV swimsuit recipes (gzip): disc offsets, assembly steps, bone, weld and material numbers and suit names, replayed against the player's own DOAXBV disc. No game asset bytes. Update the hash with the file."
+    },
+    {
+      "path": "recipes/doaxbv-accessories.pack.gz",
+      "sha256": "5b0c7b0d62fd9f971a04cbb63ce1bad6d0496715718875ddf97f909fd86303f4",
+      "reason": "DOAXBV accessory recipes (gzip) written by tools/doaxbv_accessories.py: disc offsets, placements, bone and material numbers and numbered names, replayed against the player's own DOAXBV disc. No game asset bytes. Update the hash with the file."
     },
     {
       "path": "tools/launcher-background.jpg",

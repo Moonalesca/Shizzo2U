@@ -343,14 +343,14 @@ show.
 - **Online.** **L3** on Character Select dresses your own fighter (disabled for
   active fighters during online fights so an accidental stick click cannot
   interrupt a match). Everyone in the room with a DOAXBV disc sees DOAXBV suits,
-  and everyone with an imported DOAX2 pack sees DOAX2 suits. Seeing accessories
-  takes this version or later and an import made with it.
+  and everyone with an imported DOAX2 pack sees DOAX2 suits. The same goes for
+  their accessories, from this version on (DOAX2's need an import made with it).
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
   netplay and SyncTest, on Direct3D 11 and SDL_GPU.
 - **Controls.** In a fight, **L3** (pad) opens and closes the menu;
   **LB / LT** P1 suit, **RB / RT** P2 suit, **X / B** favorite, **Y**
-  favorites-only. **D-pad up / down** moves from the suits to a DOAX2 accessory
+  favorites-only. **D-pad up / down** moves from the suits to an accessory
   row, where the same **LB / LT** and **RB / RT** change what is worn. Keyboard: **1** / **2** (or **F5** / **F6**, **Shift** goes
   back), **F** favorite (**Shift+F** for P2), **G** favorites-only. In Free
   Camera, **D-Pad Left** selects the next fighter and **LB + D-Pad Left/Right**
