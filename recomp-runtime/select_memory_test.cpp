@@ -177,7 +177,8 @@ uint32_t lastResolveStemUnlocked = 0xffffffffu;
 
 uint8_t characterAt(uint8_t cursor) { return cursor == 15u ? 20u : cursor == 3u ? 7u : cursor == 2u ? 6u : cursor == 0u ? 5u : 0xffu; }
 uint8_t cursorOf(uint8_t character) { return character == 20u ? 15u : character == 7u ? 3u : character == 6u ? 2u : character == 5u ? 0u : 8u; }
-uint8_t groupsOf(uint8_t character) { return character == 20u ? static_cast<uint8_t>(groupCount) : character == 7u ? 3u : 1u; }
+uint8_t helenaGroups = 3u;
+uint8_t groupsOf(uint8_t character) { return character == 20u ? static_cast<uint8_t>(groupCount) : character == 7u ? helenaGroups : 1u; }
 
 uint32_t arg(unsigned index) { return *recomp_memory_u32(recomp_runtime.registers.esp + 4u * index); }
 
@@ -424,7 +425,7 @@ int recomp_extra_costume_resolve_stock(unsigned character, unsigned stock_id, un
 bool recomp_extra_costume_resolve_legacy_stock(unsigned character, unsigned orig_stock_group,
     unsigned unlocked, uint8_t *group_out, uint8_t *col_out)
 {
-    if (!stubStockFolded || character != 7u || orig_stock_group != 2u || unlocked < 3u) return false;
+    if (!stubStockFolded || character != 7u || orig_stock_group != 2u || unlocked < 2u) return false;
     if (group_out != nullptr) *group_out = 1u;
     if (col_out != nullptr) *col_out = 1u;
     return true;
@@ -1152,6 +1153,11 @@ bool test_extra_costume()
     resetPad(0u, 0xffu);
     setupNewMatch();
     check(record(0u)[3] == 1u && lastIdCol == 1u, "legacy stock group resolves into folded row and column");
+    helenaGroups = 2u; /* past the raw count, but a color of an open outfit */
+    freshRecords();
+    resetPad(0u, 0xffu);
+    check(record(0u)[3] == 1u && lastIdCol == 1u, "legacy pick of an open outfit's color is kept");
+    helenaGroups = 3u;
     for (const char *key : {"s:", "s:abc", "s:1abc", "s:80", "s:258", "s:9999999999999999999999"}) {
         writePicks(path, std::string("{\"pick0Character\":7,\"pick0Costume\":2,\"pick0CostumeKey\":\"") + key + "\"}");
         recomp_select_memory_install(path.string().c_str(), false);
