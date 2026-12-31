@@ -57,12 +57,15 @@ enum {
     ADDR_MATCH_SIDE_LIFE = 0x0087ae54u,    /* i16[2], stride 0x94 */
     ADDR_MATCH_SIDE_RECENT = 0x0087ae5cu,  /* u16[2], stride 0x94: damage lately taken, which runs down between combos */
     ADDR_MATCH_SIDE_MOTION = 0x0087ae67u,  /* u8[2], stride 0x94: motion class */
-    MOTION_KNOCKED = 9u,                   /* launched or knocked down; 8 is only staggered */
+    ADDR_MATCH_SIDE_MOVE = 0x0087ae62u,    /* u16[2], stride 0x94 */
+    MOTION_HIT = 9u,                       /* knocked down by moves from MOVE_KNOCKED on, else hit standing */
+    MOVE_KNOCKED = 0xeeu,                  /* see frame_data.c */
     MOTION_THROWN = 10u,
     MATCH_SIDE_STRIDE = 0x94u,
     ADDR_BATTLE_STATE = 0x008a3968u,       /* u32: 2 in a round, less before it, more after it */
     ADDR_TASKS_SUSPENDED = 0x008783c9u,    /* u8: non-zero while paused */
     ADDR_STAGE_GROUND = 0x00e0d690u,       /* the height grid 0x146920 reads: see game_stage_height.c */
+    ADDR_STAGE_SPECIAL = 0x00e0d64cu,      /* u32: the cells whose 0xe000 tiles have no ground */
     ADDR_STAGE_SLOT = 0x008783a9u,         /* u8 index into the stage kinds below */
     ADDR_STAGE_KINDS = 0x0087cfa4u,        /* u8[2] */
     STAGE_KIND_TILED = 0x37u,              /* its grid is one tile of several */
@@ -125,8 +128,8 @@ static struct {
 enum { FALLING = RECOMP_ACCESSORY_FACE + 1 };
 static struct {
     uint32_t present;
-    int16_t life;
     float head[3];
+    int16_t life[FALLING]; /* as the hit that took it off left it */
     const RecompCostumeAsset *asset[FALLING];
     RecompAccessoryFall item[FALLING];
 } falls[FIGHTERS];
@@ -897,12 +900,16 @@ static float stage_ground(float x, float z)
         (uint32_t)((z - grid.min_z) / grid.cell + 0.5f);
     if (!guest_addr_ok(grid.cells + cell * 2u, 2u)) return INFINITY;
     const uint16_t height = *recomp_memory_u16(grid.cells + cell * 2u);
-    return height >> 12 ? INFINITY : (float)height / grid.scale + grid.base + 1.0f;
+    /* 0xf000 is outside this part of the stage (0x145080). */
+    if (height >> 12 == 0xfu || (height >> 12 == 0xeu && *recomp_memory_u32(ADDR_STAGE_SPECIAL) == grid.cells)) return INFINITY;
+    return (float)(height & 0xfffu) / grid.scale + grid.base + 1.0f;
 }
 
-/* Knocks the hat and glasses off once enough damage comes with a knockdown or throw, as the game does its own
-   costumes' items, and moves them. They are back on for the next round, and when the life the hit
-   cost is back: Sparring refilled it, or a rewind online took the hit back. */
+/* Knocks the hat and glasses off once enough damage comes with a knockdown or throw, as the game does
+   its own costumes' items, and moves them. They are back on for the next round, and when the life
+   that hit cost is back: Sparring refilled it, or a rewind online undid it.
+   shortcut: her own draws call this, so in Tag Battle they vanish while she is tagged out; draw them
+   apart from her if players mind. */
 static void move_falls(void)
 {
     static const uint16_t holds[FALLING] = {30u, 45u}; /* damage, of a life of 300 */
@@ -914,27 +921,27 @@ static void move_falls(void)
     if (since <= 0) return;
     falls[trailing.slot].present = present;
     const uint32_t round = *recomp_memory_u32(ADDR_BATTLE_STATE);
-    bool back = round < 2u, knocked = false;
+    bool knocked = false;
     uint16_t recent = 0u;
+    int16_t life = INT16_MIN;
     for (unsigned side = 0u; side < TEAMS; ++side) {
         if (active_side_slot(side) != (int)trailing.slot) continue;
-        const int16_t life = (int16_t)*recomp_memory_u16(ADDR_MATCH_SIDE_LIFE + side * MATCH_SIDE_STRIDE);
-        back |= life > falls[trailing.slot].life;
-        falls[trailing.slot].life = life;
+        life = (int16_t)*recomp_memory_u16(ADDR_MATCH_SIDE_LIFE + side * MATCH_SIDE_STRIDE);
         recent = *recomp_memory_u16(ADDR_MATCH_SIDE_RECENT + side * MATCH_SIDE_STRIDE);
         const uint8_t motion = *recomp_memory(ADDR_MATCH_SIDE_MOTION + side * MATCH_SIDE_STRIDE, 1u);
-        knocked = !back && (motion == MOTION_KNOCKED || motion == MOTION_THROWN);
+        const uint16_t move = *recomp_memory_u16(ADDR_MATCH_SIDE_MOVE + side * MATCH_SIDE_STRIDE);
+        knocked = round >= 2u && (motion == MOTION_THROWN || (motion == MOTION_HIT && move >= MOVE_KNOCKED));
     }
     for (unsigned k = 0u; k < FALLING; ++k) {
         RecompAccessoryFall *f = &falls[trailing.slot].item[k];
         RecompCostumeAsset *a = trailing.assets[k];
-        if (back || a != falls[trailing.slot].asset[k]) f->off = false;
-        falls[trailing.slot].asset[k] = a;
         if (!a) continue;
+        if (round < 2u || life > falls[trailing.slot].life[k]) f->off = false;
         if (!f->off && knocked && recent >= holds[k]) {
             float speed[3];
             for (unsigned c = 0u; c < 3u; ++c) speed[c] = since == 1 ? head[12u + c] - falls[trailing.slot].head[c] : 0.0f;
             const float floor = stage_ground(head[12], head[14]);
+            falls[trailing.slot].life[k] = life;
             recomp_accessory_fall_start(f, a, head, speed, floor < head[13] ? floor : head[13] - 1.0f);
         }
         if (f->off) recomp_accessory_fall_step(f, a, stage_ground);
@@ -1103,6 +1110,10 @@ bool recomp_costume_inject_draw(uint32_t vertex_data, const float world[16],
         const bool fits = keep_head && (asset || k == RECOMP_ACCESSORY_HEAD || k == RECOMP_ACCESSORY_FACE);
         accessories[k] = fits ? recomp_accessory_asset(menu_bank, girl, k) : NULL;
         accessorized |= accessories[k] != NULL;
+        if (k < FALLING && accessories[k] != falls[s].asset[k]) {
+            falls[s].asset[k] = accessories[k];
+            falls[s].item[k].off = false;
+        }
     }
     if (!asset && (!accessorized || is_head || is_head_rigid)) return false;
 

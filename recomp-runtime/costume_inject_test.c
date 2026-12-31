@@ -46,7 +46,10 @@ enum {
     ADDR_MATCH_SIDE_BANK = 0x0087ae51u,
     ADDR_MATCH_SIDE_LIFE = 0x0087ae54u,
     ADDR_MATCH_SIDE_RECENT = 0x0087ae5cu,
+    ADDR_MATCH_SIDE_MOVE = 0x0087ae62u,
     ADDR_MATCH_SIDE_MOTION = 0x0087ae67u,
+    ADDR_STAGE_GROUND = 0x00e0d690u,
+    ADDR_STAGE_SPECIAL = 0x00e0d64cu,
     ADDR_BATTLE_STATE = 0x008a3968u,
     ADDR_TASKS_SUSPENDED = 0x008783c9u,
     MATCH_SIDE_STRIDE = 0x94u,
@@ -1641,6 +1644,9 @@ static int test_hits_knock_the_hat_off(void)
         memcmp(submitted.draws[0].interp_world[0], kIdentity, sizeof kIdentity) == 0)
     CHECK(!HAT_OFF(2u, 250u, 0u, 0u));
     CHECK(!HAT_OFF(2u, 200u, 50u, 8u)); /* hit, but on her feet */
+    *recomp_memory(ADDR_MATCH_SIDE_MOVE, 1u) = 0xedu;
+    CHECK(!HAT_OFF(2u, 200u, 50u, 9u));
+    *recomp_memory(ADDR_MATCH_SIDE_MOVE, 1u) = 0xeeu;
     CHECK(!HAT_OFF(2u, 180u, 20u, 9u));
     CHECK(HAT_OFF(2u, 150u, 50u, 9u));
     CHECK(submitted.count == 1u && memcmp(before, guest_ram, TEST_RAM_SIZE) == 0);
@@ -1653,12 +1659,42 @@ static int test_hits_knock_the_hat_off(void)
     stub_swap_counter -= 2u; /* SyncTest draws a present again */
     CHECK(HAT_OFF(2u, 150u, 0u, 0u) && accessory_pose.head_ty == held);
     CHECK(HAT_OFF(3u, 100u, 60u, 9u)); /* knocked out */
-    CHECK(!HAT_OFF(2u, 180u, 0u, 0u)); /* a rewind took the hits back */
+    CHECK(HAT_OFF(2u, 150u, 0u, 0u)); /* a rewind took only the last hit back */
+    CHECK(!HAT_OFF(2u, 180u, 0u, 0u)); /* and then the one that knocked it off */
     CHECK(HAT_OFF(2u, 150u, 40u, 10u)); /* thrown */
     CHECK(!HAT_OFF(1u, 150u, 40u, 9u)); /* the next round */
     CHECK(HAT_OFF(2u, 150u, 40u, 9u));
+    *recomp_memory(ADDR_TASKS_SUSPENDED, 1u) = 1u;
     stub_accessories[0][RECOMP_ACCESSORY_HEAD] = &other;
     CHECK(!HAT_OFF(2u, 150u, 0u, 0u));
+    *recomp_memory(ADDR_TASKS_SUSPENDED, 1u) = 0u;
+    CHECK(HAT_OFF(2u, 150u, 40u, 9u));
+    stub_accessories[0][RECOMP_ACCESSORY_HEAD] = NULL; /* taken off and put on again */
+    (void)HAT_OFF(2u, 150u, 0u, 0u);
+    stub_accessories[0][RECOMP_ACCESSORY_HEAD] = &other;
+    CHECK(!HAT_OFF(2u, 150u, 0u, 0u));
+
+    /* On a stage of one height 0.5 m down, flagged cells are ground and those outside it are not:
+       there it falls 1 m. The mesh lies far below, so that it lands at once. */
+    for (unsigned v = 0u; v < 3u; ++v) skinned[8u * v + 1u] = -10.0f;
+    float level = 0.0f;
+    const uint32_t cells = 0x00100000u;
+    const float grid[7] = {1.0f, 1.0f, -6.5f, -4.0f, -4.0f, 4.0f, 4.0f};
+    memcpy(recomp_memory(ADDR_STAGE_GROUND, sizeof grid), grid, sizeof grid);
+    *recomp_memory_u32_checked(ADDR_STAGE_GROUND + 0x20u) = 9u;
+    *recomp_memory_u32_checked(ADDR_STAGE_GROUND + 0x24u) = cells;
+    static const struct { uint16_t cell; bool special; float ground; } heights[] = {
+        {0x0005u, false, -0.5f}, {0x1005u, false, -0.5f}, {0xe005u, false, -0.5f}, {0xe005u, true, -1.0f}, {0xf005u, false, -1.0f}};
+    for (unsigned i = 0u; i < sizeof heights / sizeof heights[0]; ++i) {
+        for (uint32_t c = 0u; c < 81u; ++c) {
+            *recomp_memory(cells + 2u * c, 1u) = (uint8_t)heights[i].cell;
+            *recomp_memory(cells + 2u * c + 1u, 1u) = (uint8_t)(heights[i].cell >> 8);
+        }
+        *recomp_memory_u32_checked(ADDR_STAGE_SPECIAL) = heights[i].special ? cells : 0u;
+        CHECK(!HAT_OFF(1u, 150u, 0u, 0u) && HAT_OFF(2u, 150u, 40u, 9u));
+        if (i == 0u) level = accessory_pose.head_ty - heights[i].ground;
+        CHECK(approx(accessory_pose.head_ty - level, heights[i].ground));
+    }
 #undef HAT_OFF
     free(before);
     memset(stub_accessories, 0, sizeof stub_accessories);

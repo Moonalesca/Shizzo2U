@@ -307,8 +307,9 @@ drawn legs are 4 cm shorter so that she still stands on the floor.
 A knockdown or throw takes her hat off once her latest hits cost 30 of her 300 life,
 and her glasses at 45, as DOA2U does with its own costumes' items. They
 tumble to the ground (`accessory_fall.c`), pass through the fighters, and stay
-there until the next round. They are also back on when her life goes up, as in
-Sparring or when a rewind online takes the hit back. All of it is drawing: each
+there until the next round. They are also back on when the life that hit cost is
+back, as in Sparring or when a rewind online undoes it. In Tag Battle they are not
+drawn while she is tagged out. All of it is drawing: each
 player's game drops them by itself, so they may lie elsewhere on the other screen.
 
 The fighter's own head, hair and eyes stay DOA2U's, so the overlay joins them
