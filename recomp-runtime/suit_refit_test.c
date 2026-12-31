@@ -544,6 +544,8 @@ int main(void)
         thighA->parts[4].file_index = 4u;
         thighA->part_count = 5u;
         thighA->chains[0].shape.bone = thighA->skirts[0].shape.bone = 6u;
+        thighA->chains[0].tied = true;
+        thighA->chains[0].rope.bone = 6u;
         OutBuf cloth = serialize_cloth(thighA, 2u);
         thighA->cloth = calloc(1, sizeof *thighA->cloth);
         CHECK(mc_load(thighA->cloth, cloth.p, cloth.n));
@@ -563,6 +565,7 @@ int main(void)
         }
         CHECK(saw_thigh);
         CHECK(fabsf(moved->chains[0].shape.root[0] - thighA->chains[0].shape.root[0] + 0.04f) < 1e-5f);
+        CHECK(moved->chains[0].tied && fabsf(moved->chains[0].rope.end[0] - thighA->chains[0].rope.end[0] + 0.04f) < 1e-5f);
         CHECK(fabsf(moved->skirts[0].shape.root[1][0] - thighA->skirts[0].shape.root[1][0] + 0.04f) < 1e-5f);
         CHECK(fabsf(moved->skirts[0].shape.length[1] - thighA->skirts[0].shape.length[1]) < 1e-5f);
         CHECK(fabsf(moved->chains[0].shape.collider[0].p[1]) < 1e-5f); /* on a bone that did not move */

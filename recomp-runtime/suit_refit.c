@@ -1617,7 +1617,7 @@ bool recomp_suit_refit_compose(const RecompCostumeAsset *body_src,
             warp_chain_shape(&kd->shape, warp, rest_src, rest_dst);
             kd->tied = ks->tied;
             kd->rope = ks->rope;
-            if (kd->tied && !warp->identity)
+            if (kd->tied && !is_head_bone(kd->rope.bone))
                 warp_bone_point(warp, kd->rope.bone, rest_src, rest_dst, kd->rope.end, kd->rope.end, NULL);
             kd->ref = malloc(((size_t)ks->ref_count + 1u) * sizeof *kd->ref);
             if (!kd->ref) { ok = false; break; }
