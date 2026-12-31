@@ -35,23 +35,6 @@ static void set_length(float v[3], float length)
     if (l > 0.0f) for (unsigned k = 0; k < 3u; ++k) v[k] *= length / l;
 }
 
-/* DOAXBV 0x00060710: a tip inside the capsule is pushed straight out of it
-   (round ends past its extent). */
-static bool clear_capsule(const RecompSuitChainCollider *k, float t[3])
-{
-    const unsigned ax = k->axis > 2u ? 1u : k->axis;
-    const unsigned ia = ax == 0u ? 2u : 0u, ib = ax == 2u ? 1u : ax == 0u ? 1u : 2u;
-    const float da = t[ia] - k->a, db = t[ib] - k->b;
-    const float e = t[ax] > k->high ? t[ax] - k->high : t[ax] < k->low ? t[ax] - k->low : 0.0f;
-    if (k->radius <= 0.0f) return false;
-    const float d2 = e * e + da * da + db * db;
-    if (d2 >= k->radius * k->radius) return false;
-    const float d = sqrtf(d2);
-    const float s = d > 0.0f ? (k->radius - d) / d : 1.0f;
-    t[ax] += e * s; t[ia] += da * s; t[ib] += db * s;
-    return true;
-}
-
 static void prepare_inv_bones(const RecompSuitChainShape *shape, const float (*bones)[16], float inv_bones[32][16])
 {
     uint32_t ready = 0u;
@@ -64,7 +47,7 @@ static void prepare_inv_bones(const RecompSuitChainShape *shape, const float (*b
     }
 }
 
-/* DOAXBV 0x0005FEE0: the link's tip against each capsule in its bone's
+/* DOAXBV 0x0005FEE0: the link's tip against each shape in its bone's
    frame; if any moved it, the link points at the new tip, at its length. */
 static void collide(const RecompSuitChainShape *shape, const float (*bones)[16],
     const float inv_bones[32][16], const float p[3], float link[3])
@@ -73,11 +56,12 @@ static void collide(const RecompSuitChainShape *shape, const float (*bones)[16],
     bool hit = false;
     for (unsigned k = 0; k < 3u; ++k) t[k] = p[k] + link[k];
     for (uint32_t i = 0; i < shape->collider_count; ++i) {
-        const RecompSuitChainCollider *k = &shape->collider[i];
+        const RecompSuitSkirtCollider *k = &shape->collider[i];
         if (k->bone >= 32u) continue;
-        float local[3];
+        float local[3], push[3];
         point_by(t, inv_bones[k->bone], local);
-        if (!clear_capsule(k, local)) continue;
+        if (!recomp_suit_clear_shape(k, local, local, push)) continue;
+        for (unsigned c = 0; c < 3u; ++c) local[c] += push[c];
         point_by(local, bones[k->bone], t);
         hit = true;
     }

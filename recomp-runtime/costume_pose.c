@@ -4,6 +4,7 @@
 #include "costume_pose.h"
 
 #include "d3d_draw_model.h"
+#include "multi_cloth_internal.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -1119,6 +1120,41 @@ static void move_skirts(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
     for (uint32_t i = 0; i < a->part_count && i < 256u; ++i) if (moved[i]) moved_normals(pose, &a->parts[i]);
 }
 
+static void free_cloth(RecompCostumeFighterPose *pose)
+{
+    if (pose->cloth) mc_free(pose->cloth);
+    free(pose->cloth);
+    pose->cloth = NULL;
+    pose->cloth_asset = NULL;
+    pose->cloth_serial = 0u;
+}
+
+static void move_cloth(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
+    const float bank[RECOMP_COSTUME_DOAX_BONES][16])
+{
+    if (!a->cloth || !skirt_physics_enabled()) return;
+    if (!pose->cloth || pose->cloth_asset != a || pose->cloth_serial != a->serial) {
+        free_cloth(pose);
+        pose->cloth = mc_clone(a->cloth);
+        if (!pose->cloth) return;
+        pose->cloth_asset = a;
+        pose->cloth_serial = a->serial;
+    }
+    static const float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float inverse[RECOMP_COSTUME_DOAX_BONES][16];
+    for (uint32_t b = 0; b < RECOMP_COSTUME_DOAX_BONES; ++b) invert_affine(bank[b], inverse[b]);
+    mc_step(pose->cloth, bank, inverse, false, false);
+    for (uint32_t i = 0; i < pose->cloth->layer_count; ++i) {
+        const McLayer *l = &pose->cloth->layers[i];
+        for (uint32_t w = 0; w < l->write_count; ++w) {
+            const McWrite *wr = &l->writes[w];
+            float vertex[6];
+            if (mc_vertex(l, wr, world, vertex))
+                memcpy(a->parts[wr->obj].skinned + (size_t)(wr->vb_offset & 0x7fffffffu) / 32u * 8u, vertex, sizeof vertex);
+        }
+    }
+}
+
 static bool hand_vertex_morphed(const RecompCostumePart *p, uint32_t v)
 {
     const float *fi = p->fist + 3u * v;
@@ -1398,6 +1434,7 @@ void recomp_costume_pose_free(RecompCostumeFighterPose *pose)
     free(pose->skirt);
     free(pose->chain);
     free(pose->normal_scratch);
+    free_cloth(pose);
     pose->skirt = NULL;
     pose->chain = NULL;
     pose->normal_scratch = NULL;
@@ -1459,6 +1496,7 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     }
     if (carriage_ptr != NULL) wrap_cloth(a);
     move_skirts(pose, a, bank);
+    move_cloth(pose, a, bank);
 }
 
 void recomp_costume_pose_accessory(RecompCostumeAsset *a, const float bank[RECOMP_COSTUME_DOAX_BONES][16])

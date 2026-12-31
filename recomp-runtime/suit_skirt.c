@@ -151,12 +151,11 @@ static void closest(const float a[3], const float b[3], const float c[3], const 
     *t = tn;
 }
 
-/* How far to move hem segment a-b (collider frame) to clear one shape;
-   false when it is clear. Capsule (type 3): p0 its axis (0 x, 1 y, 2 z),
-   p1 and p2 its centre on the other two axes in order, p3 its radius, p4..p5
+/* Capsule (type 3): p0 its axis (0 x, 1 y, 2 z), p1 and p2 its centre across
+   it (axis 0: z then y; axis 1: x then z; axis 2: x then y), p3 its radius, p4..p5
    its extent along the axis (rounded ends). Sphere (4): centre p0..p2,
    radius p3. Ellipsoid (5): centre p0..p2, radii p3..p5. */
-static bool clear_shape(const RecompSuitSkirtCollider *k, const float a[3], const float b[3], float push[3])
+bool recomp_suit_clear_shape(const RecompSuitSkirtCollider *k, const float a[3], const float b[3], float push[3])
 {
     float c0[3], c1[3], radius;
     float s, t, x[3], y[3], v[3];
@@ -185,7 +184,7 @@ static bool clear_shape(const RecompSuitSkirtCollider *k, const float a[3], cons
         return true;
     }
     if (k->type == 3u) {
-        const unsigned axis = (unsigned)k->p[0] > 2u ? 1u : (unsigned)k->p[0], o1 = axis == 0u ? 1u : 0u, o2 = axis == 2u ? 1u : 2u;
+        const unsigned axis = (unsigned)k->p[0] > 2u ? 1u : (unsigned)k->p[0], o1 = axis == 0u ? 2u : 0u, o2 = axis == 1u ? 2u : 1u;
         c0[axis] = k->p[4]; c1[axis] = k->p[5];
         c0[o1] = c1[o1] = k->p[1]; c0[o2] = c1[o2] = k->p[2];
         radius = k->p[3];
@@ -227,7 +226,7 @@ static void collide_row(const RecompSuitSkirtShape *shape, const float (*bones)[
             float ta[3], tb[3], la[3], lb[3], push[3], world[3];
             for (unsigned i = 0; i < 3u; ++i) { ta[i] = p[a][i] + l[a][i]; tb[i] = p[c][i] + l[c][i]; }
             point_by(ta, inverse, la); point_by(tb, inverse, lb);
-            if (!clear_shape(col, la, lb, push)) continue;
+            if (!recomp_suit_clear_shape(col, la, lb, push)) continue;
             direction_by(push, bones[col->bone], world);
             for (unsigned i = 0; i < 3u; ++i) { l[a][i] += world[i]; l[c][i] += world[i]; }
         }

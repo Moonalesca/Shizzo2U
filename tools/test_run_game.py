@@ -1310,6 +1310,15 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     sync_pending_doax2_swimsuits()
                 self.assertEqual(call.call_count, 1)
 
+                # A failure from a version that made another pack does not hold this one's import back.
+                failed = root / optional_discs.FAILED_DOAX2_SWIMSUITS
+                for older in (f"{disc.resolve()}\n", f"{disc.resolve()}\npack version 2\n"):
+                    failed.write_text(older, encoding="utf-8")
+                    with patch("run_game.subprocess.call", return_value=1) as call:
+                        sync_pending_doax2_swimsuits()
+                        sync_pending_doax2_swimsuits()
+                    self.assertEqual(call.call_count, 1)
+
                 optional_discs.retry_doax2_swimsuits(root)
 
                 def fake_import(cmd):

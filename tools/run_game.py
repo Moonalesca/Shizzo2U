@@ -455,7 +455,7 @@ def sync_pending_doax2_swimsuits():
     if saved is None:
         if (ROOT / optional_discs.DOAX2_PACK).is_file():
             print("DOAX2 swimsuits are from an older import; re-import your DOAX2 disc to include all seven "
-                  "fighters, every exclusive suit and the accessories.", file=sys.stderr, flush=True)
+                  "fighters, every exclusive suit, their moving skirts and ribbons, and the accessories.", file=sys.stderr, flush=True)
         return
     if optional_discs.doax2_swimsuits_failed(ROOT, saved):
         return

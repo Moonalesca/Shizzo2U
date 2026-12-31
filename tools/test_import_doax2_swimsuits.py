@@ -110,14 +110,15 @@ class ConverterTests(unittest.TestCase):
         self.assertEqual(set(doax2.OWNERS), {"vks", "vay", "vco", "vtn", "vhe", "vle", "vht", "vcr", "vls"})
         with mock.patch.object(doax2, "Xpr"), \
                 mock.patch.object(doax2, "Model", return_value=mock.Mock(parts=[b"part"], covered_bones={0, 2})):
-            self.assertIsNone(doax2.suit(b"", make_cat({1: [0, 5, 2, 6]}), 3, {}, 0))
-            self.assertIsNotNone(doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0))
+            self.assertIsNone(doax2.suit(b"", make_cat({1: [0, 5, 2, 6]}), 3, {}, 0, 0))
+            suit = doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0, 0)
+            self.assertEqual(suit.physics, bytes(12))  # no skirts, chains or cloth
         # A CAT listing both bones 0 and 2 must still be rejected if one emitted no parts (e.g. placeholder only).
         for covered in ({0}, {2}, set()):
             with mock.patch.object(doax2, "Xpr"), \
                     mock.patch.object(doax2, "Model", return_value=mock.Mock(parts=[b"part"], covered_bones=covered)):
                 with self.assertRaisesRegex(ValueError, "no chest or hip"):
-                    doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0)
+                    doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0, 0)
 
 
     def test_a_forearm_follows_only_its_bone_and_an_upper_arm_its_half_twist_bone(self):
@@ -130,6 +131,7 @@ class ConverterTests(unittest.TestCase):
             struct.pack_into(">3H", data, 400, 0, 1, 2)
             model = doax2.Model.__new__(doax2.Model)
             model.xpr, model.cloth, model.hands, model.parts, model.covered_bones = mock.Mock(d=bytes(data)), False, {}, [], set()
+            model.bone, model.vertices, model.placed, model.first_part = {}, {}, {}, 20
             model.xpr.of.return_value = [None]
             model.geometry, model.info = mock.Mock(offs={obj: 0}), mock.Mock(offs={obj: 0})
             model.vertex_buffers, model.index_buffers = [(0, 512)], [(400, 6)]
@@ -139,20 +141,25 @@ class ConverterTests(unittest.TestCase):
             with mock.patch.object(doax2, "Chunk", return_value=mock.Mock(offs=[256])), \
                     mock.patch.object(doax2, "decls", return_value=[(0, 0, 4, 0, 32, [])]), \
                     mock.patch.object(doax2, "_vertices", return_value=rows) as vertices:
-                model._object(own_bone, obj)
+                model.add_object(own_bone, obj)
             self.assertEqual(vertices.call_args.args[-1], len(palette) == 3)
             count, = struct.unpack_from("<I", model.parts[0], 28)
             self.assertEqual([struct.unpack_from("<I", model.parts[0], 32 + 68 * i)[0] for i in range(count)], want)
+            # Physics finds the disc's vertices 0 to 2 in the part, and that no triangle uses the last.
+            self.assertEqual(sorted(model.placed[obj]), [0, 1, 2])
+            self.assertEqual({part for places in model.placed[obj].values() for part, _ in places}, {20})
+            self.assertEqual((model.bone[obj], len(model.vertices[obj])), (own_bone, 4))
 
     def test_object_rejects_oversized_bone_palette_and_index_budget_before_allocating(self):
         data = bytearray(512)
         struct.pack_into(">3I", data, 0x34, 11, 0, 1_000_000)
         model = doax2.Model.__new__(doax2.Model)
         model.xpr, model.cloth, model.hands, model.parts, model.covered_bones = mock.Mock(d=bytes(data)), False, {}, [], set()
+        model.bone, model.vertices, model.placed, model.first_part = {}, {}, {}, 20
         model.geometry, model.info = mock.Mock(offs={11: 0}), mock.Mock(offs={11: 0})
         with mock.patch.object(doax2, "Chunk", return_value=mock.Mock(offs=[])):
             with self.assertRaisesRegex(ValueError, "1000000 bones"):
-                model._object(4, 11)
+                model.add_object(4, 11)
 
         # Over-budget material strip length fails before np.frombuffer / _triangles run.
         data = bytearray(512)
@@ -168,7 +175,7 @@ class ConverterTests(unittest.TestCase):
                 mock.patch.object(doax2, "decls", return_value=[(0, 0, 4, 0, 32, [])]), \
                 mock.patch.object(doax2, "_triangles") as triangles:
             with self.assertRaisesRegex(ValueError, "strip indices"):
-                model._object(4, 11)
+                model.add_object(4, 11)
         triangles.assert_not_called()
 
         # Aggregate model index budget also rejects before allocating.
@@ -180,7 +187,7 @@ class ConverterTests(unittest.TestCase):
                 mock.patch.object(doax2, "decls", return_value=[(0, 0, 4, 0, 32, [])]), \
                 mock.patch.object(doax2, "_triangles") as triangles:
             with self.assertRaisesRegex(ValueError, "strip indices"):
-                model._object(4, 11)
+                model.add_object(4, 11)
         triangles.assert_not_called()
 
 
@@ -230,7 +237,7 @@ class ConverterTests(unittest.TestCase):
                 def __init__(self, *_args, **_options):
                     self.textures, self.parts = [b"tex"], []
 
-                def _object(self, _bone, _obj, points=points):
+                def add_object(self, _bone, _obj, points=points):
                     self.parts.append(part(points))
 
             with mock.patch.object(doax2, "Xpr") as xpr, mock.patch.object(doax2, "Model", Model):
@@ -345,11 +352,16 @@ class PackTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(), data)
             self.assertEqual([p.name for p in path.parent.iterdir()], [path.name])
 
-    def test_image_chunks_refuses_mismatched_suit_texture_base(self):
+    def test_image_chunks_refuses_a_suit_made_for_another_body(self):
         body = mock.Mock(textures=[b"t0", b"t1"], parts=[b"b0"], hand_offsets=[])
-        suit = mock.Mock(first_texture=1, textures=[b"s0"], parts=[b"p0"])
-        with self.assertRaisesRegex(ValueError, "texture base"):
-            doax2.image_chunks(body, suit, {})
+        suit = mock.Mock(first_texture=2, first_part=1, textures=[b"s0"], parts=[b"p0"], physics=b"moves")
+        with mock.patch.object(doax2, "header", return_value=b"head"):
+            self.assertEqual(doax2.image_chunks(body, suit, {}),
+                             [b"head", b"t0", b"t1", b"s0", b"b0", b"p0", bytes(8 + 2 * 68 + 4), b"moves"])
+        for textures, parts in ((1, 1), (2, 0)):
+            suit.first_texture, suit.first_part = textures, parts
+            with self.assertRaisesRegex(ValueError, "does not follow its body"):
+                doax2.image_chunks(body, suit, {})
 
     def test_suits_reject_archive_overflow(self):
         names = ["vtn_sp_e_m", "vtn_sp_e_m"] * (importer.ARCHIVE_IDS + 1)

@@ -570,10 +570,9 @@ static bool chain_record(const uint8_t *b, size_t size, size_t S, size_t r, Reco
     if (colliders)
         for (size_t at = S + colliders; at + 28u <= size && b[at + 1] != 0xFFu && shape->collider_count < RECOMP_SUIT_CHAIN_COLLIDERS; at += 28u) {
             if (b[at + 1] != 3u) continue;
-            RecompSuitChainCollider *k = &shape->collider[shape->collider_count++];
-            k->bone = b[at]; k->axis = (uint32_t)rdf(b, size, at + 4u);
-            k->a = rdf(b, size, at + 8u); k->b = rdf(b, size, at + 12u); k->radius = rdf(b, size, at + 16u);
-            k->low = rdf(b, size, at + 20u); k->high = rdf(b, size, at + 24u);
+            RecompSuitSkirtCollider *k = &shape->collider[shape->collider_count++];
+            k->bone = b[at]; k->type = 3u;
+            for (unsigned i = 0; i < 6u; ++i) k->p[i] = rdf(b, size, at + 4u + 4u * i);
         }
     *points_at = S + groups; *map_at = S + map;
     return true;
@@ -1214,7 +1213,7 @@ RecompSuitPack *recomp_suit_pack_open(const char *path)
     k->file = fopen(path, "rb");
     uint8_t magic[4]; uint32_t head[5];
     bool ok = k->file && fread(magic, 1, 4, k->file) == 4 && memcmp(magic, "DXP1", 4) == 0 &&
-        fread(head, 4, 5, k->file) == 5 && (head[0] == 1u || head[0] == 2u) && head[1] <= 64u && head[2] <= 65536u &&
+        fread(head, 4, 5, k->file) == 5 && head[0] >= 1u && head[0] <= 3u && head[1] <= 64u && head[2] <= 65536u &&
         head[3] <= (1u << 24) && head[4] <= (1u << 24);
     if (ok) {
         k->girl_count = head[1]; k->suit_count = head[2]; k->chunk_count = head[3]; k->ref_count = head[4];

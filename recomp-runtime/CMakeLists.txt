@@ -711,7 +711,7 @@ add_executable(recomp_big_xpr_test big_xpr.c big_xpr_test.c)
 add_test(NAME recomp-runtime-big-xpr COMMAND recomp_big_xpr_test)
 add_executable(recomp_extra_costumes_test extra_costumes.c costume_manifest.c extra_costumes_test.c)
 add_test(NAME recomp-runtime-extra-costumes COMMAND recomp_extra_costumes_test)
-add_executable(recomp_multi_cloth_test multi_cloth.c multi_cloth_load.c multi_cloth_test.c)
+add_executable(recomp_multi_cloth_test multi_cloth.c multi_cloth_load.c multi_cloth_solve.c multi_cloth_test.c)
 if(UNIX)
     target_link_libraries(recomp_multi_cloth_test PRIVATE m)
 endif()
@@ -723,17 +723,17 @@ endif()
 add_test(NAME recomp-runtime-fighter-props COMMAND recomp_fighter_props_test)
 add_executable(recomp_suit_recipe_test suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c suit_recipe_test.c)
 add_test(NAME recomp-runtime-suit-recipe COMMAND recomp_suit_recipe_test)
-add_executable(recomp_suit_refit_test suit_refit.c costume_asset.c costume_pose.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c d3d_draw_model.c suit_refit_test.c)
+add_executable(recomp_suit_refit_test suit_refit.c costume_asset.c costume_pose.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c multi_cloth_load.c multi_cloth_solve.c d3d_draw_model.c suit_refit_test.c)
 add_test(NAME recomp-runtime-suit-refit COMMAND recomp_suit_refit_test)
 add_executable(recomp_suit_joints_test suit_joints.c body_joints.c suit_joints_test.c)
 add_test(NAME recomp-runtime-suit-joints COMMAND recomp_suit_joints_test)
 add_executable(recomp_suit_skirt_test suit_skirt.c suit_skirt_test.c)
 add_test(NAME recomp-runtime-suit-skirt COMMAND recomp_suit_skirt_test)
-add_executable(recomp_suit_chain_test suit_chain.c suit_chain_test.c)
+add_executable(recomp_suit_chain_test suit_chain.c suit_skirt.c suit_chain_test.c)
 add_test(NAME recomp-runtime-suit-chain COMMAND recomp_suit_chain_test)
 add_executable(recomp_costume_teams_test costume_teams.c costume_teams_test.c)
 add_test(NAME recomp-runtime-costume-teams COMMAND recomp_costume_teams_test)
-add_executable(recomp_costume_pose_test costume_pose.c d3d_draw_model.c suit_joints.c body_joints.c suit_legs.c suit_skirt.c suit_chain.c costume_pose_test.c)
+add_executable(recomp_costume_pose_test costume_pose.c d3d_draw_model.c suit_joints.c body_joints.c suit_legs.c suit_skirt.c suit_chain.c multi_cloth_load.c multi_cloth_solve.c costume_pose_test.c)
 add_test(NAME recomp-runtime-costume-pose COMMAND recomp_costume_pose_test)
 add_executable(recomp_costume_inject_test costume_inject.c d3d_draw_model.c costume_inject_test.c)
 add_test(NAME recomp-runtime-costume-inject COMMAND recomp_costume_inject_test)
@@ -1233,7 +1233,7 @@ if(RECOMP_BUILD_TESTS AND (WIN32 OR SDL3_FOUND))
     recomp_use_sdl3(recomp_playstation_buttons_test)
     add_test(NAME recomp-runtime-playstation-buttons COMMAND recomp_playstation_buttons_test)
     add_executable(recomp_costume_picture_test costume_picture.cpp costume_accessory.c costume_teams.c costume_asset.c suit_refit.c costume_pose.c suit_recipe.c
-        suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
+        suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c multi_cloth_load.c multi_cloth_solve.c
         d3d_draw_model.c d3d_texture_model.c costume_picture_test.cpp)
     target_link_libraries(recomp_costume_picture_test PRIVATE recomp_texture_pack)
     recomp_use_sdl3(recomp_costume_picture_test)
@@ -1746,7 +1746,7 @@ if(RECOMP_PROGRAM_DIR)
         xvoice_menu_doa2u.c stage_select.c stage_variant_hud.c tag_stage.c
         synctest_modules_doa2u.c cpu_costume.c big_xpr.c combo_hud.c frame_data.c frame_data_view.c
         costume_inject.c costume_accessory.c costume_asset.c suit_refit.c costume_picture.cpp costume_menu.c costume_select.cpp costume_pose.c costume_teams.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
-        game_hud_text.c extra_costumes.c fighter_props.c multi_cloth.c multi_cloth_load.c
+        game_hud_text.c extra_costumes.c fighter_props.c multi_cloth.c multi_cloth_load.c multi_cloth_solve.c
         hit_voice.c ko_replay.c hold_feedback.c frame_meter.c spectator_stage.c
         unlock_profile.c pc_settings.c pc_settings_text.c button_config.c rebind_art.c controller_names.c select_memory.cpp
         runner_assets.c menu_quit.c menu_categories.c quit_icon.c jukebox.c user_music.cpp jukebox_import.c jukebox_toast.c

@@ -3,6 +3,7 @@
 #include "costume_asset.h"
 
 #include "d3d_draw_model.h"
+#include "multi_cloth_internal.h"
 #include "suit_refit.h"
 
 #include <stdio.h>
@@ -263,6 +264,22 @@ static bool load_v7_sections(Image *f, RecompCostumeAsset *a, uint32_t version)
                     return false;
         }
     }
+
+    uint32_t cloth_size = 0;
+    if (version >= 10u && !read_all(f, &cloth_size, 4)) return false;
+    if (cloth_size) {
+        if (cloth_size > f->n - f->at) return false;
+        a->cloth = calloc(1, sizeof *a->cloth);
+        if (!a->cloth || !mc_load(a->cloth, f->p + f->at, cloth_size)) return false;
+        f->at += cloth_size;
+        a->cloth->fitted = true;
+        for (uint32_t i = 0; i < a->cloth->layer_count; ++i)
+            for (uint32_t w = 0; w < a->cloth->layers[i].write_count; ++w) {
+                const McWrite *wr = &a->cloth->layers[i].writes[w];
+                if (wr->obj >= a->part_count || (wr->vb_offset & 0x7fffffffu) / 32u >= a->parts[wr->obj].vertex_count)
+                    return false;
+            }
+    }
     return true;
 }
 
@@ -285,6 +302,9 @@ static void sort_parts_and_remap(RecompCostumeAsset *a)
     for (uint32_t i = 0; i < a->chain_count; ++i)
         for (uint32_t r = 0; r < a->chains[i].ref_count; ++r)
             a->chains[i].ref[r].part = remap[a->chains[i].ref[r].part];
+    for (uint32_t i = 0; a->cloth && i < a->cloth->layer_count; ++i)
+        for (uint32_t w = 0; w < a->cloth->layers[i].write_count; ++w)
+            a->cloth->layers[i].writes[w].obj = (uint16_t)remap[a->cloth->layers[i].writes[w].obj];
     free(remap);
 }
 
@@ -308,7 +328,7 @@ static bool load_native_asset(RecompSuitPack *pack, uint32_t pack_index,
     char magic[4];
     uint32_t head[4];
     bool ok = read_all(f, magic, 4) && memcmp(magic, "DXC1", 4) == 0 &&
-        read_all(f, head, sizeof head) && head[0] >= 2u && head[0] <= 9u && head[1] <= 16u;
+        read_all(f, head, sizeof head) && head[0] >= 2u && head[0] <= 10u && head[1] <= 16u;
     if (ok) {
         a->relative_count = head[1];
         for (uint32_t i = 0; ok && i < head[1]; ++i)
@@ -382,6 +402,8 @@ void recomp_costume_asset_free(RecompCostumeAsset *a)
         for (uint32_t i = 0; i < a->chain_count; ++i) free(a->chains[i].ref);
     }
     free(a->chains);
+    if (a->cloth) mc_free(a->cloth);
+    free(a->cloth);
     free(a->textures);
     free(a->parts);
     free(a);

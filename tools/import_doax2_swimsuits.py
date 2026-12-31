@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACK_NAME = "doax2-suits.pack"
 ACCESSORY_PACK_NAME = "doax2-accessories.pack"
 # suit_recipe.c's pack of finished DXC1 images.
-PACK_HEAD = struct.pack("<4sI", b"DXP1", 2)
+PACK_HEAD = struct.pack("<4sI", b"DXP1", 3)
 SUIT_ARCHIVES = ("werone.afs", "wertwo.afs")
 # A suit's number names it to other players online, so it comes from its place on the disc.
 FIRST_ID, ARCHIVE_IDS = 1000, 500
@@ -118,10 +118,10 @@ def _convert(suit):
         model, cat = afs.read(entry), afs.read(entry + 1)
     for code, (body, skeleton) in _worker["bodies"].items():
         shape = doax2.GIRLS[code][1]
-        key = (shape, len(body.textures))
+        key = (shape, len(body.textures), len(body.parts))
         try:
             if key not in fitted:  # Kasumi/Ayane and Lei Fang/Hitomi share body shapes
-                fitted[key] = doax2.suit(model, cat, shape, skeleton, len(body.textures))
+                fitted[key] = doax2.suit(model, cat, shape, skeleton, len(body.textures), len(body.parts))
             if fitted[key] is not None:
                 dressed[code] = doax2.image_chunks(body, fitted[key], skeleton)
         except (ValueError, IndexError, KeyError, struct.error) as error:

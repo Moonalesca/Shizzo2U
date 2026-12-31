@@ -233,7 +233,7 @@ def _has_doa3_costumes(root):
 DOAX2_PACK = "private/doax2-suits.pack"
 DOAX2_ACCESSORY_PACK = "private/doax2-accessories.pack"  # beside it, where the importer puts it
 # import_doax2_swimsuits.py's PACK_HEAD + 7-girl count: older 5-girl packs or a new layout import again.
-DOAX2_PACK_HEAD = struct.pack("<4s2I", b"DXP1", 2, 7)
+DOAX2_PACK_HEAD = struct.pack("<4s2I", b"DXP1", 3, 7)
 FAILED_DOAX2_SWIMSUITS = "private/doax2-swimsuits-failed.txt"
 DOA4_COSTUMES_RECEIPT = ".doa4-costumes.json"
 DOA4_COSTUMES_LAYOUT = 6
@@ -585,13 +585,18 @@ def _import_doa4_costumes_locked(root, disc_path, run, disc_dir):
     return code
 
 
+def _doax2_failure(disc_path):
+    """What marks a failed import: the pack version lets an update that changes the pack try again."""
+    return f"{Path(disc_path).resolve()}\npack version {DOAX2_PACK_HEAD[4]}"
+
+
 def doax2_swimsuits_failed(root, disc_path):
-    """True when DOAX2 swimsuit conversion from disc_path failed and the player has not chosen a disc since."""
+    """True when making this version's packs from disc_path failed and the player has not chosen a disc since."""
     try:
         failed = (Path(root) / FAILED_DOAX2_SWIMSUITS).read_text(encoding="utf-8").strip()
     except (OSError, ValueError):
         return False
-    return failed == str(Path(disc_path).resolve())
+    return failed == _doax2_failure(disc_path)
 
 
 def retry_doax2_swimsuits(root):
@@ -611,7 +616,7 @@ def _note_doax2_import(root, disc_path, code):
         try:
             path = Path(root) / FAILED_DOAX2_SWIMSUITS
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(f"{Path(disc_path).resolve()}\n", encoding="utf-8", newline="\n")
+            path.write_text(f"{_doax2_failure(disc_path)}\n", encoding="utf-8", newline="\n")
         except OSError:
             pass
 
