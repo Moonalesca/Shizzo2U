@@ -282,6 +282,7 @@ int main(void)
     build_and_check(dir, &r);
     memcpy(r.p + 4, &later, 4);
     RecompSuitDisc *disc = recomp_suit_disc_open(dir);
+    CHECK(disc != NULL);
     unsigned char *none_built = NULL; size_t none_size = 0;
     CHECK(!recomp_suit_recipe_build(r.p, r.n, disc, &none_built, &none_size));
     recomp_suit_disc_close(disc);

@@ -338,7 +338,7 @@ from.
 | `RECOMP_DOAX2_PACK` | The imported DOAX2 suits (`private/doax2-suits.pack`). |
 | `RECOMP_DOAX2_ACCESSORIES` | The imported DOAX2 accessories (`private/doax2-accessories.pack`). |
 | `RECOMP_DOAXBV_ACCESSORIES` | The unpacked DOAXBV accessory recipes (`private/doaxbv-accessories.pack`), used with `RECOMP_DOAXBV_DISC`. |
-| `RECOMP_COSTUME_START_ACCESSORIES=<id>,...` | Test: every fighter starts in these accessories. An ID is 2000 (headwear), 2500 (glasses), 3000 (wristwear) or 3500 (footwear) plus the item's place on the disc, with 250 more for DOAXBV's. |
+| `RECOMP_COSTUME_START_ACCESSORIES=<id>,...` | Test: every fighter starts in these accessories. An ID is 2000 (headwear), 2500 (glasses), 3000 (wristwear) or 3500 (footwear) plus the item's place on the disc, or for DOAXBV's plus 249 and the number in its name (_Headwear 12 (DOAXBV)_ is 2261). |
 | `RECOMP_COSTUME_FAVORITES` | The favorites file. Default: `suit-favorites.txt` beside the recipe pack. |
 | `RECOMP_COSTUME_START_FAVORITE=1` | Each fighter starts in her first favorite (the launcher's **Start In Favorite**). |
 | `RECOMP_COSTUME_NATIVE_HANDS=0` | Uses DOAXBV's hands for every fighter. |
