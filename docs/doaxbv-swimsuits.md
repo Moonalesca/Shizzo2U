@@ -265,9 +265,15 @@ the pack holds those images whole, storing shared pieces once.
 skirts are DOAXBV's chain and skirt records, big-endian and a little rearranged,
 and the freest pieces are DOA4 `MULTI_CLOTH` meshes. The suit's draw list leaves
 out what a chain or skirt moves, so the converter draws those meshes too.
+Cords tied at both ends are the game's ropes (`game_fighter_rope.c`), stepped by
+`recomp_suit_rope_step()`.
 `costume_pose.c` steps the cloth with the solver DOA4 costumes use
 (`multi_cloth_solve.c`), on a copy for each fighter that never touches the game's
 memory, and `suit_refit.c` moves its rest shape and colliders to the body worn.
+
+After a cut or a new suit, skirts, chains and cloth start over from a standing
+pose and her legs rise under them in 6 steps, so a raised leg does not start on
+the wrong side. The lowest point of her body is their floor.
 
 A DOAX2 accessory is a rigid mesh on one bone with a placement for each girl.
 The converter moves head pieces from DOAX2's head to DOA2U's by their eyes, and
@@ -301,9 +307,9 @@ from.
 - Past about 30 degrees the neck can crease slightly at the throat.
 - Cloth highlights are a little strong under some stages' lights.
 - DOAX2 suits do not move the chest, and their normal and highlight maps are not
-  used. Cords tied between two points (DL-L, VS-A, VS-B) and one loose piece
-  (ON-M) are not drawn, and ribbons on the head (CS-A, ON-M) go with DOAX2's
-  head, which DOA2U's own replaces.
+  used. Ribbons on the head (CS-A, ON-M) go with DOAX2's head, which DOA2U's
+  own replaces.
+- Skirts can still clip a little on a fighter who sits or lies with her legs up.
 - Loose bangles do not swing, and long bangs or ribbons can still show through a
   hat.
 

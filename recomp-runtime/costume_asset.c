@@ -280,6 +280,17 @@ static bool load_v7_sections(Image *f, RecompCostumeAsset *a, uint32_t version)
                     return false;
             }
     }
+
+    uint32_t rope_count = 0;
+    if (version >= 11u && !read_all(f, &rope_count, 4)) return false;
+    for (uint32_t i = 0; i < rope_count; ++i) {
+        uint32_t chain;
+        if (!read_all(f, &chain, 4) || chain >= a->chain_count || a->chains[chain].shape.nodes < 2u ||
+            !read_all(f, &a->chains[chain].rope, sizeof a->chains[chain].rope) ||
+            a->chains[chain].rope.bone >= RECOMP_COSTUME_DOAX_BONES)
+            return false;
+        a->chains[chain].tied = true;
+    }
     return true;
 }
 
@@ -328,7 +339,7 @@ static bool load_native_asset(RecompSuitPack *pack, uint32_t pack_index,
     char magic[4];
     uint32_t head[4];
     bool ok = read_all(f, magic, 4) && memcmp(magic, "DXC1", 4) == 0 &&
-        read_all(f, head, sizeof head) && head[0] >= 2u && head[0] <= 10u && head[1] <= 16u;
+        read_all(f, head, sizeof head) && head[0] >= 2u && head[0] <= 11u && head[1] <= 16u;
     if (ok) {
         a->relative_count = head[1];
         for (uint32_t i = 0; ok && i < head[1]; ++i)

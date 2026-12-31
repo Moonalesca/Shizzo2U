@@ -1,4 +1,4 @@
-/* suit_chain.c on a made-up tassel: four links from a root on a still
+/* suit_chain.c on a made-up tassel and cord: four links from a root on a still
    bone hang straight down at their lengths; a capsule where the tassel
    hangs pushes it out; the node frames are the identity rotation when the
    chain hangs straight. */
@@ -52,6 +52,36 @@ int main(void)
     recomp_suit_chain_frames(&c, &shape, identity, frame);
     const float ex = (frame[3][12] - 0.05f) / 0.05f, ey = (frame[3][13] + 0.12f) / 0.05f, ez = (frame[3][14] - 0.08f) / 0.04f;
     CHECK(ex * ex + ey * ey + ez * ez > 0.97f);
+
+    /* A box moves a point out through its nearest face. */
+    const RecompSuitSkirtCollider box = {0, 2, {-0.2f, 0.2f, -0.1f, 0.1f, -0.05f, 0.17f}};
+    const float in[3] = {0.0f, 0.0f, 0.15f}, out[3] = {0.0f, 0.0f, 0.18f};
+    float push[3];
+    CHECK(recomp_suit_clear_shape(&box, in, in, push) && push[0] == 0.0f && push[1] == 0.0f && fabsf(push[2] - 0.02f) < 1e-6f);
+    CHECK(!recomp_suit_clear_shape(&box, out, out, push));
+
+    /* A rope of 11 links of 3 cm between points 20 cm apart sags evenly and stays tied at both. */
+    static RecompSuitChainShape cord;
+    cord.nodes = 11; cord.length = 0.03f; cord.gravity = 0.005f; cord.damping = 0.8f; cord.decay = 0.3f;
+    cord.root[0] = -0.1f;
+    const RecompSuitRope rope = {.bone = 5, .end = {0.1f, 0.0f, 0.0f}};
+    static RecompSuitChain r;
+    for (unsigned t = 0; t < 100u; ++t) {
+        for (unsigned b = 0; b < 32u; ++b) bones[b][12] = 0.01f * (float)t; /* she walks */
+        recomp_suit_rope_step(&r, &cord, &rope, bones[0], (const float (*)[16])bones, -1e9f, 0.4f);
+        recomp_suit_chain_frames(&r, &cord, bones[0], frame);
+        CHECK(hypotf(hypotf(frame[10][12] - 0.1f, frame[10][13]), frame[10][14]) < 1e-4f);
+        for (unsigned i = 0; i < 11u; ++i) {
+            const float *l = r.node[i].link;
+            CHECK(sqrtf(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]) < (i ? 0.0301f : 0.04f)); /* the pull up from the end is last */
+        }
+    }
+    CHECK(frame[4][13] < -0.08f && fabsf(frame[4][13] - frame[5][13]) < 0.02f);
+
+    /* The floor holds it up. */
+    for (unsigned t = 0; t < 60u; ++t)
+        recomp_suit_rope_step(&r, &cord, &rope, bones[0], (const float (*)[16])bones, -0.05f, 0.4f);
+    for (unsigned i = 0; i < 10u; ++i) CHECK(r.node[i].parent[1] > -0.06f);
 
     if (failures) return 1;
     puts("suit chain: ok");

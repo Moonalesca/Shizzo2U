@@ -23,6 +23,7 @@ enum {
 
 #define SKIRT_CARRY 0.8f
 #define CHAIN_CARRY 0.4f
+#define SETTLE_TICKS 6u
 
 static float clamp01(float x) { return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x; }
 
@@ -990,8 +991,22 @@ static void moved_normals(RecompCostumeFighterPose *pose, RecompCostumePart *p)
     }
 }
 
+/* The lowest point of the body as posed: the ground under a fighter who stands or lies, and out of
+   the way of her skirt in the air. Heels bring their own feet, so her shins stand in for them. */
+static float body_floor(const RecompCostumeAsset *a, bool skip_hands, bool heels)
+{
+    float low = INFINITY;
+    for (uint32_t i = 0; i < a->part_count; ++i) {
+        const RecompCostumePart *p = &a->parts[i];
+        if (!recomp_costume_part_is_skin(p) || recomp_costume_part_is_head(p) || (skip_hands && p->fist) ||
+            (heels && recomp_costume_part_is_foot(p))) continue;
+        for (uint32_t v = 0; v < p->vertex_count; ++v) low = fminf(low, p->skinned[8u * v + 1u]);
+    }
+    return low < INFINITY ? low : -1e9f;
+}
+
 static void move_chains(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
-    const float bank[RECOMP_COSTUME_DOAX_BONES][16])
+    const float bank[RECOMP_COSTUME_DOAX_BONES][16], float floor_y)
 {
     for (uint32_t i = 0; i < a->chain_count; ++i) {
         const RecompCostumeAssetChain *k = &a->chains[i];
@@ -1011,11 +1026,14 @@ static void move_chains(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
         const float jump = (bone[12] - c->bone[12]) * (bone[12] - c->bone[12]) +
             (bone[13] - c->bone[13]) * (bone[13] - c->bone[13]) +
             (bone[14] - c->bone[14]) * (bone[14] - c->bone[14]);
-        if (!c->started || jump > 0.25f * 0.25f) {
-            recomp_suit_chain_reset(c, &k->shape, bone, bank, -1e9f);
+        if (k->tied) {
+            if (jump > 0.25f * 0.25f) c->started = false;
+            recomp_suit_rope_step(c, &k->shape, &k->rope, bone, bank, floor_y, CHAIN_CARRY);
+        } else if (!c->started || jump > 0.25f * 0.25f) {
+            recomp_suit_chain_reset(c, &k->shape, bone, bank, floor_y);
         } else {
             recomp_suit_chain_carry(c, &k->shape, bone, CHAIN_CARRY);
-            recomp_suit_chain_step(c, &k->shape, bone, bank, -1e9f);
+            recomp_suit_chain_step(c, &k->shape, bone, bank, floor_y);
         }
         float frame[RECOMP_SUIT_CHAIN_NODES][16];
         recomp_suit_chain_frames(c, &k->shape, bone, frame);
@@ -1033,7 +1051,7 @@ static void move_chains(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
 }
 
 static void move_skirts(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
-    const float bank[RECOMP_COSTUME_DOAX_BONES][16])
+    const float bank[RECOMP_COSTUME_DOAX_BONES][16], float floor_y)
 {
     if ((!a->skirt_count && !a->chain_count) || !skirt_physics_enabled()) return;
     if (!pose->skirt || !pose->chain || pose->skirt_serial != a->serial ||
@@ -1058,7 +1076,7 @@ static void move_skirts(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
         pose->skirt_count = a->skirt_count;
         pose->chain_count = a->chain_count;
     }
-    move_chains(pose, a, bank);
+    move_chains(pose, a, bank, floor_y);
     bool moved[256] = {false};
     for (uint32_t i = 0; i < a->skirt_count; ++i) {
         const RecompCostumeAssetSkirt *k = &a->skirts[i];
@@ -1105,7 +1123,7 @@ static void move_skirts(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
             free(placed);
         } else {
             recomp_suit_skirt_carry(s, &k->shape, bone, SKIRT_CARRY);
-            recomp_suit_skirt_step(s, &k->shape, bone, bank, -1e9f);
+            recomp_suit_skirt_step(s, &k->shape, bone, bank, floor_y);
         }
         for (uint32_t r = 0; r < k->ref_count; ++r) {
             const RecompSuitSkirtVertex *v = &k->ref[r];
@@ -1130,7 +1148,7 @@ static void free_cloth(RecompCostumeFighterPose *pose)
 }
 
 static void move_cloth(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
-    const float bank[RECOMP_COSTUME_DOAX_BONES][16])
+    const float bank[RECOMP_COSTUME_DOAX_BONES][16], float floor_y)
 {
     if (!a->cloth || !skirt_physics_enabled()) return;
     if (!pose->cloth || pose->cloth_asset != a || pose->cloth_serial != a->serial) {
@@ -1140,6 +1158,7 @@ static void move_cloth(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
         pose->cloth_asset = a;
         pose->cloth_serial = a->serial;
     }
+    pose->cloth->floor_y = floor_y;
     static const float world[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     float inverse[RECOMP_COSTUME_DOAX_BONES][16];
     for (uint32_t b = 0; b < RECOMP_COSTUME_DOAX_BONES; ++b) invert_affine(bank[b], inverse[b]);
@@ -1152,6 +1171,39 @@ static void move_cloth(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
             if (mc_vertex(l, wr, world, vertex))
                 memcpy(a->parts[wr->obj].skinned + (size_t)(wr->vb_offset & 0x7fffffffu) / 32u * 8u, vertex, sizeof vertex);
         }
+    }
+}
+
+/* `bank` with the legs turned only `share` of the way from hanging straight. */
+static void ease_legs(const float bank[RECOMP_COSTUME_DOAX_BONES][16], float share,
+    float out[RECOMP_COSTUME_DOAX_BONES][16])
+{
+    static const uint8_t legs[6][2] = {{6, 2}, {7, 6}, {3, 7}, {12, 2}, {13, 12}, {9, 13}}; /* bone, parent */
+    static const float straight[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    memcpy(out, bank, sizeof(float) * RECOMP_COSTUME_DOAX_BONES * 16);
+    for (unsigned i = 0; i < 6u; ++i) {
+        float inverse[16], local[16], eased[16];
+        invert_affine(bank[legs[i][1]], inverse);
+        recomp_costume_mat_mul(bank[legs[i][0]], inverse, local);
+        blend(straight, local, share, eased);
+        memcpy(eased + 12, local + 12, 3 * sizeof(float));
+        recomp_costume_mat_mul(eased, out[legs[i][1]], out[legs[i][0]]);
+    }
+}
+
+/* Starts the skirts, chains and cloth over after a cut or a new suit. A skirt starts as it was
+   modelled, on straight legs, and raised ones would start on its wrong side; so they rise under it. */
+static void settle_physics(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
+    const float bank[RECOMP_COSTUME_DOAX_BONES][16], float floor_y)
+{
+    for (uint32_t i = 0; pose->skirt && i < pose->skirt_count; ++i) pose->skirt[i].started = false;
+    for (uint32_t i = 0; pose->chain && i < pose->chain_count; ++i) pose->chain[i].started = false;
+    for (uint32_t i = 0; pose->cloth && i < pose->cloth->layer_count; ++i) pose->cloth->layers[i].initialized = false;
+    for (uint32_t t = 0; t < SETTLE_TICKS; ++t) {
+        float eased[RECOMP_COSTUME_DOAX_BONES][16];
+        ease_legs(bank, (float)t / (float)SETTLE_TICKS, eased);
+        move_skirts(pose, a, eased, floor_y);
+        move_cloth(pose, a, eased, floor_y);
     }
 }
 
@@ -1454,6 +1506,11 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     doax_bank(a, game_bones, bank);
     if (keep_head) attach_head(a, game_bones, bank);
     if (pose->heels) stand_on_heels(bank);
+    float moved = 0.0f;
+    for (unsigned c = 0; c < 3u; ++c) moved += (bank[2][12 + c] - pose->bank[2][12 + c]) * (bank[2][12 + c] - pose->bank[2][12 + c]);
+    const bool cut = moved > 0.25f * 0.25f || pose->settled != a || pose->settled_serial != a->serial;
+    pose->settled = a;
+    pose->settled_serial = a->serial;
     memcpy(pose->bank, bank, sizeof pose->bank);
     recomp_costume_hand_shift(game_bones[5], bank[5], pose->hand_shift[0]);
     recomp_costume_hand_shift(game_bones[11], bank[11], pose->hand_shift[1]);
@@ -1495,8 +1552,11 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
             carriage_ptr, hw, hand_bind, hand_delta);
     }
     if (carriage_ptr != NULL) wrap_cloth(a);
-    move_skirts(pose, a, bank);
-    move_cloth(pose, a, bank);
+    if (!a->skirt_count && !a->chain_count && !a->cloth) return;
+    const float floor_y = body_floor(a, skip_doax_hands, pose->heels);
+    if (cut) settle_physics(pose, a, bank, floor_y);
+    move_skirts(pose, a, bank, floor_y);
+    move_cloth(pose, a, bank, floor_y);
 }
 
 void recomp_costume_pose_accessory(RecompCostumeAsset *a, const float bank[RECOMP_COSTUME_DOAX_BONES][16])

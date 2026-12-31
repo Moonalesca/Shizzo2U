@@ -154,11 +154,43 @@ static void closest(const float a[3], const float b[3], const float c[3], const 
 /* Capsule (type 3): p0 its axis (0 x, 1 y, 2 z), p1 and p2 its centre across
    it (axis 0: z then y; axis 1: x then z; axis 2: x then y), p3 its radius, p4..p5
    its extent along the axis (rounded ends). Sphere (4): centre p0..p2,
-   radius p3. Ellipsoid (5): centre p0..p2, radii p3..p5. */
+   radius p3. Ellipsoid (5): centre p0..p2, radii p3..p5. Box (2): p0..p1,
+   p2..p3 and p4..p5 its x, y and z extents, for points only. Tapered capsule
+   (8): along y, p0 and p1 its x and z centre, p2 its radius at y p4 and p3 at
+   p5, as DOA2U 0x0004D920 has it. */
 bool recomp_suit_clear_shape(const RecompSuitSkirtCollider *k, const float a[3], const float b[3], float push[3])
 {
     float c0[3], c1[3], radius;
     float s, t, x[3], y[3], v[3];
+    if (k->type == 2u) { /* DOA2U 0x0004C140: out through the nearest face */
+        float best = INFINITY;
+        for (unsigned i = 0; i < 6u; ++i) {
+            const float depth = i & 1u ? k->p[i] - a[i / 2u] : a[i / 2u] - k->p[i];
+            if (depth < 0.0f) return false;
+            if (depth >= best) continue;
+            best = depth;
+            push[0] = push[1] = push[2] = 0.0f;
+            push[i / 2u] = i & 1u ? depth : -depth;
+        }
+        return true;
+    }
+    if (k->type == 8u) {
+        const float dx = b[0] - a[0], dz = b[2] - a[2], ox = a[0] - k->p[0], oz = a[2] - k->p[1];
+        const float across = dx * dx + dz * dz;
+        s = across > 1e-12f ? -(dx * ox + dz * oz) / across : 0.0f;
+        s = s < 0.0f ? 0.0f : s > 1.0f ? 1.0f : s;
+        const float h = a[1] + s * (b[1] - a[1]), low = k->p[4], high = k->p[5];
+        const float along = h < low || high <= low ? 0.0f : h > high ? 1.0f : (h - low) / (high - low);
+        radius = k->p[2] + along * (k->p[3] - k->p[2]);
+        v[0] = ox + s * dx;
+        v[1] = h < low ? h - low : h > high ? h - high : 0.0f;
+        v[2] = oz + s * dz;
+        const float l = sqrtf(dot(v, v));
+        if (l >= radius) return false;
+        if (l < 1e-9f) { push[0] = push[1] = 0.0f; push[2] = radius; return true; }
+        for (unsigned i = 0; i < 3u; ++i) push[i] = v[i] * (radius - l) / l;
+        return true;
+    }
     if (k->type == 5u) {
         float scale[3], sa[3], sb[3];
         memcpy(c0, k->p, 12);

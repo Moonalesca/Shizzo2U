@@ -121,7 +121,8 @@ typedef struct McLayer {
 
 typedef struct McSlot {
     uint32_t generation;
-    bool fitted; /* the skirts' colliders match the body worn, so they need no padding */
+    bool fitted; /* the skirts' colliders match the body worn, so they need less padding */
+    float floor_y; /* the ground under a fitted slot; others find it at the feet */
     uint32_t layer_count;
     uint32_t layer_link_count;
     McLayerLink *layer_links;

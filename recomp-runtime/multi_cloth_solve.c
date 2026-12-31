@@ -459,7 +459,7 @@ static void plan_layer_colliders(McColPlan *plan, const McLayer *l, bool fitted,
     for (uint32_t c = 0u; c < col_count; ++c) {
         const McCollider *col = &l->colliders[c];
         McColPrep prep = { .col = col, .use_pref = is_skirt && is_lower_body_bone(col->bone) };
-        const float margin = !is_skirt || fitted ? 0.0f : (col->bone == 2u ? 0.018f : 0.012f);
+        const float margin = !is_skirt ? 0.0f : fitted ? 0.008f : col->bone == 2u ? 0.018f : 0.012f;
         float reach;
         if (col->type == MC_COLLIDER_SPHERE) {
             reach = prep.r = col->radius + margin;
@@ -635,7 +635,7 @@ void mc_step(McSlot *slot, const float bone_fwd[MC_BONE_COUNT][16], const float 
 {
     float floor_y = bone_fwd[3][13];
     if (bone_fwd[9][13] < floor_y) floor_y = bone_fwd[9][13];
-    floor_y -= 0.04f;
+    floor_y = slot->fitted ? slot->floor_y : floor_y - 0.04f;
 
     bool layer_reset[RECOMP_MULTI_CLOTH_MAX_LAYERS] = { false };
     bool layer_active[RECOMP_MULTI_CLOTH_MAX_LAYERS] = { false };
@@ -651,7 +651,8 @@ void mc_step(McSlot *slot, const float bone_fwd[MC_BONE_COUNT][16], const float 
     }
 
     if (any_reset) {
-        for (unsigned pass = 0u; pass < RESET_SETTLE_PASSES; ++pass) {
+        const unsigned passes = slot->fitted ? 8u : RESET_SETTLE_PASSES; /* costume_pose.c settles it further */
+        for (unsigned pass = 0u; pass < passes; ++pass) {
             for (uint32_t i = 0u; i < slot->layer_count; ++i) {
                 if (!layer_reset[i]) continue;
                 McLayer *l = &slot->layers[i];

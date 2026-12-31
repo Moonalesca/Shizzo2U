@@ -14,12 +14,11 @@ from costume_format import np
 RECORDS, CLOTH = 8, 20  # places in the CAT header
 END = 999.0  # ends a list of points
 WHOLE_VERTICES = 0xFFFF  # a chain that moves a mesh's vertices, not one rigid object for each link
-CAPSULE = 3  # suit_skirt.h's shapes: 3 capsule, 4 sphere, 5 ellipsoid
-SHAPES = {2: CAPSULE, 3: 4, 4: 5}
 TAPERED = 7
+SHAPES = {1: 2, 2: 3, 3: 4, 4: 5, TAPERED: 8}  # to suit_skirt.h's
 # The engine's thigh frames, whose z runs down the leg: bone, and which way their y runs along its x.
 THIGHS = {0x82: (6, -1.0), 0x86: (12, 1.0)}
-CHAIN_NODES, CHAIN_COLLIDERS = 16, 8  # suit_chain.h
+CHAIN_NODES, CHAIN_COLLIDERS = 20, 8  # suit_chain.h
 SKIRT_SIZE, SKIRT_COLLIDERS = 32, 16  # suit_skirt.h
 
 
@@ -43,16 +42,11 @@ def _colliders(data, at, limit):
         at += 28
         if kind == TAPERED and bone in THIGHS:
             bone, side = THIGHS[bone]
-            x, y, radius, _knee_radius, low, high = p
-            # shortcut: the hip's radius all the way, 2 cm less than the knee's, until a skirt reaches the knee.
-            kind, p = CAPSULE, (1.0, side * y, -side * x, radius, -high, -low)
-        elif kind in SHAPES:
-            kind = SHAPES[kind]
-        else:
-            continue  # shortcut: the few boxes on the disc are not solid, until one shows
-        if bone >= 32:
-            raise ValueError(f"DOAX2 collider on bone {bone}")
-        out.append(struct.pack("<2I6f", bone, kind, *p))
+            x, y, hip, knee, low, high = p
+            p = side * y, -side * x, knee, hip, -high, -low
+        elif kind == TAPERED or kind not in SHAPES or bone >= 32:
+            raise ValueError(f"DOAX2 collider {kind} on bone {bone}")
+        out.append(struct.pack("<2I6f", bone, SHAPES[kind], *p))
     if len(out) > limit:
         raise ValueError(f"DOAX2 physics has {len(out)} colliders")
     return out
@@ -117,12 +111,41 @@ def _chain(data, at, model):
             model.add_object(bone, obj)
             refs += [(node, *place, model.vertices[obj][index] + (0, length, 0))
                      for index, places in model.placed[obj].items() for place in places]
+    return _pack_chain(bone, nodes, (length, gravity, inertia, damping, decay, follow, *root, *force), colliders, refs)
+
+
+def _pack_chain(bone, nodes, numbers, colliders, refs):
     if not refs:
         return None
-    return struct.pack("<2I6f3f3fI", bone, nodes, length, gravity, inertia, damping, decay, follow,
-                       *root, *force, len(colliders)) \
+    return struct.pack("<2I12fI", bone, nodes, *numbers, len(colliders)) \
         + b"".join(colliders).ljust(32 * CHAIN_COLLIDERS, b"\0") + struct.pack("<I", len(refs)) \
         + b"".join(struct.pack("<3I3f", *ref[:3], *ref[3]) for ref in refs)
+
+
+def _rope(data, at, model):
+    """A cord tied at both ends, as (a chain of the links between its points and its ends, its RecompSuitRope)."""
+    links, bone, far = data[at] + 1, data[at + 4], data[at + 0x18]
+    root, end = struct.unpack_from(">3f", data, at + 8), struct.unpack_from(">3f", data, at + 0x1C)
+    length, gravity, damping, drag = struct.unpack_from(">4f", data, at + 0x2C)
+    push = struct.unpack_from(">3f", data, at + 0x48) + struct.unpack_from(">3f", data, at + 0x58)
+    collision, draw, points, words = u32s(data, at + 0x68, 4)
+    tag, obj = struct.unpack_from(">2H", data, draw)
+    if not 1 < links <= CHAIN_NODES or bone >= 32 or far >= 32 or tag != WHOLE_VERTICES:
+        raise ValueError(f"unsupported DOAX2 cord of {links} links on bones {bone} and {far}")
+    _draw(bone, obj, model)
+    chain = _pack_chain(bone, links, (length, gravity, 0, damping, drag, 0, *root, 0, 0, 0),
+                        _colliders(data, collision, CHAIN_COLLIDERS),
+                        _references(data, points, words, links, model, obj))
+    return chain, struct.pack("<I9f", far, *end, *push)
+
+
+def _fixed(data, at, model):
+    """Adds a mesh that only stays at its place on a bone."""
+    obj, bone = struct.unpack_from(">HxB", data, at)
+    x, y, z, *turn = struct.unpack_from(">6f", data, at + 4)
+    if bone >= 32 or any(turn):
+        raise ValueError(f"unsupported DOAX2 fixed object {obj} on bone {bone}")
+    model.add_object(bone, obj, (x, y, z))
 
 
 def _skirt(data, at, model):
@@ -183,8 +206,8 @@ def _cloth(cat, shape, model):
 
 
 def sections(cat, shape, model):
-    """DXC1's skirts, chains and cloth of a suit for one body shape."""
-    data, skirts, chains = section(cat, RECORDS, shape), [], []
+    """DXC1's skirts, chains, cloth and ropes of a suit for one body shape."""
+    data, skirts, chains, ropes = section(cat, RECORDS, shape), [], [], []
     for at in range(0, len(data or b""), 8):
         kind, place = data[at], u32s(data, at + 4, 1)[0]
         if kind == 0xFF:
@@ -193,7 +216,14 @@ def sections(cat, shape, model):
             chains.append(_chain(data, place, model))
         elif kind == 2:
             skirts.append(_skirt(data, place, model))
+        elif kind == 3:
+            _fixed(data, place, model)
+        elif kind == 15:
+            ropes.append(_rope(data, place, model))
     skirts, chains = list(filter(None, skirts)), list(filter(None, chains))
+    ropes = [rope for rope in ropes if rope[0]]
+    ties = [struct.pack("<I", len(chains) + i) + tie for i, (_, tie) in enumerate(ropes)]
+    chains += [chain for chain, _ in ropes]
     cloth = _cloth(cat, shape, model)
     return b"".join([struct.pack("<I", len(skirts)), *skirts, struct.pack("<I", len(chains)), *chains,
-                     struct.pack("<I", len(cloth)), cloth])
+                     struct.pack("<I", len(cloth)), cloth, struct.pack("<I", len(ties)), *ties])

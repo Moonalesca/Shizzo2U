@@ -112,7 +112,7 @@ class ConverterTests(unittest.TestCase):
                 mock.patch.object(doax2, "Model", return_value=mock.Mock(parts=[b"part"], covered_bones={0, 2})):
             self.assertIsNone(doax2.suit(b"", make_cat({1: [0, 5, 2, 6]}), 3, {}, 0, 0))
             suit = doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0, 0)
-            self.assertEqual(suit.physics, bytes(12))  # no skirts, chains or cloth
+            self.assertEqual(suit.physics, bytes(16))  # no skirts, chains, cloth or ropes
         # A CAT listing both bones 0 and 2 must still be rejected if one emitted no parts (e.g. placeholder only).
         for covered in ({0}, {2}, set()):
             with mock.patch.object(doax2, "Xpr"), \
