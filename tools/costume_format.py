@@ -6,6 +6,7 @@ third-party packages; geometry converters import numpy lazily when converting.
 """
 from array import array
 from concurrent.futures import ProcessPoolExecutor
+import json
 import os
 from pathlib import Path
 import random
@@ -61,6 +62,7 @@ XPR_DATA_LIMIT = 0x800000
 CAT_LIMIT = 0xC0000
 PHYSICS_POOL_LIMIT = 0xC800
 MAX_EXTRA_SLOTS = 48
+DOA4_MANIFEST = "._doa4_manifest.json"  # in the costumes folder of each mod import_doa4_costumes.py wrote
 MAX_CHAIN_LINKS = 16
 SLOT_OBJECTS = 128  # g_fighter_slot_objects (0x00eb34a0) is u32[4][128]
 
@@ -852,12 +854,50 @@ def is_discoverable_extra_stem(stem):
     return False
 
 
+def _is_doa4_hair(path):
+    """True for an extra hairstyle import_doa4_costumes.py added: it uses only slots no costume needs."""
+    if path.stem[-2:-1].lower() != "h":
+        return False
+    try:
+        stems = json.loads((path.parents[1] / DOA4_MANIFEST).read_text(encoding="utf-8"))["stems"].values()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    # A player's own file in the same folder is not listed.
+    return path.relative_to(path.parents[2]).with_suffix("").as_posix().lower() in [str(s).lower() for s in stems]
+
+
+def doa4_hair_in(mods_dir, ignore_mods=()):
+    """Per fighter character ID -> [(style, mod, .xpr path)] of the installed DOA4 hairstyles that use a slot."""
+    found = [f for f in _iter_active_costume_files(mods_dir, ".xpr", ignore_mods)
+             if _is_doa4_hair(f[3]) and f[3].with_suffix(".cat").is_file()]
+    pairs = active_costume_pairs_in(mods_dir, ignore_mods) if found else {}
+    hair = {}
+    for mod, char_id, stem, path in found:
+        if stem not in pairs.get(char_id, ()):  # else another mod replaces it, in the same slot
+            hair.setdefault(char_id, []).append((stem[-1], mod, path))
+    return hair
+
+
+def excess_doa4_hair(mods_dir):
+    """The .xpr paths of the DOA4 hairstyles past each fighter's limit: last styles first, so no style is skipped."""
+    hair = doa4_hair_in(mods_dir)
+    counts = extra_pair_counts_in(mods_dir) if hair else {}
+    excess = []
+    for char_id, found in hair.items():
+        over = counts.get(char_id, 0) + len(found) - MAX_EXTRA_SLOTS
+        excess += [path for _style, _mod, path in sorted(found, reverse=True)[:max(over, 0)]]
+    return excess
+
+
 def active_costume_pairs_in(mods_dir, ignore_mods=(), ignore_rel_by_mod=None):
-    """Per fighter character ID -> set of complete runtime-discoverable extra stems across active mods."""
+    """Per fighter character ID -> set of complete runtime-discoverable extra stems across active mods.
+
+    Leaves out DOA4 hairstyles, which give way to costumes (excess_doa4_hair).
+    """
     xprs_by_char = {}
     cats_by_char = {}
-    for _mod, char_id, stem, _p in _iter_active_costume_files(mods_dir, ".xpr", ignore_mods, ignore_rel_by_mod):
-        if is_discoverable_extra_stem(stem):
+    for _mod, char_id, stem, p in _iter_active_costume_files(mods_dir, ".xpr", ignore_mods, ignore_rel_by_mod):
+        if is_discoverable_extra_stem(stem) and not _is_doa4_hair(p):
             xprs_by_char.setdefault(char_id, set()).add(stem)
     for _mod, char_id, stem, _p in _iter_active_costume_files(mods_dir, ".cat", ignore_mods, ignore_rel_by_mod):
         if is_discoverable_extra_stem(stem):

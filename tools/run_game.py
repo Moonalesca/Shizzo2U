@@ -15,8 +15,10 @@ import uuid
 from build_game import (ROOT, installed_version, on_steamos, program_manifest, runner_path,
                         selected_xbe, shader_cache)
 import dedication_card as card_builder
+from costume_format import excess_doa4_hair
 from disc_source import resolve_disc_file
 from extract_iso import redact_private, sha256
+from game_process import costume_publish_guard
 import optional_discs
 
 RELAUNCH = 4  # runner exit code for XLaunchNewImage of the game's own XBE
@@ -517,6 +519,26 @@ def sync_pending_doa4_extras(disc):
                       file=sys.stderr, flush=True)
 
 
+def make_room_for_costumes():
+    """Delete DOA4 hairstyles where costumes added since would push a fighter past the game's limit."""
+    if not optional_discs.extras_on(ROOT, "addedCostumes"):
+        return  # none of them load
+    try:
+        if not excess_doa4_hair(ROOT / "mods"):
+            return
+        with costume_publish_guard(ROOT) as game_closed:
+            if not game_closed:
+                return
+            excess = excess_doa4_hair(ROOT / "mods")  # again: an import may have just finished
+            for path in excess:
+                for suffix in (".xpr", ".cat", ".mcl"):
+                    path.with_suffix(suffix).unlink(missing_ok=True)
+    except OSError as error:
+        print(f"DOA4 hairstyles not checked: {error}; the game still plays.", file=sys.stderr, flush=True)
+        return
+    print(f"Removed {len(excess)} DOA4 hairstyle(s) to make room for other costumes.", flush=True)
+
+
 def failure_message(headline, log_path=None):
     """The dialog text, as the Windows launcher words it: the play log's last lines and where it is."""
     headline = headline.replace("\x00", "\\x00")
@@ -779,6 +801,7 @@ def run(seconds, start_polls=(), a_polls=(), isolated=False, buttons_polls=(), a
                                 optional_discs.import_queued_extras(ROOT)
                                 sync_pending_doa3_costumes(disc)
                                 sync_pending_doa4_extras(disc)
+                                make_room_for_costumes()
                                 sync_pending_doax2_swimsuits()
                         lock_error = lock_error or _take_install_lock(launch_lock)
                         if lock_error is not None:

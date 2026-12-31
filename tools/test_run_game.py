@@ -16,7 +16,8 @@ from unittest.mock import MagicMock, patch
 
 from extract_iso import private_pattern, redact_private
 from package_test import build_launchers
-from run_game import (dialog_commands, doaxbv_disc, failure_message, open_launcher, prepare_disc, rebuild_after_update,
+from run_game import (dialog_commands, doaxbv_disc, failure_message, make_room_for_costumes, open_launcher,
+                      prepare_disc, rebuild_after_update,
                       run, runner_path, saved_settings, seed_hdd_cache, settings_env, show_error, start_update_check,
                       suit_pack, swimsuit_env, swimsuits_enabled, sync_pending_doa3_costumes, sync_pending_doa4_extras,
                       sync_pending_doax2_swimsuits, wants_dialog)
@@ -1144,6 +1145,30 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 optional_discs.retry_doa3_costumes(root)
                 sync_pending_doa3_costumes(disc)
                 self.assertEqual(call.call_count, 2)
+
+    def test_launch_deletes_hairstyles_that_crowd_out_costumes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            files = [root / "mods" / mod / "costumes/05" / f"{stem}{suffix}" for mod, stems in (
+                ("kas00", ("s00_0", "s00_0h1", "s00_0h2")), ("mine", [f"{n:02d}" for n in range(46)]))
+                for stem in stems for suffix in (".xpr", ".cat")]
+            for path in files:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"x")
+            (root / "mods/kas00/costumes/._doa4_manifest.json").write_text(
+                json.dumps({"stems": {f"kas00h{i}": f"costumes/05/s00_0h{i}" for i in (1, 2)}}), encoding="utf-8")
+            with patch("run_game.ROOT", root), contextlib.redirect_stdout(io.StringIO()) as out:
+                with patch("game_process.game_running", return_value=True):
+                    make_room_for_costumes()
+                self.assertTrue(all(p.is_file() for p in files))  # another copy of the game may be reading them
+                with patch("game_process.game_running", return_value=False):
+                    with patch("optional_discs.extras_on", return_value=False):
+                        make_room_for_costumes()
+                    self.assertTrue(all(p.is_file() for p in files))
+                    make_room_for_costumes()
+                    make_room_for_costumes()
+            self.assertEqual([p.name for p in files if not p.is_file()], ["s00_0h2.xpr", "s00_0h2.cat"])
+            self.assertEqual(out.getvalue().count("Removed 1 DOA4 hairstyle"), 1)
 
     def test_sync_pending_doa4_extras_imports_from_remembered_disc_once(self):
         from optional_discs import _christie_identity

@@ -737,7 +737,21 @@ Booster Pack costumes and DOA4 do not have. Hayate's are on Ein. Bass's blue
 one is too large to import. Add `--include-duplicates` for Kasumi's DOA3
 versions of outfits DOA2U already has.
 
-To play without them, set **Added Costumes** to **Off** on the launcher's
+Kasumi's and Lei Fang's DOA4 costumes have DOA4's other hairstyles. Confirm the
+costume with a different button, as with their DOA2U costumes:
+
+| Button | Default key | Kasumi | Lei Fang |
+| --- | --- | --- | --- |
+| **A** | Z | Hair down | Hair down |
+| **X** | A | High ponytail | Braids |
+| **Y** | S | Low ponytail | |
+| **White** | Q | Braid | |
+
+Each hairstyle uses one of the 48 places, so the import adds only as many as
+fit. If you add more costumes later, the game removes hairstyles at the next
+start to make room; import DOA4 again to get back any that fit.
+
+To play without imported costumes, set **Added Costumes** to **Off** on the launcher's
 **Gameplay** page. The game then leaves out every costume these imports made,
 and builds and disc imports skip costumes and the packs below but still import
 music and hit voices. Your own costume mods stay, and DOAXBV swimsuits have
