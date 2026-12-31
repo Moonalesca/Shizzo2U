@@ -1822,10 +1822,11 @@ int main(void)
     for (uint32_t i = 0u; i < 3u; ++i) {
         recomp_runtime.registers.eax = 0xabcd00u | (i < 2u ? CHRISTIE : KASUMI);
         team_icon[i] = call(0x00127580u, 1u, i & 1u, 0u, 0u);
+        expect("team icon stack", last_esp_delta == 4);
     }
     expect("team icons", team_icon[0] == recomp_runner_sprite_id(RECOMP_RUNNER_SPRITE_CHRISTIE_TEAM_ICON_ALT) &&
         team_icon[1] == recomp_runner_sprite_id(RECOMP_RUNNER_SPRITE_CHRISTIE_TEAM_ICON) &&
-        team_icon[2] == 0x1a30000u && last_esp_delta == 4);
+        team_icon[2] == 0x1a30000u);
     expect("team icon textures", team_icon_texture[0] == 0x40001u && team_icon_texture[1] == 0x40004u);
     *b(VIDEO_MODE_FLAGS) = 1u;
     expect("her other panel face", call(0x000bd240u, 1u, CHRISTIE, 0u, 0u) == 0x2a0084u &&
