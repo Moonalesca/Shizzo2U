@@ -809,12 +809,12 @@ static int test_lined_skirt_is_one_sided(void)
     const float outside[3][8] = {{0.0f, 0.0f, 0.1f, 0.0f, 0.0f, 1.0f}, {0.1f, 0.0f, 0.1f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.1f, 0.1f, 0.0f, 0.0f, 1.0f}};
     const float lining[3][8] = {{0.0f, 0.0f, 0.1f, 0.0f, 0.0f, -1.0f}, {0.1f, 0.0f, 0.1f, 0.0f, 0.0f, -1.0f}, {0.0f, 0.1f, 0.1f, 0.0f, 0.0f, -1.0f}};
     float skinned[3][24];
-    uint16_t idx[3] = {0u, 1u, 2u};
+    uint16_t idx[3] = {0u, 1u, 2u}, back[3] = {0u, 2u, 1u};
     RecompCostumePart parts[3];
     memset(parts, 0, sizeof parts);
     for (unsigned i = 0; i < 3u; ++i) {
         parts[i].stride = 32u; parts[i].fvf = 0x112u; parts[i].primitive = 5u; parts[i].flags = 16u;
-        parts[i].index_count = 3u; parts[i].indices = idx; parts[i].vertex_count = 3u;
+        parts[i].index_count = 3u; parts[i].indices = i == 1u ? back : idx; parts[i].vertex_count = 3u;
         parts[i].world_count = 1u; parts[i].bones[0] = 2u;
         parts[i].vertices = (uint8_t *)(i == 1u ? lining : outside);
         parts[i].skinned = skinned[i];

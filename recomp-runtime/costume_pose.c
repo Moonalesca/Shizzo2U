@@ -1267,7 +1267,7 @@ void recomp_costume_rest_bones(const RecompCostumeAsset *a, float rest[RECOMP_CO
 
 static bool is_arm(const RecompCostumePart *p)
 {
-    static const uint32_t arms = 1u << 4 | 1u << 5 | 1u << 8 | 1u << 10 | 1u << 11 | 1u << 14 | 1u << 30 | 1u << 31;
+    static const uint32_t arms = 1u << 4 | 1u << 5 | 1u << 8 | 1u << 10 | 1u << 11 | 1u << 14 | 0xff000000u;
     for (uint32_t i = 0; i < p->world_count; ++i) if (!(arms >> p->bones[i] & 1u)) return false;
     return p->world_count != 0u;
 }
@@ -1277,7 +1277,8 @@ static uint32_t body_cell(int x, int y, int z)
     return ((uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u ^ (uint32_t)z * 83492791u) % BODY_CELLS;
 }
 
-static int cell_at(float x) { return (int)floorf(x / BODY_REACH); }
+/* Clamped, as cloth that blew up may be anywhere or NaN. */
+static int cell_at(float x) { return (int)fminf(fmaxf(floorf(x / BODY_REACH), -1e6f), 1e6f); }
 
 static void sort_body(RecompCostumeAsset *a, int32_t cells[BODY_CELLS])
 {
@@ -1393,7 +1394,7 @@ static void bind_body(RecompCostumeAsset *a)
         for (uint32_t r = 0; r < a->chains[c].ref_count; ++r) hangs[a->chains[c].ref[r].part] = true;
     for (uint32_t i = 0; i < a->part_count; ++i) {
         const RecompCostumePart *p = &a->parts[i];
-        if (hangs[i] || p->fist || is_arm(p) || recomp_costume_part_is_head(p) || recomp_costume_part_is_foot(p)) continue;
+        if (hangs[i] || !p->index_count || p->fist || is_arm(p) || recomp_costume_part_is_head(p) || recomp_costume_part_is_foot(p)) continue;
         for (uint32_t v = 0; v < p->vertex_count; ++v)
             a->body[a->body_count++] = (RecompCostumeBodyVertex){.part = i, .vertex = v};
     }
