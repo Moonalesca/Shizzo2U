@@ -455,7 +455,7 @@ unsigned recomp_extra_costumes_next_stock(unsigned character, unsigned unlocked)
     }
     unsigned next = with_starting_outfits(row, unlocked);
     while (next < row->stock_groups && is_recolor(row, next)) ++next;
-    if (next >= row->stock_groups) return row->stock_groups;
+    if (next >= row->stock_groups) return unlocked;
     do ++next; while (next < row->stock_groups && is_recolor(row, next));
     return next;
 }
