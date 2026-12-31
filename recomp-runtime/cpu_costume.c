@@ -39,6 +39,7 @@ enum {
     CHAR_TINA = 0x01u,
     CHAR_BASS = 0x09u,
     CHAR_TENGU = 0x11u,
+    MAX_COSTUME_ENTRIES = RECOMP_EXTRA_COSTUME_FIRST + RECOMP_EXTRA_COSTUME_SLOTS,
 };
 
 extern void sub_000C6B00(void);
@@ -67,16 +68,16 @@ static uint32_t hash_bytes(uint32_t hash, const uint8_t *bytes, uint32_t size)
     return hash;
 }
 
-/* The same run, character and index give the same group, so every lookup in a
+/* The same run, character and index give the same pick, so every lookup in a
    run agrees. */
-static uint8_t run_group(uint8_t character, uint8_t index, uint8_t groups)
+static unsigned run_pick(uint8_t character, uint8_t index, unsigned choices)
 {
     uint32_t hash = 2166136261u ^ seed;
     hash = hash_bytes(hash, recomp_memory(OPPONENT_LIST, 7u), 7u);
     hash = hash_bytes(hash, recomp_memory(TEAM_LIST, 16u), 16u);
     const uint8_t key[2] = {character, index};
     hash = hash_bytes(hash, key, 2u);
-    return groups == 0u ? 0u : (uint8_t)(hash % groups);
+    return choices == 0u ? 0u : (unsigned)(hash % choices);
 }
 
 static uint8_t call_byte(uint32_t function, uint32_t a, uint32_t b, uint32_t c, uint32_t d, unsigned count)
@@ -152,13 +153,28 @@ static bool is_plain_costume(uint8_t mode, uint8_t character, uint8_t picked)
     return stock_costume_id(character, 1u, &id) && picked == id;
 }
 
-/* The run's pick for a plain costume: false keeps the game's. */
+/* The run's pick for a plain costume: false keeps the game's. Enumerate
+   unlocked color variants via extra_costumes so folded stock recolors,
+   stock-attached add-ons and multi-color extra rows are all reachable with one
+   chance per outfit color (base hairstyle), matching pre-merge behavior when no
+   added costumes are installed. */
 static bool random_pick(uint8_t mode, uint8_t character, uint8_t index, uint8_t picked, uint8_t *costume)
 {
     if (!is_plain_costume(mode, character, picked)) return false;
     const uint8_t groups = call_byte(UNLOCKED_GROUPS, character, 0u, 0u, 0u, 2u);
-    const uint8_t first = run_group(character, index, groups);
-    for (uint8_t step = 0u; step < groups; ++step) {
+    RecompCostumeEntry entries[MAX_COSTUME_ENTRIES];
+    unsigned count = recomp_extra_costumes_list_entries(character, 0u, entries, MAX_COSTUME_ENTRIES);
+    if (count > 0u) {
+        if (count > MAX_COSTUME_ENTRIES) count = MAX_COSTUME_ENTRIES;
+        const unsigned first = run_pick(character, index, count);
+        for (unsigned step = 0u; step < count; ++step) {
+            *costume = entries[(first + step) % count].raw_id;
+            if (!wears_player_costume(character, *costume)) return true;
+        }
+        return false;
+    }
+    const unsigned first = run_pick(character, index, groups);
+    for (unsigned step = 0u; step < groups; ++step) {
         *costume = call_byte(COSTUME_ID, character, (uint8_t)((first + step) % groups), 0u, 0u, 4u);
         if (!wears_player_costume(character, *costume)) return true;
     }

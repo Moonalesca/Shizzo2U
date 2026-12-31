@@ -32,8 +32,19 @@ enum {
     SELECT_COLUMN = 0x001235e0u, CHOOSE_COSTUME = 0x00123e90u, START_READ = 0x000d6f60u,
     MODEL_SETUP = 0x0005c240u, JOINT_BLENDS = 0x00850710u,
     STORY_KASUMI = 5u,
+    RET_SURVIVAL_FALLBACK = 0x000c6c17u,
     RET_KASUMI_CLONE = 0x000c6f28u, RET_KASUMI_CLONE_GROUP = 0x000c6f3fu,
-    RET_KASUMI_PLAYER_GROUP = 0x000c6f50u, RET_STORY_FALLBACK_COSTUME = 0x000c7010u,
+    RET_KASUMI_PLAYER_GROUP = 0x000c6f50u, RET_STORY_UNLOCK_COSTUME = 0x000c6fa5u,
+    RET_STORY_FALLBACK_COSTUME = 0x000c7010u,
+    RET_TA_MIRROR_CPU = 0x000ca0fcu, RET_TA_MIRROR_PLAYER = 0x000ca10eu,
+    RET_TA_FALLBACK = 0x000ca129u, RET_TA_UNLOCK_1 = 0x000ca1b9u, RET_TA_UNLOCK_2 = 0x000ca217u,
+    RET_TA_TAG_MIRROR_P0 = 0x000c7864u, RET_TA_TAG_MIRROR_CPU0 = 0x000c7876u,
+    RET_TA_TAG_MIRROR_CPU1 = 0x000c78afu, RET_TA_TAG_MIRROR_P1 = 0x000c78c5u,
+    RET_TA_TAG_FALLBACK = 0x000c78d8u, RET_TA_TAG_UNLOCK_1 = 0x000c7992u,
+    RET_TA_TAG_UNLOCK_2 = 0x000c79fau,
+    RET_STORY_THEME_1 = 0x000c40dbu, RET_STORY_THEME_2 = 0x000c4119u, RET_STORY_THEME_3 = 0x000c4159u,
+    RET_TAG_RANDOM_PICK = 0x000c434au, RET_TAG_RANDOM_MIRROR_1 = 0x000c43a1u,
+    RET_TAG_RANDOM_MIRROR_2 = 0x000c43beu, RET_TAG_RANDOM_FALLBACK = 0x000c43ebu,
     SELECT_STATE_BASE = 0x00df56b0u, SELECT_STATE_STRIDE = 0x40u,
     SIDE_IN_USE = 0x008a56d4u, PAD_FOR_SIDE = 0x008a56dcu, PAD_TO_SIDE = 0x008a56f4u,
     PLAYER_PICKS = 0x00855bf4u, CONFIRMED_GROUPS = 0x00df5898u, CONFIRMED_COSTUMES = 0x0087d3b8u,
@@ -1173,9 +1184,58 @@ static bool find_stock_id_in_row(const CostumeRow *row, uint8_t id,
     return false;
 }
 
+static bool caller_uses_stock_position(uint32_t caller, unsigned c)
+{
+    switch (caller) {
+    case RET_KASUMI_CLONE_GROUP:
+    case RET_KASUMI_PLAYER_GROUP:
+        return c == STORY_KASUMI;
+    case RET_TA_MIRROR_CPU:
+    case RET_TA_MIRROR_PLAYER:
+    case RET_TA_TAG_MIRROR_P0:
+    case RET_TA_TAG_MIRROR_CPU0:
+    case RET_TA_TAG_MIRROR_CPU1:
+    case RET_TA_TAG_MIRROR_P1:
+    case RET_STORY_THEME_1:
+    case RET_STORY_THEME_2:
+    case RET_STORY_THEME_3:
+    case RET_TAG_RANDOM_MIRROR_1:
+    case RET_TAG_RANDOM_MIRROR_2:
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool caller_uses_stock_costume(uint32_t caller, unsigned c, unsigned group, unsigned col)
+{
+    if (col != 0u) return false;
+    switch (caller) {
+    case RET_KASUMI_CLONE:
+        return c == STORY_KASUMI && group == 2u;
+    case RET_STORY_FALLBACK_COSTUME:
+        return group == 1u || (c == STORY_KASUMI && group == 3u);
+    case RET_SURVIVAL_FALLBACK:
+    case RET_TA_FALLBACK:
+    case RET_TA_TAG_FALLBACK:
+        return group == 1u;
+    case RET_STORY_UNLOCK_COSTUME:
+    case RET_TA_UNLOCK_1:
+    case RET_TA_UNLOCK_2:
+    case RET_TA_TAG_UNLOCK_1:
+    case RET_TA_TAG_UNLOCK_2:
+    case RET_TAG_RANDOM_PICK:
+    case RET_TAG_RANDOM_FALLBACK:
+        return true;
+    default:
+        return false;
+    }
+}
+
 /* select_find_costume_position(character, id, column_out) stops at the
    original group count. Give each addition its own identity in mirrors.
-   Keep Kasumi Story's clone-vs-player comparison on original stock groups. */
+   Keep retail battle-mode stock comparisons (Kasumi Story clone, Time Attack
+   mirror checks, Start-Story themes, Start-Tag mirrors) on original stock groups. */
 static void find_position(void)
 {
     const uint32_t caller = *recomp_memory_u32(recomp_runtime.registers.esp);
@@ -1183,8 +1243,7 @@ static void find_position(void)
     const CostumeRow *row = active_row(c);
     if (row != NULL) {
         uint8_t group = 0u, col = 0u;
-        if ((caller == RET_KASUMI_CLONE_GROUP || caller == RET_KASUMI_PLAYER_GROUP) &&
-            c == STORY_KASUMI) {
+        if (caller_uses_stock_position(caller, c)) {
             if (!find_stock_id_in_row(row, (uint8_t)kernel_arg(2u), &group, &col)) {
                 group = row->stock_groups;
                 col = 0u;
@@ -1381,10 +1440,12 @@ static void resolve_costume(void)
     const unsigned c = (uint8_t)kernel_arg(1u);
     const unsigned group = (uint8_t)kernel_arg(2u);
     const unsigned col = (uint8_t)kernel_arg(3u);
-    /* Kasumi Story's clone (0xc6f28: (5,2,0,0)) and mirror fallback (shared
-       return 0xc7010: (5,3,0,0)) expect original unfolded stock groups. */
-    if ((caller == RET_KASUMI_CLONE && c == STORY_KASUMI && group == 2u && col == 0u) ||
-        (caller == RET_STORY_FALLBACK_COSTUME && c == STORY_KASUMI && group == 3u && col == 0u)) {
+    /* Retail battle-mode callers pass original unfolded stock group indices:
+       Kasumi Story's clone (0xc6f28: (5,2), 0xc7010: (5,3)), Default mirror
+       fallbacks (0xc6c17, 0xc7010, 0xca129, 0xc78d8: (c,1)), Earn-mode unlock
+       previews (0xc6fa5, 0xca1b9, 0xca217, 0xc7992, 0xc79fa) and Start-Tag
+       random stock picks (0xc434a, 0xc43eb). */
+    if (caller_uses_stock_costume(caller, c, group, col)) {
         uint8_t id = 0u;
         if (recomp_extra_costume_stock_id(c, group, col, &id) == 1) {
             kernel_return_caller_cleanup(id);

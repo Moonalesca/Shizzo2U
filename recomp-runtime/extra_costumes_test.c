@@ -1501,7 +1501,8 @@ int main(void)
         CHECK(recomp_extra_costume_stock_id(5u, 0u, 4u, &sid) == 0);
         CHECK(recomp_extra_costume_stock_id(1u, 0u, 0u, &sid) == -1);
 
-        /* Kasumi Story manual path (0xc6f28 / 0xc6f3f / 0xc6f50 / shared 0xc7010):
+        /* Kasumi Story manual path (0xc6f28 / 0xc6f3f / 0xc6f50 / shared 0xc7010)
+           and retail Default / Earn-unlock battle callers (Survival, Story, Time Attack):
            test both Earn mode (unlocked=2) and Unlock All (unlocked=20). */
         const unsigned kas_unlocks[2] = { 2u, 20u };
         for (unsigned ui = 0u; ui < 2u; ++ui) {
@@ -1510,9 +1511,32 @@ int main(void)
             /* Clone lookup (5,2,0,0) from 0xc6f28 returns original stock id 8. */
             WORD(STACK) = 0x000c6f28u;
             CHECK(call(0x11e570u, 5u, 2u, 0u) == 8u);
-            /* Shared return 0xc7010 preserves (5,3,0,0) -> original stock id 12. */
+            /* Shared return 0xc7010 preserves (5,3,0,0) -> original stock id 12
+               and (5,1,0,0) -> original stock id 4 (costume 2 mirror fallback). */
             WORD(STACK) = 0x000c7010u;
             CHECK(call(0x11e570u, 5u, 3u, 0u) == 12u);
+            CHECK(call(0x11e570u, 5u, 1u, 0u) == 4u);
+            /* Survival, Time Attack, and Time Attack Tag Default mirror fallbacks
+               (5,1,0,0) resolve original stock group 1 (id 4), not folded row 1. */
+            WORD(STACK) = 0x000c6c17u;
+            CHECK(call(0x11e570u, 5u, 1u, 0u) == 4u);
+            WORD(STACK) = 0x000ca129u;
+            CHECK(call(0x11e570u, 5u, 1u, 0u) == 4u);
+            WORD(STACK) = 0x000c78d8u;
+            CHECK(call(0x11e570u, 5u, 1u, 0u) == 4u);
+            /* Earn-mode "costume about to unlock" callers resolve unfolded stock group 2 (id 8). */
+            static const uint32_t unlock_rets[5] = {
+                0x000c6fa5u, 0x000ca1b9u, 0x000ca217u, 0x000c7992u, 0x000c79fau,
+            };
+            for (unsigned r = 0u; r < 5u; ++r) {
+                WORD(STACK) = unlock_rets[r];
+                CHECK(call(0x11e570u, 5u, 2u, 0u) == 8u);
+            }
+            /* Start-button Tag Battle random stock picks resolve unfolded stock groups. */
+            WORD(STACK) = 0x000c434au;
+            CHECK(call(0x11e570u, 5u, 1u, 0u) == 4u);
+            WORD(STACK) = 0x000c43ebu;
+            CHECK(call(0x11e570u, 5u, 1u, 0u) == 4u);
             /* Mirror comparisons (0xc6f3f / 0xc6f50) use original stock groups:
                stock group 2 (ids 8..11) matches; stock group 3 (id 12) and extra 80 do not. */
             WORD(STACK) = 0x000c6f3fu;
@@ -1523,6 +1547,49 @@ int main(void)
             CHECK(call(0x11e490u, 5u, 12u, 0x90u) == 3u && ram[0x90] == 0u);
             WORD(STACK) = 0x000c6f50u;
             CHECK(call(0x11e490u, 5u, 80u, 0x90u) == 20u && ram[0x90] == 0u);
+            /* Time Attack, Time Attack Tag, Start-Story theme and Start-Tag mirror
+               position checks use original stock groups so folded C2 (id 4) does
+               not falsely clash with C1 (id 0). */
+            static const uint32_t stock_pos_rets[11] = {
+                0x000ca0fcu, 0x000ca10eu, 0x000c7864u, 0x000c7876u, 0x000c78afu, 0x000c78c5u,
+                0x000c40dbu, 0x000c4119u, 0x000c4159u, 0x000c43a1u, 0x000c43beu,
+            };
+            for (unsigned r = 0u; r < 11u; ++r) {
+                WORD(STACK) = stock_pos_rets[r];
+                CHECK(call(0x11e490u, 5u, 0u, 0x90u) == 0u && ram[0x90] == 0u);
+                CHECK(call(0x11e490u, 5u, 4u, 0x90u) == 1u && ram[0x90] == 0u);
+                CHECK(call(0x11e490u, 5u, 80u, 0x90u) == 20u && ram[0x90] == 0u);
+            }
+        }
+        /* list_entries on folded Kasumi enumerates every unlocked outfit color
+           once (at base hair 0, never duplicating stock hair 1..3 or extra
+           00h1/00h2 ids 81/82), including folded recolors in Unlock All and
+           omitting locked groups in Earn mode. */
+        {
+            RecompCostumeEntry kas_list[32];
+            unlocked = 20u;
+            const unsigned n_all = recomp_extra_costumes_list_entries(5u, 0u, kas_list, 32u);
+            unsigned stock_mask = 0u, extra_seen = 0u, bad_hair = 0u;
+            for (unsigned i = 0u; i < n_all; ++i) {
+                const uint8_t id = kas_list[i].raw_id;
+                if (id < 80u) {
+                    if ((id % 4u) != 0u) ++bad_hair;
+                    else stock_mask |= 1u << (id / 4u);
+                } else {
+                    if (id == 81u || id == 82u) ++bad_hair;
+                    ++extra_seen;
+                }
+            }
+            CHECK(stock_mask == ((1u << 20u) - 1u) && extra_seen == 6u && bad_hair == 0u);
+            unlocked = 2u;
+            const unsigned n_earn = recomp_extra_costumes_list_entries(5u, 0u, kas_list, 32u);
+            unsigned earn_stock_mask = 0u, earn_extra = 0u;
+            for (unsigned i = 0u; i < n_earn; ++i) {
+                const uint8_t id = kas_list[i].raw_id;
+                if (id < 80u) earn_stock_mask |= 1u << (id / 4u);
+                else ++earn_extra;
+            }
+            CHECK(earn_stock_mask == 0x3u && earn_extra == 6u);
         }
         /* Non-story / shared-return / ordinary select isolation (with unlocked=20): */
         unlocked = 20u;
@@ -1530,9 +1597,8 @@ int main(void)
         /* Ordinary caller on 0x11e570 still delegates to sub_0011E570 (stub returns 80). */
         WORD(STACK) = 0x00123456u;
         CHECK(call(0x11e570u, 5u, 2u, 0u) == 80u);
-        /* Shared return 0xc7010 with plain group 1, other char, or other group still delegates. */
+        /* Shared return 0xc7010 with other char or other group still delegates. */
         WORD(STACK) = 0x000c7010u;
-        CHECK(call(0x11e570u, 5u, 1u, 0u) == 80u);
         CHECK(call(0x11e570u, 0u, 3u, 0u) == 80u);
         CHECK(call(0x11e570u, 5u, 4u, 0u) == 80u);
         /* Ordinary caller on 0x11e490 still returns folded row 1 col 4 for stock id 12. */
