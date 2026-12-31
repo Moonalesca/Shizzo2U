@@ -47,7 +47,12 @@ void sub_00023BE0(void) { ret(NAME); }
 void sub_000DC090(void)
 {
     const uint8_t character = *recomp_memory(recomp_runtime.registers.esp + 4u, 1u);
-    if (*stock(character) < ram[0x6e0f08u + character]) ++*stock(character);
+    if (*stock(character) < ram[0x6e0f08u + character]) {
+        ++*stock(character);
+        const unsigned at = NOTICES + ram[NOTICE_COUNT]++ * 2u;
+        ram[at] = 0u;
+        ram[at + 1u] = character;
+    }
     ret(1u);
 }
 static void base(void) { ++base_calls; ret(0u); }
@@ -99,14 +104,14 @@ int main(void)
     ram[STORY_CHARACTER] = KASUMI;
     CHECK(open_lines(KASUMI) == 0u);
     award(1u);
-    CHECK(*stock(KASUMI) == 3u && open_lines(KASUMI) == 0u && ram[NOTICE_COUNT] == 0u);
+    CHECK(*stock(KASUMI) == 3u && open_lines(KASUMI) == 0u && ram[NOTICE_COUNT] == 1u);
     award(1u);
     CHECK(*stock(KASUMI) == 3u && open_lines(KASUMI) == 1u);
-    CHECK(ram[NOTICE_COUNT] == 1u && ram[NOTICES] == 0u && ram[NOTICES + 1u] == KASUMI);
+    CHECK(ram[NOTICE_COUNT] == 2u && ram[NOTICES + 2u] == 0u && ram[NOTICES + 3u] == KASUMI);
     award(1u);
     CHECK(*stock(KASUMI) == 4u && open_lines(KASUMI) == 1u);
     award(1u);
-    CHECK(*stock(KASUMI) == 4u && open_lines(KASUMI) == 1u && ram[NOTICE_COUNT] == 1u && base_calls == 0u);
+    CHECK(*stock(KASUMI) == 4u && open_lines(KASUMI) == 1u && ram[NOTICE_COUNT] == 3u && base_calls == 0u);
 
     /* Stock runs out first, in Time Attack: stock, added, added, added. */
     lines = 3u;

@@ -159,9 +159,10 @@ off the automatic character and costume unlock, so unlocks come from play.
 With the unlock on, saves and the game's awards still keep to what each
 profile earned, so turning it off gives the profile back with its own
 unlocks. Profiles saved by builds before this change keep the unlocks those
-builds saved. With **Earn Added Costumes** on (`RECOMP_EARN_ADDED_COSTUMES=1`),
-the added costumes a profile earned are counted in
-`.recomp-storage/costume-unlocks-v1-<profile>` beside the saves, in menu order.
+builds saved. Offline, with **Unlocks** on Earn and **Earn Added Costumes** on
+(`RECOMP_EARN_ADDED_COSTUMES=1`), the added costumes a profile earned are
+counted in `.recomp-storage/costume-unlocks-v1-<profile>` beside the saves, in
+menu order.
 
 `--random-cpu-costumes`, or **CPU Costumes: Random** on the **GAMEPLAY** page,
 dresses CPU opponents in Story, Time Attack, Survival and Team in random
