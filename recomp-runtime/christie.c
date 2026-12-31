@@ -755,6 +755,11 @@ void recomp_christie_install_assets(void)
     install_pose_subtitles();
     install_command_list();
     a->panel_rects = install_panel_rects();
+    /* The textures of her Character Select icons, one per video mode. */
+    recomp_runner_sprite_cell(RECOMP_RUNNER_SPRITE_CHRISTIE_TEAM_ICON, 0x40001u, 0, TEAM_ICON_TOP,
+        TEAM_ICON_WIDTH, TEAM_ICON_TOP + TEAM_ICON_HEIGHT);
+    recomp_runner_sprite_cell(RECOMP_RUNNER_SPRITE_CHRISTIE_TEAM_ICON_ALT, 0x40004u, 0, TEAM_ICON_TOP,
+        TEAM_ICON_WIDTH, TEAM_ICON_TOP + TEAM_ICON_HEIGHT);
     uint32_t *argb = (uint32_t *)malloc(2u * FACE_SIZE * FACE_SIZE * sizeof(uint32_t));
     if (argb == NULL) return;
     bool ok = true;

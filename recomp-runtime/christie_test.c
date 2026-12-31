@@ -209,6 +209,7 @@ void sub_00122FA0(void)
 void sub_00025220(void) { stats_index = *b(STAT_INDEX + CHRISTIE); }
 void sub_000140D0(void) { ai_index = *b(STAT_INDEX + CHRISTIE); }
 void sub_000BD120(void) { recomp_runtime.registers.eax = 0x2a0018u; }
+void sub_00127580(void) { recomp_runtime.registers.eax = 0x1a30000u; recomp_runtime.registers.esp += 4u; }
 void sub_000BD240(void) { recomp_runtime.registers.eax = 0x2a0036u; }
 void sub_00110B70(void)
 {
@@ -492,6 +493,12 @@ void recomp_runner_sprite_argb(unsigned slot, unsigned log_width, unsigned log_h
         face_slot[faces_made] = slot;
         face_texel[faces_made++] = argb[64u * 64u - 1u];
     }
+}
+static uint32_t team_icon_texture[2];
+void recomp_runner_sprite_cell(unsigned slot, uint32_t texture, int left, int top, int right, int bottom)
+{
+    if (slot - RECOMP_RUNNER_SPRITE_CHRISTIE_TEAM_ICON < 2u && right - left == 60 && bottom - top == 33)
+        team_icon_texture[slot - RECOMP_RUNNER_SPRITE_CHRISTIE_TEAM_ICON] = texture;
 }
 void recomp_runner_sprite_size(unsigned slot, int width, int height)
 {
@@ -1811,6 +1818,16 @@ int main(void)
     expect("her tag panel face", call(0x000bd120u, 1u, CHRISTIE, 0u, 0u) == 0x2a0085u && last_esp_delta == 4 &&
         call(0x000bd120u, 1u, 0u, 0u, 0u) == 0x2a0018u &&
         call(0x000bd120u, 1u, KASUMI, 0u, 0u) == 0x2a0018u);
+    uint32_t team_icon[3];
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        recomp_runtime.registers.eax = 0xabcd00u | (i < 2u ? CHRISTIE : KASUMI);
+        team_icon[i] = call(0x00127580u, 1u, i & 1u, 0u, 0u);
+        expect("team icon stack", last_esp_delta == 4);
+    }
+    expect("team icons", team_icon[0] == recomp_runner_sprite_id(RECOMP_RUNNER_SPRITE_CHRISTIE_TEAM_ICON_ALT) &&
+        team_icon[1] == recomp_runner_sprite_id(RECOMP_RUNNER_SPRITE_CHRISTIE_TEAM_ICON) &&
+        team_icon[2] == 0x1a30000u);
+    expect("team icon textures", team_icon_texture[0] == 0x40001u && team_icon_texture[1] == 0x40004u);
     *b(VIDEO_MODE_FLAGS) = 1u;
     expect("her other panel face", call(0x000bd240u, 1u, CHRISTIE, 0u, 0u) == 0x2a0084u &&
         call(0x000bd120u, 1u, CHRISTIE, 0u, 0u) == 0x2a0086u);
