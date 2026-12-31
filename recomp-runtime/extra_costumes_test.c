@@ -1919,6 +1919,7 @@ int main(void)
             }
         }
         CHECK(clears == 12u && unlocked == 20u);
+        CHECK(recomp_extra_costumes_next_stock(5u, 19u) == 20u); /* only a recolor left to count */
         unlocked = 2u;
         CHECK(recomp_extra_costumes_next_stock(1u, 2u) == (ram[0x6e0f08u + 1u] > 2u ? 3u : 2u)); /* no added costumes */
         earn = false;
