@@ -247,7 +247,14 @@ void recomp_suit_rope_step(RecompSuitChain *c, const RecompSuitChainShape *shape
         }
         for (uint32_t i = 0; i < count; ++i) pull_node(i ? c->node[i - 1u].parent : root, c->node[i].parent, shape->length);
         for (uint32_t i = count; i-- > 0u;) pull_node(i + 1u < count ? c->node[i + 1u].parent : end, c->node[i].parent, shape->length);
-        for (uint32_t i = 0; i < count; ++i) collide_point(shape, bones, inv_bones, c->node[i].parent);
+        for (uint32_t i = 0; i < count; ++i) { /* out of the body along the floor, where one reaches the other */
+            float *at = c->node[i].parent;
+            for (unsigned pass = 0; pass < 8u; ++pass) {
+                at[1] = fmaxf(at[1], floor);
+                if (!collide_point(shape, bones, inv_bones, at)) break;
+            }
+            at[1] = fmaxf(at[1], floor);
+        }
     }
     for (uint32_t i = 0; i <= count; ++i)
         for (unsigned k = 0; k < 3u; ++k)

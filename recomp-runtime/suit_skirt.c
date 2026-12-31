@@ -174,23 +174,6 @@ bool recomp_suit_clear_shape(const RecompSuitSkirtCollider *k, const float a[3],
         }
         return true;
     }
-    if (k->type == 8u) {
-        const float dx = b[0] - a[0], dz = b[2] - a[2], ox = a[0] - k->p[0], oz = a[2] - k->p[1];
-        const float across = dx * dx + dz * dz;
-        s = across > 1e-12f ? -(dx * ox + dz * oz) / across : 0.0f;
-        s = s < 0.0f ? 0.0f : s > 1.0f ? 1.0f : s;
-        const float h = a[1] + s * (b[1] - a[1]), low = k->p[4], high = k->p[5];
-        const float along = h < low || high <= low ? 0.0f : h > high ? 1.0f : (h - low) / (high - low);
-        radius = k->p[2] + along * (k->p[3] - k->p[2]);
-        v[0] = ox + s * dx;
-        v[1] = h < low ? h - low : h > high ? h - high : 0.0f;
-        v[2] = oz + s * dz;
-        const float l = sqrtf(dot(v, v));
-        if (l >= radius) return false;
-        if (l < 1e-9f) { push[0] = push[1] = 0.0f; push[2] = radius; return true; }
-        for (unsigned i = 0; i < 3u; ++i) push[i] = v[i] * (radius - l) / l;
-        return true;
-    }
     if (k->type == 5u) {
         float scale[3], sa[3], sb[3];
         memcpy(c0, k->p, 12);
@@ -224,10 +207,15 @@ bool recomp_suit_clear_shape(const RecompSuitSkirtCollider *k, const float a[3],
         memcpy(c0, k->p, 12);
         memcpy(c1, k->p, 12);
         radius = k->p[3];
+    } else if (k->type == 8u) {
+        c0[0] = c1[0] = k->p[0]; c0[2] = c1[2] = k->p[1];
+        c0[1] = k->p[4]; c1[1] = k->p[5];
+        radius = k->p[2];
     } else {
         return false;
     }
     closest(a, b, c0, c1, &s, &t);
+    if (k->type == 8u) radius += t * (k->p[3] - k->p[2]);
     for (unsigned i = 0; i < 3u; ++i) {
         x[i] = a[i] + s * (b[i] - a[i]);
         y[i] = c0[i] + t * (c1[i] - c0[i]);

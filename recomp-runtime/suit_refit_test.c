@@ -580,6 +580,28 @@ int main(void)
         recomp_costume_asset_free(thighC);
     }
 
+    /* 3c. A thin box keeps its faces in order on a body that leans. */
+    {
+        recomp_suit_refit_clear_cache();
+        RecompCostumeAsset *leaning = make_girl_asset(rxA, rzA, y0A, y1A, b0A, b23A, nA, 0.07f, false);
+        for (unsigned i = 0; i < 2u; ++i) {
+            Vtx2 *v = (Vtx2 *)leaning->parts[i].vertices;
+            for (uint32_t n = 0; n < leaning->parts[i].vertex_count; ++n) v[n].x -= 0.1f * v[n].y;
+        }
+        RecompSuitSkirtCollider *box = &girlA->chains[0].shape.collider[0];
+        const RecompSuitSkirtCollider was = *box;
+        *box = (RecompSuitSkirtCollider){0u, 2u, {-0.005f, 0.005f, -0.1f, 0.1f, -0.02f, 0.02f}};
+        RecompCostumeAsset *leant = calloc(1, sizeof *leant);
+        CHECK(recomp_suit_refit_compose(leaning, girlA, 0u, leant));
+        const float *p = leant->chains[0].shape.collider[0].p, centre[3] = {0.0f, 0.0f, 0.0f};
+        float push[3];
+        CHECK(p[0] < -0.005f && p[1] > 0.005f && p[2] < p[3] && p[4] < p[5]);
+        CHECK(recomp_suit_clear_shape(&leant->chains[0].shape.collider[0], centre, centre, push));
+        *box = was;
+        recomp_costume_asset_free(leant);
+        recomp_costume_asset_free(leaning);
+    }
+
     /* 4. Partially matched shared region must NOT trigger the identity shortcut:
        leave half of back skin matching identically while shifting the other half
        outward with perturbed UVs so zone_matches > 0 yet zone_matches != na. */

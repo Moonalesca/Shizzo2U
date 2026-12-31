@@ -145,15 +145,20 @@ bool recomp_costume_part_is_head(const RecompCostumePart *p)
     return p->world_count == 1u && b == 0u && p->soft && p->soft_params[0] < 100.0f;
 }
 
+static bool is_body(const RecompCostumePart *p)
+{
+    const float *m = p->material;
+    if (!p->has_material || (p->flags & 16u)) return false;
+    for (unsigned c = 0; c < 3; ++c)
+        if (fabsf(m[c] - 1.0f) > 0.01f || fabsf(m[4 + c] - 1.0f) > 0.01f || m[8 + c] > 0.2f) return false;
+    return true;
+}
+
 bool recomp_costume_part_is_skin(const RecompCostumePart *p)
 {
     static int match = -1;
     if (match < 0) { const char *t = getenv("RECOMP_COSTUME_SKIN_MATCH"); match = !(t && *t == '0'); }
-    const float *m = p->material;
-    if (!match || !p->has_material || (p->flags & 16u)) return false;
-    for (unsigned c = 0; c < 3; ++c)
-        if (fabsf(m[c] - 1.0f) > 0.01f || fabsf(m[4 + c] - 1.0f) > 0.01f || m[8 + c] > 0.2f) return false;
-    return true;
+    return match && is_body(p);
 }
 
 bool recomp_costume_part_is_foot(const RecompCostumePart *p)
@@ -998,7 +1003,7 @@ static float body_floor(const RecompCostumeAsset *a, bool skip_hands, bool heels
     float low = INFINITY;
     for (uint32_t i = 0; i < a->part_count; ++i) {
         const RecompCostumePart *p = &a->parts[i];
-        if (!recomp_costume_part_is_skin(p) || recomp_costume_part_is_head(p) || (skip_hands && p->fist) ||
+        if (!is_body(p) || recomp_costume_part_is_head(p) || (skip_hands && p->fist) ||
             (heels && recomp_costume_part_is_foot(p))) continue;
         for (uint32_t v = 0; v < p->vertex_count; ++v) low = fminf(low, p->skinned[8u * v + 1u]);
     }

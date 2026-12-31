@@ -1289,10 +1289,13 @@ static void warp_collider(RecompSuitSkirtCollider *k, const RbfWarp *warp,
         k->p[4] = w0[ax] < w1[ax] ? w0[ax] : w1[ax];
         k->p[5] = w0[ax] > w1[ax] ? w0[ax] : w1[ax];
     } else if (k->type == 2u) {
-        float c0[3] = {k->p[0], k->p[2], k->p[4]}, c1[3] = {k->p[1], k->p[3], k->p[5]};
-        warp_bone_point(warp, k->bone, rest_src, rest_dst, c0, c0, NULL);
-        warp_bone_point(warp, k->bone, rest_src, rest_dst, c1, c1, NULL);
-        for (unsigned c = 0; c < 3u; ++c) { k->p[2u * c] = c0[c]; k->p[2u * c + 1u] = c1[c]; }
+        float low[3] = {INFINITY, INFINITY, INFINITY}, high[3] = {-INFINITY, -INFINITY, -INFINITY};
+        for (unsigned i = 0; i < 8u; ++i) {
+            float corner[3] = {k->p[i & 1u], k->p[2u + (i >> 1 & 1u)], k->p[4u + (i >> 2)]};
+            warp_bone_point(warp, k->bone, rest_src, rest_dst, corner, corner, NULL);
+            for (unsigned c = 0; c < 3u; ++c) { low[c] = fminf(low[c], corner[c]); high[c] = fmaxf(high[c], corner[c]); }
+        }
+        for (unsigned c = 0; c < 3u; ++c) { k->p[2u * c] = low[c]; k->p[2u * c + 1u] = high[c]; }
     } else if (k->type == 4u) {
         float c0[3] = {k->p[0], k->p[1], k->p[2]}, wc[3];
         warp_bone_point(warp, k->bone, rest_src, rest_dst, c0, wc, J);

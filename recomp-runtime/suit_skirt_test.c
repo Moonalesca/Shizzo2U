@@ -63,6 +63,8 @@ int main(void)
     const float below[3] = {0.0f, -0.53f, 0.0f};
     float none[3];
     CHECK(!recomp_suit_clear_shape(&taper, below, below, none));
+    const float over[3] = {0.05f, 0.3f, 0.0f}, inside[3] = {0.05f, -0.2f, 0.0f}; /* a steep one, from above into it */
+    CHECK(recomp_suit_clear_shape(&taper, over, inside, none) && none[0] > 0.02f);
 
     /* Carried with the hip: a whole-body move of 1 m takes the skirt along. */
     float moved[16];

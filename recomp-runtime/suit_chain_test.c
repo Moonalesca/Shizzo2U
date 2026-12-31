@@ -81,7 +81,21 @@ int main(void)
     /* The floor holds it up. */
     for (unsigned t = 0; t < 60u; ++t)
         recomp_suit_rope_step(&r, &cord, &rope, bones[0], (const float (*)[16])bones, -0.05f, 0.4f);
-    for (unsigned i = 0; i < 10u; ++i) CHECK(r.node[i].parent[1] > -0.06f);
+    for (unsigned i = 0; i < 10u; ++i) CHECK(r.node[i].parent[1] > -0.0471f);
+
+    /* So it does under a body that reaches into it; the rope slips out beside the body unless it is dead centre. */
+    cord.nodes = 2; cord.length = 0.3f;
+    cord.collider_count = 1u;
+    for (unsigned b = 0; b < 32u; ++b) bones[b][12] = 0.0f;
+    for (unsigned i = 0; i < 2u; ++i) {
+        const float z = i ? 0.005f : 0.0f, *at = r.node[0].parent;
+        cord.collider[0] = (RecompSuitSkirtCollider){0, 4, {0.0f, 0.0f, z, 0.06f}};
+        memset(&r, 0, sizeof r);
+        for (unsigned t = 0; t < 100u; ++t)
+            recomp_suit_rope_step(&r, &cord, &rope, bones[0], (const float (*)[16])bones, -0.05f, 0.4f);
+        CHECK(at[1] > -0.0471f);
+        CHECK(i == 0u || hypotf(hypotf(at[0], at[1]), at[2] - z) > 0.055f);
+    }
 
     if (failures) return 1;
     puts("suit chain: ok");

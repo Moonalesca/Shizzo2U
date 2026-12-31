@@ -721,8 +721,9 @@ static int test_skirt_starts_over_raised_leg(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc > 1 && strcmp(argv[1], "floor") == 0) return test_skirt_starts_over_raised_leg();
     if (test_hand_shift_primary_and_mirror() != 0) return 1;
     if (test_part_classification() != 0) return 1;
     if (test_clavicle_alignment_ignores_captured_tilt() != 0) return 1;
