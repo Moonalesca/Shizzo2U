@@ -1670,6 +1670,8 @@ static int test_hits_knock_the_hat_off(void)
     stub_accessories[0][RECOMP_ACCESSORY_HEAD] = &other;
     CHECK(!HAT_OFF(2u, 150u, 0u, 0u));
     *recomp_memory(ADDR_TASKS_SUSPENDED, 1u) = 0u;
+    CHECK(!HAT_OFF(2u, 150u, 40u, 9u)); /* the hit that took the last one */
+    CHECK(!HAT_OFF(2u, 150u, 0u, 0u));
     *recomp_memory(ADDR_MATCH_SIDE_MOVE, 1u) = 0xedu;
     CHECK(!HAT_OFF(2u, 150u, 40u, 9u));
     *recomp_memory(ADDR_MATCH_SIDE_MOVE, 1u) = 0xeeu; /* the same hit, once it brings her down */

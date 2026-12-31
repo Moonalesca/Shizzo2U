@@ -129,7 +129,7 @@ enum { FALLING = RECOMP_ACCESSORY_FACE + 1 };
 static struct {
     uint32_t present;
     float head[3];
-    uint16_t spent[FALLING]; /* recent damage a refill made good, which must not take it off again */
+    uint16_t spent[FALLING]; /* recent damage from before it went on, or back on, which must not take it off */
     int16_t life[FALLING]; /* as the hit that took it off left it */
     const RecompCostumeAsset *asset[FALLING];
     RecompAccessoryFall item[FALLING];
@@ -1123,6 +1123,7 @@ bool recomp_costume_inject_draw(uint32_t vertex_data, const float world[16],
         if (k < FALLING && accessories[k] != falls[s].asset[k]) {
             falls[s].asset[k] = accessories[k];
             falls[s].item[k].off = false;
+            falls[s].spent[k] = UINT16_MAX; /* all there is when it next moves */
         }
     }
     if (!asset && (!accessorized || is_head || is_head_rigid)) return false;
