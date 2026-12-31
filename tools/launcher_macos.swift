@@ -494,7 +494,7 @@ final class LauncherView: NSView {
                         ["Off", "On"], boolSetting("swimsuits", true) ? 1 : 0, defaultIndex: 1, isToggle: true)
     let startFavorite = Row("Start In Favorite", "Each fighter starts in her first favorite swimsuit (L3 + X / B)",
                             ["Off", "On"], boolSetting("swimsuit_start_favorite", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
-    let earnAdded = Row("Earn Added Costumes", "On, with Unlocks on Earn: each Story or Time Attack clear opens one costume, added ones too; offline only",
+    let earnAdded = Row("Earn Added Costumes", "On, with Unlocks on Earn: each Story or single Time Attack clear opens one costume, added ones too; offline only",
                         ["Off", "On"], boolSetting("earnAddedCostumes", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
     let cpuCostumes = Row("CPU Costumes", "Random dresses CPU opponents in any unlocked costume, and No DOA1 leaves out the DOA1 ones; offline only", ["Default", "Random", "No DOA1"],
                           !boolSetting("randomCpuCostumes", false) ? 0 : boolSetting("cpuDoa1Costumes", true) ? 1 : 2, defaultIndex: 0)
