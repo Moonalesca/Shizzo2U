@@ -1177,6 +1177,22 @@ static int test_relight_consistent_across_trigger_materials(void)
     CHECK(submitted.count == 2u);
     CHECK(approx(submitted.draws[1].directional.view[3], 20.0f));
 
+    /* A lined skirt's layers are drawn from their front only, in a mirror too. */
+    parts[1].one_sided = true;
+    float perspective[16], mirror[16];
+    memcpy(perspective, kIdentity, sizeof perspective);
+    memcpy(mirror, kIdentity, sizeof mirror);
+    perspective[11] = 1.0f;
+    perspective[15] = 0.0f;
+    mirror[0] = -1.0f;
+    for (unsigned mirrored = 0u; mirrored < 2u; ++mirrored) {
+        ++stub_swap_counter;
+        submitted.count = 0u;
+        CHECK(recomp_costume_inject_draw(0u, kIdentity, mirrored ? mirror : kIdentity, perspective, &d_hel, helena_trigger, NULL));
+        CHECK(submitted.count == 2u && submitted.draws[0].cull_mode == RECOMP_D3D_CULL_NONE);
+        CHECK(submitted.draws[1].cull_mode == (mirrored ? RECOMP_D3D_CULL_CLOCKWISE : RECOMP_D3D_CULL_COUNTER_CLOCKWISE));
+    }
+
     stub_asset = NULL;
     return 0;
 }

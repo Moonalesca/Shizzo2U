@@ -287,6 +287,13 @@ After a cut or a new suit, skirts, chains and cloth start over from a standing
 pose and her legs rise under them in 6 steps, so a raised leg does not start on
 the wrong side. The lowest point of her body is their floor.
 
+The disc's colliders are only roughly her shape, so `costume_pose.c` then moves
+each skirt or cloth vertex that is still inside her drawn body, or the underwear
+on it, back out along the nearest surface. It leaves up to 7 mm between them, but
+no more than the suit was modelled with, so seams and waistbands stay closed.
+A skirt with a lining is two layers in one place, so each is drawn from its
+front only.
+
 An accessory is a rigid mesh on one bone with a placement for each girl.
 The DOAX2 converter and `tools/doaxbv_accessories.py`, which writes DOAXBV's
 recipes from its disc, move head pieces from that game's head to DOA2U's by the
