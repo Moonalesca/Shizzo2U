@@ -278,6 +278,14 @@ static void relight(RecompD3dDirectionalLighting *l, const float *t,
 
 static const float identity[16] = {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
 
+/* The winding on screen of a suit part's back, which a mirror turns round. */
+static RecompD3dCullMode back_faces(const float m[16])
+{
+    const float turn = m[0] * (m[5] * m[11] - m[7] * m[9]) - m[1] * (m[4] * m[11] - m[7] * m[8]) +
+        m[3] * (m[4] * m[9] - m[5] * m[8]);
+    return turn > 0.0f ? RECOMP_D3D_CULL_COUNTER_CLOCKWISE : turn < 0.0f ? RECOMP_D3D_CULL_CLOCKWISE : RECOMP_D3D_CULL_NONE;
+}
+
 /* Layer 0 is the suit; an accessory's is its kind + 1. */
 static void submit_fighter_pass(unsigned fighter, unsigned menu_team, bool keep_native_hands,
     unsigned layer, const float world[16], RecompCostumeAsset *a, const float *template_material, const RecompD3d8SceneLights *scene_lights,
@@ -349,6 +357,7 @@ static void submit_fighter_pass(unsigned fighter, unsigned menu_team, bool keep_
         d->vertex_count = p->vertex_count;
         d->vertex_bytes = p->skinned;
         d->index_bytes = p->indices;
+        if (p->one_sided) d->cull_mode = back_faces(d->transform);
         d->interp_source.vertex_address = 0xd0000000u | (layer << 20) | (fighter << 16) | (i & 0xffffu);
         if (d->directional.enabled) {
             const bool is_skin = recomp_costume_part_is_skin(p);

@@ -4,6 +4,8 @@
    and closest-triangle skin clearance guard. */
 #include "suit_refit.h"
 
+#include "costume_pose.h"
+
 #include "d3d_draw_model.h"
 #include "multi_cloth_internal.h"
 
@@ -65,51 +67,6 @@ static void normalize3(float v[3])
         v[0] /= l;
         v[1] /= l;
         v[2] /= l;
-    }
-}
-
-/* Computes rest-pose world bone origins in the pelvis frame (bone 2 = origin)
-   from an asset's hierarchy offsets and relative matrices. */
-static void compute_rest_bones(const RecompCostumeAsset *a, float rest[RECOMP_COSTUME_DOAX_BONES][3])
-{
-    bool known[RECOMP_COSTUME_DOAX_BONES];
-    memset(rest, 0, sizeof(float) * RECOMP_COSTUME_DOAX_BONES * 3u);
-    memset(known, 0, sizeof known);
-    known[2] = true;
-    for (unsigned pass = 0; pass < 16u; ++pass) {
-        bool progressed = false;
-        for (uint32_t i = 0; i < a->hierarchy_count; ++i) {
-            const uint32_t b = a->hierarchy_bone[i];
-            const uint32_t p = a->hierarchy_parent[i];
-            if (b < RECOMP_COSTUME_DOAX_BONES && p < RECOMP_COSTUME_DOAX_BONES && known[p] && !known[b]) {
-                for (unsigned c = 0; c < 3u; ++c) rest[b][c] = rest[p][c] + a->hierarchy_offset[i][c];
-                known[b] = true;
-                progressed = true;
-            }
-        }
-        for (uint32_t i = 0; i < a->relative_count; ++i) {
-            const uint32_t b = a->relative_bone[i];
-            const uint32_t p = a->relative_parent[i];
-            if (b < RECOMP_COSTUME_DOAX_BONES && p < RECOMP_COSTUME_DOAX_BONES && known[p] && !known[b]) {
-                for (unsigned c = 0; c < 3u; ++c) rest[b][c] = rest[p][c] + a->relative[i][12u + c];
-                known[b] = true;
-                progressed = true;
-            }
-        }
-        if (!progressed) break;
-    }
-    /* Mirror helper arm/twist bones from their parent bone when not explicitly
-       listed in the hierarchy (matches costume_pose.c:doax_bank). */
-    static const uint8_t alias[][2] = {
-        {26u, 8u}, {30u, 8u}, {27u, 14u}, {31u, 14u},
-        {24u, 4u}, {25u, 10u}, {28u, 5u}, {29u, 11u},
-    };
-    for (size_t i = 0; i < sizeof alias / sizeof alias[0]; ++i) {
-        const uint32_t b = alias[i][0], src = alias[i][1];
-        if (!known[b] && known[src]) {
-            memcpy(rest[b], rest[src], sizeof rest[b]);
-            known[b] = true;
-        }
     }
 }
 
@@ -1467,8 +1424,8 @@ bool recomp_suit_refit_compose(const RecompCostumeAsset *body_src,
     if (!body_src || !suit_src || !out) return false;
 
     float rest_dst[RECOMP_COSTUME_DOAX_BONES][3], rest_src[RECOMP_COSTUME_DOAX_BONES][3];
-    compute_rest_bones(body_src, rest_dst);
-    compute_rest_bones(suit_src, rest_src);
+    recomp_costume_rest_bones(body_src, rest_dst);
+    recomp_costume_rest_bones(suit_src, rest_src);
 
     BodySurface dst_surf = {0}, src_surf = {0};
     RbfWarp *warp = calloc(1, sizeof *warp);

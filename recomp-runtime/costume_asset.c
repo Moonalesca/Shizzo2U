@@ -415,6 +415,8 @@ void recomp_costume_asset_free(RecompCostumeAsset *a)
     free(a->chains);
     if (a->cloth) mc_free(a->cloth);
     free(a->cloth);
+    free(a->body);
+    free(a->draped);
     free(a->textures);
     free(a->parts);
     free(a);

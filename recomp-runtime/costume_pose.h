@@ -71,6 +71,10 @@ extern "C" {
 
 void recomp_costume_mat_mul(const float a[16], const float b[16], float out[16]);
 
+/* Where the asset's bones are at rest, from the pelvis (bone 2), out of its hierarchy
+   offsets and relative matrices. */
+void recomp_costume_rest_bones(const RecompCostumeAsset *a, float rest[RECOMP_COSTUME_DOAX_BONES][3]);
+
 /* Projects (doax_bone.translation - game_bone.translation) onto game_bone's
    row-vector basis so multiplying shift * world keeps both primary and mirror
    passes aligned with doax_bone. */

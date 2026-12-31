@@ -4,6 +4,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define CHECK(cond) do { if (!(cond)) { \
@@ -732,6 +733,120 @@ static int test_skirt_starts_over_raised_leg(void)
     CHECK(front[1] > 0.04f && front[2] > 0.13f);
     CHECK(back[1] < -0.09f && back[1] > -0.125f);
     recomp_costume_pose_free(&pose);
+    free(asset.draped);
+    free(asset.body);
+    return 0;
+}
+
+/* What her body pushes through a skirt without colliders is covered again; a seam stays closed. */
+static int test_skirt_stays_outside_the_body(void)
+{
+    enum { COLS = 4, LINED = COLS + 1 }; /* the last vertex is the front's outer layer, 5 mm over its lining */
+    float verts[LINED][8] = {{0}}, skinned[LINED * 8] = {0}, skinned_hips[COLS * 8], skinned_seam[8];
+    /* At rest the hips are 5 mm inside the skirt, but one of its vertices is sewn to the top. */
+    const float hips[COLS][8] = {{0.0f, 0.0f, 0.125f, 0.0f, 0.0f, 1.0f}, {0.125f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, -0.125f, 0.0f, 0.0f, -1.0f}, {-0.125f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f}};
+    const float seam[8] = {-0.13f, 0.0f, 0.0f, -1.0f, 0.0f, 0.0f};
+    uint16_t idx[3] = {0u, 1u, 2u};
+    RecompCostumePart parts[3];
+    memset(parts, 0, sizeof parts);
+    for (unsigned i = 0; i < 3u; ++i) {
+        parts[i].stride = 32u; parts[i].fvf = 0x112u; parts[i].primitive = 4u; parts[i].flags = 16u;
+        parts[i].index_count = 3u; parts[i].indices = idx; parts[i].vertex_count = COLS;
+        parts[i].world_count = 1u; parts[i].bones[0] = i == 1u ? 6u : 2u;
+        set_identity(parts[i].offsets[0]);
+    }
+    parts[0].vertices = (uint8_t *)verts; parts[0].skinned = skinned; parts[0].vertex_count = LINED;
+    parts[1].vertices = (uint8_t *)hips; parts[1].skinned = skinned_hips;
+    parts[2].vertices = (uint8_t *)seam; parts[2].skinned = skinned_seam; parts[2].vertex_count = 1u;
+    uint16_t point[3] = {0u, 0u, 0u};
+    parts[2].indices = point;
+
+    RecompSuitSkirtVertex ref[LINED];
+    memset(ref, 0, sizeof ref);
+    RecompCostumeAssetSkirt skirt;
+    memset(&skirt, 0, sizeof skirt);
+    skirt.ref = ref; skirt.ref_count = LINED;
+    RecompSuitSkirtShape *k = &skirt.shape;
+    k->bone = 2u; k->cols = COLS; k->rows = 1u;
+    k->gravity = 0.01f; k->damping = 0.6f; k->max_step = 0.05f; k->spacing[0] = 1.0f;
+    for (unsigned c = 0; c < COLS; ++c) {
+        k->root[c][0] = 0.13f * hips[c][3]; k->root[c][1] = 0.05f; k->root[c][2] = 0.13f * hips[c][5];
+        k->rest[c][1] = -1.0f; k->length[c] = 0.05f;
+        ref[c].point = ref[c].vertex = c;
+        memcpy(verts[c], k->root[c], 12u);
+        verts[c][1] = 0.0f;
+    }
+    ref[COLS] = (RecompSuitSkirtVertex){.point = 0u, .vertex = COLS, .offset = {0.0f, 0.0f, 0.005f}};
+    verts[COLS][2] = 0.135f;
+    RecompCostumeAsset asset;
+    memset(&asset, 0, sizeof asset);
+    asset.parts = parts; asset.part_count = 3u;
+    asset.skirts = &skirt; asset.skirt_count = 1u;
+    asset.serial = 1u;
+
+    float game[RECOMP_COSTUME_DOAX_BONES][16];
+    for (unsigned b = 0; b < RECOMP_COSTUME_DOAX_BONES; ++b) set_identity(game[b]);
+    game[6][14] = 0.03f; /* the hips come 2.5 cm out of its front */
+    const float relaxed[2] = {0.0f, 0.0f};
+    RecompCostumeFighterPose pose;
+    memset(&pose, 0, sizeof pose);
+    recomp_costume_pose_fighter(&pose, &asset, (const float (*)[16])game, 1u, false, false, relaxed, relaxed, NULL);
+    CHECK(fabsf(skinned[2] - 0.160f) < 1e-3f); /* as far outside them as it was modelled */
+    CHECK(fabsf(skinned[COLS * 8u + 2u] - 0.165f) < 1e-3f);
+    CHECK(!parts[0].one_sided);
+    CHECK(fabsf(skinned[2u * 8u + 2u] + 0.13f) < 1e-3f);
+    CHECK(fabsf(skinned[3u * 8u] + 0.13f) < 1e-4f && fabsf(skinned[3u * 8u + 2u]) < 1e-4f);
+    recomp_costume_pose_free(&pose);
+    free(asset.draped);
+    free(asset.body);
+    return 0;
+}
+
+/* Two layers of a skirt that lie on each other face opposite ways and hide each other's backs. */
+static int test_lined_skirt_is_one_sided(void)
+{
+    const float outside[3][8] = {{0.0f, 0.0f, 0.1f, 0.0f, 0.0f, 1.0f}, {0.1f, 0.0f, 0.1f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.1f, 0.1f, 0.0f, 0.0f, 1.0f}};
+    const float lining[3][8] = {{0.0f, 0.0f, 0.1f, 0.0f, 0.0f, -1.0f}, {0.1f, 0.0f, 0.1f, 0.0f, 0.0f, -1.0f}, {0.0f, 0.1f, 0.1f, 0.0f, 0.0f, -1.0f}};
+    float skinned[3][24];
+    uint16_t idx[3] = {0u, 1u, 2u}, back[3] = {0u, 2u, 1u};
+    RecompCostumePart parts[3];
+    memset(parts, 0, sizeof parts);
+    for (unsigned i = 0; i < 3u; ++i) {
+        parts[i].stride = 32u; parts[i].fvf = 0x112u; parts[i].primitive = 5u; parts[i].flags = 16u;
+        parts[i].index_count = 3u; parts[i].indices = i == 1u ? back : idx; parts[i].vertex_count = 3u;
+        parts[i].world_count = 1u; parts[i].bones[0] = 2u;
+        parts[i].vertices = (uint8_t *)(i == 1u ? lining : outside);
+        parts[i].skinned = skinned[i];
+        set_identity(parts[i].offsets[0]);
+    }
+    /* The third layer hangs from a point of its own, with nothing behind it. */
+    RecompSuitSkirtVertex ref[9];
+    memset(ref, 0, sizeof ref);
+    for (uint32_t i = 0; i < 9u; ++i) {
+        ref[i].point = i < 6u ? i % 3u : i - 3u;
+        ref[i].part = i / 3u;
+        ref[i].vertex = i % 3u;
+    }
+    RecompCostumeAssetSkirt skirt;
+    memset(&skirt, 0, sizeof skirt);
+    skirt.ref = ref; skirt.ref_count = 9u;
+    skirt.shape.bone = 2u; skirt.shape.cols = 6u; skirt.shape.rows = 1u;
+    RecompCostumeAsset asset;
+    memset(&asset, 0, sizeof asset);
+    asset.parts = parts; asset.part_count = 3u;
+    asset.skirts = &skirt; asset.skirt_count = 1u;
+    asset.serial = 1u;
+    float game[RECOMP_COSTUME_DOAX_BONES][16];
+    for (unsigned b = 0; b < RECOMP_COSTUME_DOAX_BONES; ++b) set_identity(game[b]);
+    const float relaxed[2] = {0.0f, 0.0f};
+    RecompCostumeFighterPose pose;
+    memset(&pose, 0, sizeof pose);
+    recomp_costume_pose_fighter(&pose, &asset, (const float (*)[16])game, 1u, false, false, relaxed, relaxed, NULL);
+    CHECK(parts[0].one_sided && parts[1].one_sided && !parts[2].one_sided);
+    recomp_costume_pose_free(&pose);
+    free(asset.draped);
+    free(asset.body);
     return 0;
 }
 
@@ -746,5 +861,7 @@ int main(int argc, char **argv)
     if (test_accessory_follows_its_bone() != 0) return 1;
     if (test_heels_shorten_the_legs_and_hide_the_bare_feet() != 0) return 1;
     if (test_skirt_starts_over_raised_leg() != 0) return 1;
+    if (test_skirt_stays_outside_the_body() != 0) return 1;
+    if (test_lined_skirt_is_one_sided() != 0) return 1;
     return 0;
 }

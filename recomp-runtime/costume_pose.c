@@ -24,6 +24,9 @@ enum {
 #define SKIRT_CARRY 0.8f
 #define CHAIN_CARRY 0.4f
 #define SETTLE_TICKS 6u
+#define BODY_CLEARANCE 0.007f /* skirts and cloth bend only at their vertices, so they need room between them */
+#define BODY_REACH 0.05f /* the deepest a vertex is moved out from; also the grid's cell size */
+#define BODY_CELLS 4096u
 
 static float clamp01(float x) { return x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x; }
 
@@ -1082,7 +1085,6 @@ static void move_skirts(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
         pose->chain_count = a->chain_count;
     }
     move_chains(pose, a, bank, floor_y);
-    bool moved[256] = {false};
     for (uint32_t i = 0; i < a->skirt_count; ++i) {
         const RecompCostumeAssetSkirt *k = &a->skirts[i];
         RecompSuitSkirt *s = &pose->skirt[i];
@@ -1137,9 +1139,17 @@ static void move_skirts(RecompCostumeFighterPose *pose, RecompCostumeAsset *a,
             for (unsigned q = 0; q < 3u; ++q)
                 out[q] = s->point[c][row][q] + v->offset[0] * bone[q] + v->offset[1] * bone[4 + q] +
                     v->offset[2] * bone[8 + q];
-            if (v->part < 256u) moved[v->part] = true;
         }
     }
+}
+
+static void skirt_normals(RecompCostumeFighterPose *pose, RecompCostumeAsset *a)
+{
+    if (!skirt_physics_enabled()) return;
+    bool moved[256] = {false};
+    for (uint32_t i = 0; i < a->skirt_count; ++i)
+        for (uint32_t r = 0; r < a->skirts[i].ref_count; ++r)
+            if (a->skirts[i].ref[r].part < 256u) moved[a->skirts[i].ref[r].part] = true;
     for (uint32_t i = 0; i < a->part_count && i < 256u; ++i) if (moved[i]) moved_normals(pose, &a->parts[i]);
 }
 
@@ -1209,6 +1219,230 @@ static void settle_physics(RecompCostumeFighterPose *pose, RecompCostumeAsset *a
         ease_legs(bank, (float)t / (float)SETTLE_TICKS, eased);
         move_skirts(pose, a, eased, floor_y);
         move_cloth(pose, a, eased, floor_y);
+    }
+}
+
+void recomp_costume_rest_bones(const RecompCostumeAsset *a, float rest[RECOMP_COSTUME_DOAX_BONES][3])
+{
+    bool known[RECOMP_COSTUME_DOAX_BONES];
+    memset(rest, 0, sizeof(float) * RECOMP_COSTUME_DOAX_BONES * 3u);
+    memset(known, 0, sizeof known);
+    known[2] = true;
+    for (unsigned pass = 0; pass < 16u; ++pass) {
+        bool progressed = false;
+        for (uint32_t i = 0; i < a->hierarchy_count; ++i) {
+            const uint32_t b = a->hierarchy_bone[i];
+            const uint32_t p = a->hierarchy_parent[i];
+            if (b < RECOMP_COSTUME_DOAX_BONES && p < RECOMP_COSTUME_DOAX_BONES && known[p] && !known[b]) {
+                for (unsigned c = 0; c < 3u; ++c) rest[b][c] = rest[p][c] + a->hierarchy_offset[i][c];
+                known[b] = true;
+                progressed = true;
+            }
+        }
+        for (uint32_t i = 0; i < a->relative_count; ++i) {
+            const uint32_t b = a->relative_bone[i];
+            const uint32_t p = a->relative_parent[i];
+            if (b < RECOMP_COSTUME_DOAX_BONES && p < RECOMP_COSTUME_DOAX_BONES && known[p] && !known[b]) {
+                for (unsigned c = 0; c < 3u; ++c) rest[b][c] = rest[p][c] + a->relative[i][12u + c];
+                known[b] = true;
+                progressed = true;
+            }
+        }
+        if (!progressed) break;
+    }
+    /* Mirror helper arm/twist bones from their parent bone when not explicitly
+       listed in the hierarchy (matches doax_bank). */
+    static const uint8_t alias[][2] = {
+        {26u, 8u}, {30u, 8u}, {27u, 14u}, {31u, 14u},
+        {24u, 4u}, {25u, 10u}, {28u, 5u}, {29u, 11u},
+    };
+    for (size_t i = 0; i < sizeof alias / sizeof alias[0]; ++i) {
+        const uint32_t b = alias[i][0], src = alias[i][1];
+        if (!known[b] && known[src]) {
+            memcpy(rest[b], rest[src], sizeof rest[b]);
+            known[b] = true;
+        }
+    }
+}
+
+static bool is_arm(const RecompCostumePart *p)
+{
+    static const uint32_t arms = 1u << 4 | 1u << 5 | 1u << 8 | 1u << 10 | 1u << 11 | 1u << 14 | 0xff000000u;
+    for (uint32_t i = 0; i < p->world_count; ++i) if (!(arms >> p->bones[i] & 1u)) return false;
+    return p->world_count != 0u;
+}
+
+static uint32_t body_cell(int x, int y, int z)
+{
+    return ((uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u ^ (uint32_t)z * 83492791u) % BODY_CELLS;
+}
+
+/* Clamped, as cloth that blew up may be anywhere or NaN. */
+static int cell_at(float x) { return (int)fminf(fmaxf(floorf(x / BODY_REACH), -1e6f), 1e6f); }
+
+static void sort_body(RecompCostumeAsset *a, int32_t cells[BODY_CELLS])
+{
+    memset(cells, -1, BODY_CELLS * sizeof *cells);
+    for (uint32_t i = 0; i < a->body_count; ++i) {
+        RecompCostumeBodyVertex *b = &a->body[i];
+        memcpy(b->at, a->parts[b->part].skinned + (size_t)b->vertex * 8u, sizeof b->at);
+        int32_t *cell = &cells[body_cell(cell_at(b->at[0]), cell_at(b->at[1]), cell_at(b->at[2]))];
+        b->next = *cell;
+        *cell = (int32_t)i;
+    }
+}
+
+/* How far outside the body `at` is, along the `normal` of the nearest vertex; INFINITY with none in reach. */
+static float body_distance(const RecompCostumeAsset *a, const int32_t cells[BODY_CELLS], const float at[3],
+    const float **normal)
+{
+    const int x = cell_at(at[0]), y = cell_at(at[1]), z = cell_at(at[2]);
+    const RecompCostumeBodyVertex *near = NULL;
+    float best = BODY_REACH * BODY_REACH;
+    for (int k = 0; k < 27; ++k)
+        for (int32_t i = cells[body_cell(x + k % 3 - 1, y + k / 3 % 3 - 1, z + k / 9 - 1)]; i >= 0; i = a->body[i].next) {
+            const float *b = a->body[i].at, d[3] = {at[0] - b[0], at[1] - b[1], at[2] - b[2]};
+            const float square = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            if (square < best) { best = square; near = &a->body[i]; }
+        }
+    if (!near) return INFINITY;
+    const float *n = *normal = a->parts[near->part].skinned + (size_t)near->vertex * 8u + 3;
+    return (at[0] - near->at[0]) * n[0] + (at[1] - near->at[1]) * n[1] + (at[2] - near->at[2]) * n[2];
+}
+
+static int by_point(const void *a, const void *b)
+{
+    const RecompCostumeClothVertex *x = a, *y = b;
+    if (x->point != y->point) return x->point < y->point ? -1 : 1;
+    if (x->part != y->part) return x->part < y->part ? -1 : 1;
+    return x->vertex < y->vertex ? -1 : x->vertex > y->vertex;
+}
+
+/* Lists what skirts and cloth move, each vertex of a point once. */
+static bool list_draped(RecompCostumeAsset *a)
+{
+    uint32_t count = 0u, first = 0u, kept = 0u;
+    for (uint32_t i = 0; i < a->skirt_count; ++i) count += a->skirts[i].ref_count;
+    for (uint32_t i = 0; a->cloth && i < a->cloth->layer_count; ++i) count += a->cloth->layers[i].write_count;
+    RecompCostumeClothVertex *list = a->draped = malloc(((size_t)count + 1u) * sizeof *list);
+    if (!list) return false;
+    count = 0u;
+    for (uint32_t i = 0; i < a->skirt_count; ++i) {
+        const RecompCostumeAssetSkirt *k = &a->skirts[i];
+        for (uint32_t r = 0; r < k->ref_count; ++r)
+            list[count++] = (RecompCostumeClothVertex){first + k->ref[r].point, k->ref[r].part, k->ref[r].vertex, 0.0f};
+        first += k->shape.cols * k->shape.rows;
+    }
+    for (uint32_t i = 0; a->cloth && i < a->cloth->layer_count; ++i) {
+        const McLayer *l = &a->cloth->layers[i];
+        for (uint32_t w = 0; w < l->write_count; ++w)
+            list[count++] = (RecompCostumeClothVertex){first + l->writes[w].node, l->writes[w].obj,
+                (l->writes[w].vb_offset & 0x7fffffffu) / 32u, 0.0f};
+        first += l->node_count;
+    }
+    qsort(list, count, sizeof *list, by_point);
+    for (uint32_t i = 0; i < count; ++i)
+        if (!kept || by_point(&list[kept - 1u], &list[i]) != 0) list[kept++] = list[i];
+    a->draped_count = kept;
+    return kept != 0u;
+}
+
+static uint32_t point_end(const RecompCostumeAsset *a, uint32_t at)
+{
+    const uint32_t point = a->draped[at].point;
+    while (at < a->draped_count && a->draped[at].point == point) ++at;
+    return at;
+}
+
+static float *draped_vertex(const RecompCostumeAsset *a, uint32_t i)
+{
+    return a->parts[a->draped[i].part].skinned + (size_t)a->draped[i].vertex * 8u;
+}
+
+/* Finds the parts whose every vertex has one beside it on the same point that faces the other way. */
+static void find_linings(RecompCostumeAsset *a)
+{
+    for (uint32_t i = 0; i < a->draped_count; ++i) a->parts[a->draped[i].part].one_sided = true;
+    for (uint32_t i = 0, end; i < a->draped_count; i = end) {
+        end = point_end(a, i);
+        for (uint32_t v = i; v < end; ++v) {
+            const float *p = draped_vertex(a, v);
+            bool lined = false;
+            for (uint32_t u = i; u < end && !lined; ++u) {
+                const float *q = draped_vertex(a, u);
+                lined = fabsf(p[0] - q[0]) + fabsf(p[1] - q[1]) + fabsf(p[2] - q[2]) < 0.01f &&
+                    p[3] * q[3] + p[4] * q[4] + p[5] * q[5] < -0.5f;
+            }
+            if (!lined) a->parts[a->draped[v].part].one_sided = false;
+        }
+    }
+}
+
+/* Finds the body under skirts and cloth and how near it they may come: BODY_CLEARANCE, or as near as
+   they were modelled, which keeps what lies under a belt or on a seam there. A point's outer layers
+   stay as far outside its innermost as they were. Leaves the parts posed at rest. */
+static void bind_body(RecompCostumeAsset *a)
+{
+    a->body_bound = true;
+    uint32_t count = 0u;
+    for (uint32_t i = 0; i < a->part_count; ++i) count += a->parts[i].vertex_count;
+    bool *hangs = calloc((size_t)a->part_count + 1u, sizeof *hangs);
+    a->body = malloc(((size_t)count + 1u) * sizeof *a->body);
+    if (!hangs || !a->body || !list_draped(a)) { free(hangs); return; }
+    for (uint32_t i = 0; i < a->draped_count; ++i) hangs[a->draped[i].part] = true;
+    for (uint32_t c = 0; c < a->chain_count; ++c)
+        for (uint32_t r = 0; r < a->chains[c].ref_count; ++r) hangs[a->chains[c].ref[r].part] = true;
+    for (uint32_t i = 0; i < a->part_count; ++i) {
+        const RecompCostumePart *p = &a->parts[i];
+        if (hangs[i] || !p->index_count || p->fist || is_arm(p) || recomp_costume_part_is_head(p) || recomp_costume_part_is_foot(p)) continue;
+        for (uint32_t v = 0; v < p->vertex_count; ++v)
+            a->body[a->body_count++] = (RecompCostumeBodyVertex){.part = i, .vertex = v};
+    }
+    free(hangs);
+    float rest[RECOMP_COSTUME_DOAX_BONES][3], still[RECOMP_COSTUME_DOAX_BONES][16] = {{0}},
+        bank[RECOMP_COSTUME_DOAX_BONES][16];
+    recomp_costume_rest_bones(a, rest);
+    for (uint32_t b = 0; b < RECOMP_COSTUME_DOAX_BONES; ++b) {
+        for (unsigned c = 0; c < 4u; ++c) still[b][5u * c] = 1.0f;
+        memcpy(still[b] + 12, rest[b], sizeof rest[b]);
+    }
+    doax_bank(a, still, bank);
+    recomp_costume_pose_accessory(a, bank);
+    find_linings(a);
+    int32_t cells[BODY_CELLS];
+    sort_body(a, cells);
+    for (uint32_t i = 0, end; i < a->draped_count; i = end) {
+        float innermost = INFINITY;
+        end = point_end(a, i);
+        for (uint32_t v = i; v < end; ++v) {
+            const float *normal;
+            a->draped[v].clearance = fminf(BODY_REACH, body_distance(a, cells, draped_vertex(a, v), &normal));
+            innermost = fminf(innermost, a->draped[v].clearance);
+        }
+        for (uint32_t v = i; v < end; ++v) a->draped[v].clearance -= fmaxf(0.0f, innermost - BODY_CLEARANCE);
+    }
+}
+
+/* Moves skirts and cloth out of the body as posed. Their own colliders are only roughly her shape. */
+static void clear_body(RecompCostumeAsset *a)
+{
+    if (!a->draped_count || !a->body_count || !skirt_physics_enabled()) return;
+    int32_t cells[BODY_CELLS];
+    sort_body(a, cells);
+    for (uint32_t i = 0, end; i < a->draped_count; i = end) {
+        end = point_end(a, i);
+        for (unsigned pass = 0; pass < 2u; ++pass) { /* out of one leg can be into the other */
+            float inside = 0.0f;
+            const float *out = NULL;
+            for (uint32_t v = i; v < end; ++v) {
+                const float *normal;
+                const float deep = a->draped[v].clearance - body_distance(a, cells, draped_vertex(a, v), &normal);
+                if (deep > inside) { inside = deep; out = normal; }
+            }
+            if (!out) break;
+            for (uint32_t v = i; v < end; ++v)
+                for (unsigned c = 0; c < 3u; ++c) draped_vertex(a, v)[c] += inside * out[c];
+        }
     }
 }
 
@@ -1520,6 +1754,7 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     recomp_costume_hand_shift(game_bones[5], bank[5], pose->hand_shift[0]);
     recomp_costume_hand_shift(game_bones[11], bank[11], pose->hand_shift[1]);
     if (!a->chest_matched) match_chest_softness(a);
+    if (!a->body_bound && (a->skirt_count || a->cloth)) bind_body(a);
     step_soft(pose, a, bank, present);
 
     const bool skip_doax_hands = keep_head && keep_native_hands;
@@ -1562,6 +1797,8 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     if (cut) settle_physics(pose, a, bank, floor_y);
     move_skirts(pose, a, bank, floor_y);
     move_cloth(pose, a, bank, floor_y);
+    clear_body(a);
+    skirt_normals(pose, a);
 }
 
 void recomp_costume_pose_accessory(RecompCostumeAsset *a, const float bank[RECOMP_COSTUME_DOAX_BONES][16])
