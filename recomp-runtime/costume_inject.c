@@ -3,6 +3,7 @@
    swimsuits. Zero guest RAM writes (safe for rollback and SyncTest). */
 #include "costume_inject.h"
 
+#include "accessory_fall.h"
 #include "costume_accessory.h"
 #include "costume_asset.h"
 #include "costume_menu.h"
@@ -53,7 +54,18 @@ enum {
     ADDR_MATCH_SIDE_HUMAN = 0x0087ae30u,   /* u8[2], stride 0x94: 1 when side is human */
     ADDR_MATCH_SIDE_VISIBLE = 0x0087ae50u, /* u8[2], stride 0x94: non-zero when side draws */
     ADDR_MATCH_SIDE_BANK = 0x0087ae51u,    /* u8[2], stride 0x94: active fighter model slot (0..3) */
+    ADDR_MATCH_SIDE_LIFE = 0x0087ae54u,    /* i16[2], stride 0x94 */
+    ADDR_MATCH_SIDE_RECENT = 0x0087ae5cu,  /* u16[2], stride 0x94: damage lately taken, which runs down between combos */
+    ADDR_MATCH_SIDE_MOTION = 0x0087ae67u,  /* u8[2], stride 0x94: motion class */
+    MOTION_KNOCKED = 9u,                   /* launched or knocked down; 8 is only staggered */
+    MOTION_THROWN = 10u,
     MATCH_SIDE_STRIDE = 0x94u,
+    ADDR_BATTLE_STATE = 0x008a3968u,       /* u32: 2 in a round, less before it, more after it */
+    ADDR_TASKS_SUSPENDED = 0x008783c9u,    /* u8: non-zero while paused */
+    ADDR_STAGE_GROUND = 0x00e0d690u,       /* the height grid 0x146920 reads: see game_stage_height.c */
+    ADDR_STAGE_SLOT = 0x008783a9u,         /* u8 index into the stage kinds below */
+    ADDR_STAGE_KINDS = 0x0087cfa4u,        /* u8[2] */
+    STAGE_KIND_TILED = 0x37u,              /* its grid is one tile of several */
     GAME_MODE_STORY = 3u,
     ADDR_HAND_MORPH_TABLE = 0x00852f40u,   /* 4 slots x 0xe0: two 0x70 hand morph blocks per slot */
     HAND_MORPH_SLOT_STRIDE = 0xe0u,
@@ -99,7 +111,7 @@ static struct {
    veils blend over her face, and hats over her hair. */
 static struct {
     bool waiting;
-    unsigned fighter, team;
+    unsigned fighter, slot, team;
     uint64_t key;
     RecompCostumeAsset *assets[RECOMP_ACCESSORY_KINDS];
     float bank[DOA2U_BONES][16];
@@ -108,6 +120,16 @@ static struct {
     RecompD3dPresenterDrawCommand draw; /* its pointers are not read */
     RecompD3d8SceneLights lights;
 } trailing;
+
+/* Headwear and glasses that hits knock off, for each model slot. */
+enum { FALLING = RECOMP_ACCESSORY_FACE + 1 };
+static struct {
+    uint32_t present;
+    int16_t life;
+    float head[3];
+    const RecompCostumeAsset *asset[FALLING];
+    RecompAccessoryFall item[FALLING];
+} falls[FIGHTERS];
 
 #define HAT_LIFT 0.03f /* metres nearer the camera, so hair just outside a hat stays under it */
 
@@ -189,6 +211,7 @@ void recomp_costume_inject_install(void)
     }
     memset(&inject, 0, sizeof inject);
     memset(&hands, 0, sizeof hands);
+    memset(falls, 0, sizeof falls);
     trailing.waiting = false;
     native_hands_pref = -1;
     inject.initialized = true;
@@ -416,18 +439,23 @@ static void lift_to_camera(const float view[16], const float head[16], float out
     }
 }
 
+static void move_falls(void);
+
 void recomp_costume_inject_flush(void)
 {
     if (!trailing.waiting) return;
     trailing.waiting = false;
+    move_falls();
     for (unsigned k = 0u; k < RECOMP_ACCESSORY_KINDS; ++k) {
         RecompCostumeAsset *a = trailing.assets[k];
         if (!a) continue;
+        const bool off = k < FALLING && falls[trailing.slot].item[k].off;
         float world[16];
-        if (k == RECOMP_ACCESSORY_HEAD) lift_to_camera(trailing.view, trailing.bank[1], world);
+        if (k == RECOMP_ACCESSORY_HEAD && !off) lift_to_camera(trailing.view, trailing.bank[1], world);
         else memcpy(world, identity, sizeof world);
         /* Now, as another fighter may wear the same mesh. */
-        recomp_costume_pose_accessory(a, trailing.bank);
+        if (off) recomp_accessory_fall_pose(&falls[trailing.slot].item[k], a);
+        else recomp_costume_pose_accessory(a, trailing.bank);
         submit_fighter_pass(trailing.fighter, trailing.team, false, k + 1u, world, a,
             trailing.has_material ? trailing.material : NULL, trailing.lights.valid ? &trailing.lights : NULL,
             trailing.view, trailing.projection, &trailing.draw);
@@ -848,6 +876,72 @@ static int active_side_slot(unsigned side)
     return (int)slot;
 }
 
+/* The game's ground height (0x146920) without its registers and stack. */
+static float stage_ground(float x, float z)
+{
+    struct { float cell, scale, base, min_x, min_z, max_x, max_z; uint32_t unused, stride, cells; } grid;
+    recomp_guest_load(&grid, ADDR_STAGE_GROUND, sizeof grid);
+    const uint8_t kind = *recomp_memory(ADDR_STAGE_KINDS + *recomp_memory(ADDR_STAGE_SLOT, 1u), 1u);
+    if (grid.cells == 0u || kind == STAGE_KIND_TILED || !(grid.cell > 0.0f)) {
+        /* Beneath the lower ankle of the two who fight. */
+        float low = INFINITY;
+        for (uint32_t b = 0u; b < 4u; ++b) {
+            float y;
+            recomp_guest_load(&y, ADDR_BONE_MATRICES + b % 2u * BONE_BANK_STRIDE + (b < 2u ? 3u : 9u) * 64u + 52u, sizeof y);
+            low = fminf(low, y);
+        }
+        return low - 0.08f;
+    }
+    if (!(x >= grid.min_x && x <= grid.max_x && z >= grid.min_z && z <= grid.max_z)) return INFINITY;
+    const uint32_t cell = (uint32_t)((x - grid.min_x) / grid.cell + 0.5f) * grid.stride +
+        (uint32_t)((z - grid.min_z) / grid.cell + 0.5f);
+    if (!guest_addr_ok(grid.cells + cell * 2u, 2u)) return INFINITY;
+    const uint16_t height = *recomp_memory_u16(grid.cells + cell * 2u);
+    return height >> 12 ? INFINITY : (float)height / grid.scale + grid.base + 1.0f;
+}
+
+/* Knocks the hat and glasses off once enough damage comes with a knockdown or throw, as the game does its own
+   costumes' items, and moves them. They are back on for the next round, and when the life the hit
+   cost is back: Sparring refilled it, or a rewind online took the hit back. */
+static void move_falls(void)
+{
+    static const uint16_t holds[FALLING] = {30u, 45u}; /* damage, of a life of 300 */
+    const uint32_t present = inject.pass_present[trailing.fighter];
+    const float *head = trailing.bank[1];
+    if (*recomp_memory(ADDR_TASKS_SUSPENDED, 1u) != 0u) return;
+    /* Once a frame; a rewind's repeats of shown frames do not move them again. */
+    const int32_t since = (int32_t)(present - falls[trailing.slot].present);
+    if (since <= 0) return;
+    falls[trailing.slot].present = present;
+    const uint32_t round = *recomp_memory_u32(ADDR_BATTLE_STATE);
+    bool back = round < 2u, knocked = false;
+    uint16_t recent = 0u;
+    for (unsigned side = 0u; side < TEAMS; ++side) {
+        if (active_side_slot(side) != (int)trailing.slot) continue;
+        const int16_t life = (int16_t)*recomp_memory_u16(ADDR_MATCH_SIDE_LIFE + side * MATCH_SIDE_STRIDE);
+        back |= life > falls[trailing.slot].life;
+        falls[trailing.slot].life = life;
+        recent = *recomp_memory_u16(ADDR_MATCH_SIDE_RECENT + side * MATCH_SIDE_STRIDE);
+        const uint8_t motion = *recomp_memory(ADDR_MATCH_SIDE_MOTION + side * MATCH_SIDE_STRIDE, 1u);
+        knocked = !back && (motion == MOTION_KNOCKED || motion == MOTION_THROWN);
+    }
+    for (unsigned k = 0u; k < FALLING; ++k) {
+        RecompAccessoryFall *f = &falls[trailing.slot].item[k];
+        RecompCostumeAsset *a = trailing.assets[k];
+        if (back || a != falls[trailing.slot].asset[k]) f->off = false;
+        falls[trailing.slot].asset[k] = a;
+        if (!a) continue;
+        if (!f->off && knocked && recent >= holds[k]) {
+            float speed[3];
+            for (unsigned c = 0u; c < 3u; ++c) speed[c] = since == 1 ? head[12u + c] - falls[trailing.slot].head[c] : 0.0f;
+            const float floor = stage_ground(head[12], head[14]);
+            recomp_accessory_fall_start(f, a, head, speed, floor < head[13] ? floor : head[13] - 1.0f);
+        }
+        if (f->off) recomp_accessory_fall_step(f, a, stage_ground);
+    }
+    memcpy(falls[trailing.slot].head, head + 12, sizeof falls[trailing.slot].head);
+}
+
 static unsigned story_human_team(void)
 {
     const uint8_t h0 = *recomp_memory(ADDR_MATCH_SIDE_HUMAN, 1u);
@@ -1089,6 +1183,7 @@ bool recomp_costume_inject_draw(uint32_t vertex_data, const float world[16],
         if (accessorized) {
             trailing.waiting = true;
             trailing.fighter = f;
+            trailing.slot = s;
             trailing.team = menu_bank % TEAMS;
             trailing.key = pk;
             memcpy(trailing.assets, accessories, sizeof trailing.assets);

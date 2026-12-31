@@ -737,10 +737,12 @@ add_executable(recomp_costume_pose_test costume_pose.c d3d_draw_model.c suit_joi
 add_test(NAME recomp-runtime-costume-pose COMMAND recomp_costume_pose_test)
 add_test(NAME recomp-runtime-costume-floor COMMAND recomp_costume_pose_test floor)
 set_tests_properties(recomp-runtime-costume-floor PROPERTIES ENVIRONMENT "RECOMP_COSTUME_SKIN_MATCH=0")
-add_executable(recomp_costume_inject_test costume_inject.c d3d_draw_model.c costume_inject_test.c)
+add_executable(recomp_costume_inject_test costume_inject.c accessory_fall.c d3d_draw_model.c costume_inject_test.c)
 add_test(NAME recomp-runtime-costume-inject COMMAND recomp_costume_inject_test)
+add_executable(recomp_accessory_fall_test accessory_fall.c accessory_fall_test.c)
+add_test(NAME recomp-runtime-accessory-fall COMMAND recomp_accessory_fall_test)
 if(NOT MSVC)
-    foreach(_suit_test recomp_suit_recipe_test recomp_suit_refit_test recomp_suit_joints_test recomp_suit_skirt_test recomp_suit_chain_test recomp_costume_pose_test recomp_costume_inject_test)
+    foreach(_suit_test recomp_suit_recipe_test recomp_suit_refit_test recomp_suit_joints_test recomp_suit_skirt_test recomp_suit_chain_test recomp_costume_pose_test recomp_costume_inject_test recomp_accessory_fall_test)
         target_link_libraries(${_suit_test} PRIVATE m)
     endforeach()
 endif()
@@ -1747,7 +1749,7 @@ if(RECOMP_PROGRAM_DIR)
         ${RECOMP_GAME_DECOMP_SOURCES} game_render_state.c game_render_draw.c
         xvoice_menu_doa2u.c stage_select.c stage_variant_hud.c tag_stage.c
         synctest_modules_doa2u.c cpu_costume.c big_xpr.c combo_hud.c frame_data.c frame_data_view.c
-        costume_inject.c costume_accessory.c costume_asset.c suit_refit.c costume_picture.cpp costume_menu.c costume_select.cpp costume_pose.c costume_teams.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
+        costume_inject.c accessory_fall.c costume_accessory.c costume_asset.c suit_refit.c costume_picture.cpp costume_menu.c costume_select.cpp costume_pose.c costume_teams.c suit_recipe.c suit_joints.c body_joints.c suit_hands.c suit_legs.c suit_skirt.c suit_chain.c
         game_hud_text.c extra_costumes.c fighter_props.c multi_cloth.c multi_cloth_load.c multi_cloth_solve.c
         hit_voice.c ko_replay.c hold_feedback.c frame_meter.c spectator_stage.c
         unlock_profile.c pc_settings.c pc_settings_text.c button_config.c rebind_art.c controller_names.c select_memory.cpp

@@ -345,6 +345,8 @@ show.
   interrupt a match). Everyone in the room with a DOAXBV disc sees DOAXBV suits,
   and everyone with an imported DOAX2 pack sees DOAX2 suits. The same goes for
   their accessories, from this version on (DOAX2's need an import made with it).
+- **Knocked-off hats and glasses.** A hard enough knockdown or throw sends her headwear
+  and glasses to the floor until the next round.
 - **Host overlay, no guest writes.** The suit is drawn from DOA2U's live
   fighter slot state without writing guest RAM, so it is safe for rollback
   netplay and SyncTest, on Direct3D 11 and SDL_GPU.
