@@ -1662,13 +1662,15 @@ static int test_hits_knock_the_hat_off(void)
     CHECK(HAT_OFF(2u, 150u, 0u, 0u)); /* a rewind took only the last hit back */
     CHECK(!HAT_OFF(2u, 180u, 0u, 0u)); /* and then the one that knocked it off */
     CHECK(HAT_OFF(2u, 150u, 40u, 10u)); /* thrown */
-    CHECK(!HAT_OFF(1u, 150u, 40u, 9u)); /* the next round */
+    CHECK(!HAT_OFF(2u, 250u, 40u, 10u) && !HAT_OFF(2u, 250u, 37u, 10u)); /* refilled during the throw */
+    CHECK(HAT_OFF(2u, 200u, 60u, 10u)); /* and hit again */
+    CHECK(!HAT_OFF(1u, 150u, 0u, 9u)); /* the next round */
     CHECK(HAT_OFF(2u, 150u, 40u, 9u));
     *recomp_memory(ADDR_TASKS_SUSPENDED, 1u) = 1u;
     stub_accessories[0][RECOMP_ACCESSORY_HEAD] = &other;
     CHECK(!HAT_OFF(2u, 150u, 0u, 0u));
     *recomp_memory(ADDR_TASKS_SUSPENDED, 1u) = 0u;
-    CHECK(HAT_OFF(2u, 150u, 40u, 9u));
+    CHECK(HAT_OFF(2u, 150u, 50u, 9u));
     stub_accessories[0][RECOMP_ACCESSORY_HEAD] = NULL; /* taken off and put on again */
     (void)HAT_OFF(2u, 150u, 0u, 0u);
     stub_accessories[0][RECOMP_ACCESSORY_HEAD] = &other;

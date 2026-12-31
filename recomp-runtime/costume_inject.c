@@ -129,6 +129,7 @@ enum { FALLING = RECOMP_ACCESSORY_FACE + 1 };
 static struct {
     uint32_t present;
     float head[3];
+    uint16_t recent;
     int16_t life[FALLING]; /* as the hit that took it off left it */
     const RecompCostumeAsset *asset[FALLING];
     RecompAccessoryFall item[FALLING];
@@ -932,6 +933,9 @@ static void move_falls(void)
         const uint16_t move = *recomp_memory_u16(ADDR_MATCH_SIDE_MOVE + side * MATCH_SIDE_STRIDE);
         knocked = round >= 2u && (motion == MOTION_THROWN || (motion == MOTION_HIT && move >= MOVE_KNOCKED));
     }
+    /* Only a new hit: Sparring may refill her life while she still falls from the last. */
+    knocked &= recent > falls[trailing.slot].recent;
+    falls[trailing.slot].recent = recent;
     for (unsigned k = 0u; k < FALLING; ++k) {
         RecompAccessoryFall *f = &falls[trailing.slot].item[k];
         RecompCostumeAsset *a = trailing.assets[k];
