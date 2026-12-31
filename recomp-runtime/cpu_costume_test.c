@@ -644,8 +644,12 @@ int main(void)
         list_entries_on = true;
         list_entries_count = zack_n;
         for (unsigned i = 0u; i < zack_n; ++i) list_entries[i].raw_id = zack_entries[i].id;
-        base_result = 0u;
-        expect("Online ignores folded list_entries", call_costume(0u, 2u) == 0u && list_entries_calls == 0u);
+        battle_mode = 4u;
+        base_result = plain(0u);
+        expect("Online ignores folded list_entries", call_costume(0u, 2u) == plain(0u) && list_entries_calls == 0u);
+        recomp_cpu_costume_set_online(false);
+        call_costume(0u, 2u);
+        expect("Offline uses folded list_entries", list_entries_calls == 1u);
     }
 
     /* Kasumi Story: folded stock group 1 (id 1) stays consistent between scene

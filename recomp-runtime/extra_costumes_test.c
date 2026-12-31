@@ -1569,8 +1569,9 @@ int main(void)
             RecompCostumeEntry kas_list[32];
             unlocked = 20u;
             const unsigned n_all = recomp_extra_costumes_list_entries(5u, 0u, kas_list, 32u);
+            CHECK(n_all == 26u);
             unsigned stock_mask = 0u, extra_seen = 0u, bad_hair = 0u;
-            for (unsigned i = 0u; i < n_all; ++i) {
+            for (unsigned i = 0u; i < n_all && i < 32u; ++i) {
                 const uint8_t id = kas_list[i].raw_id;
                 if (id < 80u) {
                     if ((id % 4u) != 0u) ++bad_hair;
@@ -1583,8 +1584,9 @@ int main(void)
             CHECK(stock_mask == ((1u << 20u) - 1u) && extra_seen == 6u && bad_hair == 0u);
             unlocked = 2u;
             const unsigned n_earn = recomp_extra_costumes_list_entries(5u, 0u, kas_list, 32u);
+            CHECK(n_earn == 8u);
             unsigned earn_stock_mask = 0u, earn_extra = 0u;
-            for (unsigned i = 0u; i < n_earn; ++i) {
+            for (unsigned i = 0u; i < n_earn && i < 32u; ++i) {
                 const uint8_t id = kas_list[i].raw_id;
                 if (id < 80u) earn_stock_mask |= 1u << (id / 4u);
                 else ++earn_extra;
