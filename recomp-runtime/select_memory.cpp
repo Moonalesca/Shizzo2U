@@ -292,9 +292,9 @@ void apply_costume(uint32_t record, unsigned pad, uint32_t character, uint32_t c
         const uint32_t remembered = static_cast<uint32_t>(picks[pad].costume);
         if (remembered >= RECOMP_EXTRA_COSTUME_FIRST) {
             recomp_extra_costume_position(character, remembered, groups, &group, &col);
-        } else if (remembered < groups) {
-            if (!recomp_extra_costume_resolve_legacy_stock(character, remembered, groups, &group, &col))
-                group = static_cast<uint8_t>(remembered);
+        } else if (!recomp_extra_costume_resolve_legacy_stock(character, remembered, groups, &group, &col) &&
+            remembered < groups) {
+            group = static_cast<uint8_t>(remembered);
         }
     }
     fields[cursor] = group;
