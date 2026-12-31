@@ -265,7 +265,8 @@ class Model:
             self.textures.append(struct.pack("<9I", fmt, width, height, 1, TEXTURE_BITS[fmt], 0, 0, len(data), 0) + data)
         return self.slots[number]
 
-    def add_object(self, own_bone, obj):
+    def add_object(self, own_bone, obj, at=(0, 0, 0)):
+        """Adds an object's parts, `at` a place on its bone."""
         d = self.xpr.d
         geometry = Chunk(d, self.geometry.offs[obj])
         info = self.info.offs[obj]
@@ -282,7 +283,7 @@ class Model:
         worlds = b""
         for node in palette:
             offset = np.eye(4, dtype=np.float32)
-            offset[3, :3] = self.rest[obj] - self.rest[node]
+            offset[3, :3] = self.rest[obj] - self.rest[node] + at
             bone = own_bone if node == obj else self._bone(node)
             worlds += struct.pack("<I", UPPER_ARMS.get(bone, bone)) + offset.astype("<f4").tobytes()
         sources = decls(d, geometry)
@@ -388,7 +389,7 @@ def suit(xpr_bytes, cat, shape, skeleton, first_texture, first_part):
 
 def header(skeleton, texture_count, part_count):
     """DXC1's magic, counts and skeleton."""
-    out = struct.pack("<4s4I", b"DXC1", 10, len(RELATIVE), texture_count, part_count)
+    out = struct.pack("<4s4I", b"DXC1", 11, len(RELATIVE), texture_count, part_count)
     for bone, parent in RELATIVE:
         matrix = np.eye(4, dtype=np.float32)
         matrix[3, :3] = skeleton[bone] - skeleton[parent]

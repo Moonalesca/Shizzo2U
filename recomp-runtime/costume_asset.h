@@ -84,6 +84,8 @@ typedef struct RecompCostumeAssetChain {
     RecompSuitChainShape shape;
     uint32_t ref_count;
     RecompSuitChainVertex *ref;
+    bool tied; /* at its other end too, by `rope` */
+    RecompSuitRope rope;
 } RecompCostumeAssetChain;
 
 typedef struct RecompCostumeAsset {

@@ -1266,24 +1266,36 @@ static void warp_collider(RecompSuitSkirtCollider *k, const RbfWarp *warp,
     const float rest_dst[RECOMP_COSTUME_DOAX_BONES][3])
 {
     float J[3][3];
-    if (k->type == 3u) {
-        const unsigned ax = (unsigned)k->p[0] > 2u ? 1u : (unsigned)k->p[0];
+    if (k->type == 3u || k->type == 8u) {
+        const bool tapered = k->type == 8u;
+        const unsigned ax = tapered || (unsigned)k->p[0] > 2u ? 1u : (unsigned)k->p[0];
+        float *centre = k->p + (tapered ? 0 : 1);
         const unsigned o1 = ax == 0u ? 2u : 0u;
         const unsigned o2 = ax == 1u ? 2u : 1u;
         float c0[3] = {0}, c1[3] = {0}, mid[3] = {0}, w0[3], w1[3], wmid[3];
-        c0[o1] = c1[o1] = mid[o1] = k->p[1];
-        c0[o2] = c1[o2] = mid[o2] = k->p[2];
+        c0[o1] = c1[o1] = mid[o1] = centre[0];
+        c0[o2] = c1[o2] = mid[o2] = centre[1];
         c0[ax] = k->p[4];
         c1[ax] = k->p[5];
         mid[ax] = 0.5f * (k->p[4] + k->p[5]);
         warp_bone_point(warp, k->bone, rest_src, rest_dst, c0, w0, NULL);
         warp_bone_point(warp, k->bone, rest_src, rest_dst, c1, w1, NULL);
         warp_bone_point(warp, k->bone, rest_src, rest_dst, mid, wmid, J);
-        k->p[1] = 0.5f * (w0[o1] + w1[o1]);
-        k->p[2] = 0.5f * (w0[o2] + w1[o2]);
-        k->p[3] *= 0.5f * (jacobian_axis_scale(J, o1) + jacobian_axis_scale(J, o2));
+        centre[0] = 0.5f * (w0[o1] + w1[o1]);
+        centre[1] = 0.5f * (w0[o2] + w1[o2]);
+        const float scale = 0.5f * (jacobian_axis_scale(J, o1) + jacobian_axis_scale(J, o2));
+        k->p[3] *= scale;
+        if (tapered) k->p[2] *= scale;
         k->p[4] = w0[ax] < w1[ax] ? w0[ax] : w1[ax];
         k->p[5] = w0[ax] > w1[ax] ? w0[ax] : w1[ax];
+    } else if (k->type == 2u) {
+        float low[3] = {INFINITY, INFINITY, INFINITY}, high[3] = {-INFINITY, -INFINITY, -INFINITY};
+        for (unsigned i = 0; i < 8u; ++i) {
+            float corner[3] = {k->p[i & 1u], k->p[2u + (i >> 1 & 1u)], k->p[4u + (i >> 2)]};
+            warp_bone_point(warp, k->bone, rest_src, rest_dst, corner, corner, NULL);
+            for (unsigned c = 0; c < 3u; ++c) { low[c] = fminf(low[c], corner[c]); high[c] = fmaxf(high[c], corner[c]); }
+        }
+        for (unsigned c = 0; c < 3u; ++c) { k->p[2u * c] = low[c]; k->p[2u * c + 1u] = high[c]; }
     } else if (k->type == 4u) {
         float c0[3] = {k->p[0], k->p[1], k->p[2]}, wc[3];
         warp_bone_point(warp, k->bone, rest_src, rest_dst, c0, wc, J);
@@ -1606,6 +1618,10 @@ bool recomp_suit_refit_compose(const RecompCostumeAsset *body_src,
             RecompCostumeAssetChain *kd = &out->chains[out->chain_count];
             kd->shape = ks->shape;
             warp_chain_shape(&kd->shape, warp, rest_src, rest_dst);
+            kd->tied = ks->tied;
+            kd->rope = ks->rope;
+            if (kd->tied && !is_head_bone(kd->rope.bone))
+                warp_bone_point(warp, kd->rope.bone, rest_src, rest_dst, kd->rope.end, kd->rope.end, NULL);
             kd->ref = malloc(((size_t)ks->ref_count + 1u) * sizeof *kd->ref);
             if (!kd->ref) { ok = false; break; }
             uint32_t rn = 0u;

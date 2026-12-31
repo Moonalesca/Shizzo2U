@@ -101,10 +101,12 @@ static void buf_put(OutBuf *b, const void *d, size_t n)
 static void buf_u32(OutBuf *b, uint32_t v) { buf_put(b, &v, 4u); }
 static void buf_f32(OutBuf *b, float v) { buf_put(b, &v, 4u); }
 
-/* One MULTI_CLOTH layer: vertices 0 (pinned) and 1 (free) of a part modelled on bone 0. */
+enum { CLOTH_AT = 27 }; /* half way up her front, clear of the floor under her */
+
+/* One MULTI_CLOTH layer: two vertices, the first pinned, of a part modelled on bone 0. */
 static OutBuf serialize_cloth(const RecompCostumeAsset *a, uint32_t part)
 {
-    const Vtx2 *v = (const Vtx2 *)a->parts[part].vertices;
+    const Vtx2 *v = (const Vtx2 *)a->parts[part].vertices + CLOTH_AT;
     OutBuf b = {0};
     buf_put(&b, "MCL0", 4u); buf_u32(&b, 1u); buf_u32(&b, 1u); buf_u32(&b, 0u);
     buf_u32(&b, 0u); /* bone 0 */
@@ -117,7 +119,7 @@ static OutBuf serialize_cloth(const RecompCostumeAsset *a, uint32_t part)
     const float across[3] = {v[1].x - v[0].x, v[1].y - v[0].y, v[1].z - v[0].z};
     buf_u32(&b, 1u << 16); buf_u32(&b, 0u);
     buf_f32(&b, sqrtf(across[0] * across[0] + across[1] * across[1] + across[2] * across[2]));
-    for (uint32_t i = 0; i < 2u; ++i) { buf_u32(&b, part | i << 16); buf_u32(&b, i * 32u); }
+    for (uint32_t i = 0; i < 2u; ++i) { buf_u32(&b, part | i << 16); buf_u32(&b, (CLOTH_AT + i) * 32u); }
     return b;
 }
 
@@ -125,7 +127,7 @@ static OutBuf serialize_dxc1(const RecompCostumeAsset *a, const OutBuf *cloth)
 {
     OutBuf b = {0};
     buf_put(&b, "DXC1", 4u);
-    buf_u32(&b, cloth ? 10u : 7u);
+    buf_u32(&b, cloth ? 11u : 7u);
     buf_u32(&b, a->relative_count);
     buf_u32(&b, a->texture_count);
     buf_u32(&b, a->part_count);
@@ -168,9 +170,17 @@ static OutBuf serialize_dxc1(const RecompCostumeAsset *a, const OutBuf *cloth)
     uint8_t tail[8 + 2 * 68 + 4] = {0};
     buf_put(&b, tail, sizeof tail);
     if (cloth) {
-        buf_u32(&b, 0u); buf_u32(&b, 0u); /* no skirts or chains */
+        buf_u32(&b, 0u); /* no skirts */
+        buf_u32(&b, a->chain_count);
+        for (uint32_t i = 0; i < a->chain_count; ++i) {
+            buf_put(&b, &a->chains[i].shape, sizeof a->chains[i].shape);
+            buf_u32(&b, a->chains[i].ref_count);
+            buf_put(&b, a->chains[i].ref, a->chains[i].ref_count * sizeof *a->chains[i].ref);
+        }
         buf_u32(&b, (uint32_t)cloth->n);
         buf_put(&b, cloth->p, cloth->n);
+        buf_u32(&b, 1u); buf_u32(&b, 0u); /* the first chain is a rope */
+        buf_put(&b, &a->chains[0].rope, sizeof a->chains[0].rope);
     }
     return b;
 }
@@ -331,6 +341,9 @@ static RecompCostumeAsset *make_girl_asset(float rx, float rz, float y0, float y
         a->chains[0].ref[0].node = 0u;
         a->chains[0].ref[0].part = 2u;
         a->chains[0].ref[0].vertex = 0u;
+        a->chains[0].tied = true; /* to a point on her side */
+        a->chains[0].rope.end[0] = rx + 0.002f;
+        a->chains[0].rope.end[1] = (y0 + 0.08f) - bone0_y;
 
         /* One closed skirt around waist + ellipsoid collider. */
         a->skirt_count = 1u;
@@ -431,6 +444,7 @@ int main(void)
 
     /* Chain root and capsule collider must shrink to Girl B's chest dimensions. */
     CHECK(fabsf(out->chains[0].shape.root[2] - (rzB + 0.002f)) < 0.008f);
+    CHECK(out->chains[0].tied && fabsf(out->chains[0].rope.end[0] - (rxB + 0.002f)) < 0.008f);
     CHECK(out->chains[0].shape.collider[0].p[3] < rxA &&
           fabsf(out->chains[0].shape.collider[0].p[3] - rxB) < 0.012f);
 
@@ -530,6 +544,8 @@ int main(void)
         thighA->parts[4].file_index = 4u;
         thighA->part_count = 5u;
         thighA->chains[0].shape.bone = thighA->skirts[0].shape.bone = 6u;
+        thighA->chains[0].tied = true;
+        thighA->chains[0].rope.bone = 6u;
         OutBuf cloth = serialize_cloth(thighA, 2u);
         thighA->cloth = calloc(1, sizeof *thighA->cloth);
         CHECK(mc_load(thighA->cloth, cloth.p, cloth.n));
@@ -549,6 +565,7 @@ int main(void)
         }
         CHECK(saw_thigh);
         CHECK(fabsf(moved->chains[0].shape.root[0] - thighA->chains[0].shape.root[0] + 0.04f) < 1e-5f);
+        CHECK(moved->chains[0].tied && fabsf(moved->chains[0].rope.end[0] - thighA->chains[0].rope.end[0] + 0.04f) < 1e-5f);
         CHECK(fabsf(moved->skirts[0].shape.root[1][0] - thighA->skirts[0].shape.root[1][0] + 0.04f) < 1e-5f);
         CHECK(fabsf(moved->skirts[0].shape.length[1] - thighA->skirts[0].shape.length[1]) < 1e-5f);
         CHECK(fabsf(moved->chains[0].shape.collider[0].p[1]) < 1e-5f); /* on a bone that did not move */
@@ -561,6 +578,28 @@ int main(void)
         recomp_costume_asset_free(moved);
         recomp_costume_asset_free(thighA);
         recomp_costume_asset_free(thighC);
+    }
+
+    /* 3c. A thin box keeps its faces in order on a body that leans. */
+    {
+        recomp_suit_refit_clear_cache();
+        RecompCostumeAsset *leaning = make_girl_asset(rxA, rzA, y0A, y1A, b0A, b23A, nA, 0.07f, false);
+        for (unsigned i = 0; i < 2u; ++i) {
+            Vtx2 *v = (Vtx2 *)leaning->parts[i].vertices;
+            for (uint32_t n = 0; n < leaning->parts[i].vertex_count; ++n) v[n].x -= 0.1f * v[n].y;
+        }
+        RecompSuitSkirtCollider *box = &girlA->chains[0].shape.collider[0];
+        const RecompSuitSkirtCollider was = *box;
+        *box = (RecompSuitSkirtCollider){0u, 2u, {-0.005f, 0.005f, -0.1f, 0.1f, -0.02f, 0.02f}};
+        RecompCostumeAsset *leant = calloc(1, sizeof *leant);
+        CHECK(recomp_suit_refit_compose(leaning, girlA, 0u, leant));
+        const float *p = leant->chains[0].shape.collider[0].p, centre[3] = {0.0f, 0.0f, 0.0f};
+        float push[3];
+        CHECK(p[0] < -0.005f && p[1] > 0.005f && p[2] < p[3] && p[4] < p[5]);
+        CHECK(recomp_suit_clear_shape(&leant->chains[0].shape.collider[0], centre, centre, push));
+        *box = was;
+        recomp_costume_asset_free(leant);
+        recomp_costume_asset_free(leaning);
     }
 
     /* 4. Partially matched shared region must NOT trigger the identity shortcut:
@@ -696,10 +735,11 @@ int main(void)
 
             /* Her cloth follows its refitted part: at rest on it, then hanging from the pinned vertex. */
             CHECK(loaded->cloth && loaded->cloth->layer_count == 1u && loaded->cloth->layers[0].write_count == 2u);
+            CHECK(loaded->chain_count == 1u && loaded->chains[0].tied && loaded->chains[0].rope.end[0] < rxA);
             if (loaded->cloth) {
                 const McLayer *l = &loaded->cloth->layers[0];
                 const RecompCostumePart *worn = &loaded->parts[l->writes[1].obj];
-                const Vtx2 *v = (const Vtx2 *)worn->vertices;
+                const Vtx2 *v = (const Vtx2 *)worn->vertices + CLOTH_AT;
                 CHECK(l->writes[0].obj == l->writes[1].obj && (worn->flags & 0x13u) == 0x12u);
                 for (uint32_t i = 0; i < 2u; ++i)
                     for (unsigned c = 0; c < 3u; ++c) CHECK(fabsf(l->nodes[i].rest[c] - (&v[i].x)[c]) < 0.003f);
@@ -713,7 +753,7 @@ int main(void)
                 recomp_costume_pose_fighter(&worn_pose, loaded, bones, 1u, false, false, relaxed, relaxed, NULL);
                 for (uint32_t n = 2u; n < 60u; ++n)
                     recomp_costume_pose_fighter(&worn_pose, loaded, bones, n, false, false, relaxed, relaxed, NULL);
-                const float *q = worn->skinned;
+                const float *q = worn->skinned + CLOTH_AT * 8u;
                 const float apart = sqrtf((q[8] - q[0]) * (q[8] - q[0]) + (q[9] - q[1]) * (q[9] - q[1]) +
                     (q[10] - q[2]) * (q[10] - q[2]));
                 for (unsigned c = 0; c < 3u; ++c) CHECK(fabsf(q[c] - r0[c] - worn_pose.bank[0][12u + c]) < 1e-3f);

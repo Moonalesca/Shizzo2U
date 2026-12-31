@@ -53,6 +53,8 @@ typedef struct RecompCostumeFighterPose {
     struct McSlot *cloth; /* this fighter's own copy of cloth_asset's */
     const RecompCostumeAsset *cloth_asset;
     uint32_t cloth_serial;
+    const RecompCostumeAsset *settled; /* the suit whose skirts, chains and cloth have started */
+    uint32_t settled_serial;
     float *normal_scratch;
     size_t normal_scratch_cap;
     RecompCostumeHandMap hand_map[2];

@@ -154,11 +154,26 @@ static void closest(const float a[3], const float b[3], const float c[3], const 
 /* Capsule (type 3): p0 its axis (0 x, 1 y, 2 z), p1 and p2 its centre across
    it (axis 0: z then y; axis 1: x then z; axis 2: x then y), p3 its radius, p4..p5
    its extent along the axis (rounded ends). Sphere (4): centre p0..p2,
-   radius p3. Ellipsoid (5): centre p0..p2, radii p3..p5. */
+   radius p3. Ellipsoid (5): centre p0..p2, radii p3..p5. Box (2): p0..p1,
+   p2..p3 and p4..p5 its x, y and z extents, for points only. Tapered capsule
+   (8): along y, p0 and p1 its x and z centre, p2 its radius at y p4 and p3 at
+   p5, as DOA2U 0x0004D920 has it. */
 bool recomp_suit_clear_shape(const RecompSuitSkirtCollider *k, const float a[3], const float b[3], float push[3])
 {
     float c0[3], c1[3], radius;
     float s, t, x[3], y[3], v[3];
+    if (k->type == 2u) { /* DOA2U 0x0004C140: out through the nearest face */
+        float best = INFINITY;
+        for (unsigned i = 0; i < 6u; ++i) {
+            const float depth = i & 1u ? k->p[i] - a[i / 2u] : a[i / 2u] - k->p[i];
+            if (depth < 0.0f) return false;
+            if (depth >= best) continue;
+            best = depth;
+            push[0] = push[1] = push[2] = 0.0f;
+            push[i / 2u] = i & 1u ? depth : -depth;
+        }
+        return true;
+    }
     if (k->type == 5u) {
         float scale[3], sa[3], sb[3];
         memcpy(c0, k->p, 12);
@@ -192,10 +207,15 @@ bool recomp_suit_clear_shape(const RecompSuitSkirtCollider *k, const float a[3],
         memcpy(c0, k->p, 12);
         memcpy(c1, k->p, 12);
         radius = k->p[3];
+    } else if (k->type == 8u) {
+        c0[0] = c1[0] = k->p[0]; c0[2] = c1[2] = k->p[1];
+        c0[1] = k->p[4]; c1[1] = k->p[5];
+        radius = k->p[2];
     } else {
         return false;
     }
     closest(a, b, c0, c1, &s, &t);
+    if (k->type == 8u) radius += t * (k->p[3] - k->p[2]);
     for (unsigned i = 0; i < 3u; ++i) {
         x[i] = a[i] + s * (b[i] - a[i]);
         y[i] = c0[i] + t * (c1[i] - c0[i]);

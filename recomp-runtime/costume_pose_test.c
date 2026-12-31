@@ -655,8 +655,75 @@ static int test_heels_shorten_the_legs_and_hide_the_bare_feet(void)
     return 0;
 }
 
-int main(void)
+/* A skirt put on over a raised thigh lies on top of it, not under it, and stops at the body's lowest point. */
+static int test_skirt_starts_over_raised_leg(void)
 {
+    enum { COLS = 12, ROWS = 4 };
+    float verts[COLS * ROWS][8] = {{0}}, skinned[COLS * ROWS * 8] = {0};
+    const float foot_vert[1][8] = {{0.0f, -0.12f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f}};
+    float skinned_foot[8] = {0};
+    uint16_t idx[3] = {0u, 1u, 2u}, idx1[3] = {0u, 0u, 0u};
+    RecompCostumePart parts[2];
+    memset(parts, 0, sizeof parts);
+    for (unsigned i = 0; i < 2u; ++i) {
+        parts[i].stride = 32u; parts[i].fvf = 0x112u; parts[i].primitive = 4u;
+        parts[i].index_count = 3u; parts[i].world_count = 1u; parts[i].bones[0] = 2u;
+        set_identity(parts[i].offsets[0]);
+    }
+    parts[0].vertex_count = COLS * ROWS; parts[0].flags = 16u;
+    parts[0].vertices = (uint8_t *)verts; parts[0].indices = idx; parts[0].skinned = skinned;
+    parts[1].vertex_count = 1u; parts[1].has_material = true; /* skin */
+    for (unsigned c = 0; c < 8u; ++c) parts[1].material[c] = 1.0f;
+    parts[1].vertices = (uint8_t *)foot_vert; parts[1].indices = idx1; parts[1].skinned = skinned_foot;
+
+    RecompSuitSkirtVertex ref[COLS * ROWS];
+    memset(ref, 0, sizeof ref);
+    RecompCostumeAssetSkirt skirt;
+    memset(&skirt, 0, sizeof skirt);
+    skirt.ref = ref;
+    skirt.ref_count = COLS * ROWS;
+    RecompSuitSkirtShape *k = &skirt.shape;
+    k->bone = 2u; k->cols = COLS; k->rows = ROWS;
+    k->gravity = 0.01f; k->inertia = 0.4f; k->damping = 0.6f; k->decay = 0.5f; k->bend = 0.1f; k->max_step = 0.05f;
+    for (unsigned r = 0; r < ROWS; ++r) k->spacing[r] = 0.08f;
+    for (unsigned c = 0; c < COLS; ++c) {
+        const float a = 6.2831853f * (float)c / (float)COLS;
+        k->root[c][0] = 0.13f * sinf(a); k->root[c][1] = 0.05f; k->root[c][2] = 0.13f * cosf(a);
+        k->rest[c][1] = -1.0f;
+        k->length[c] = 0.05f;
+        for (unsigned r = 0; r < ROWS; ++r) {
+            ref[c * ROWS + r] = (RecompSuitSkirtVertex){.point = c * ROWS + r, .part = 0u, .vertex = c * ROWS + r};
+            memcpy(verts[c * ROWS + r], k->root[c], 12u);
+            verts[c * ROWS + r][1] -= 0.05f * (float)(r + 1u);
+        }
+    }
+    k->collider_count = 1u;
+    k->collider[0] = (RecompSuitSkirtCollider){6u, 8u, {0.0f, 0.0f, 0.07f, 0.07f, -0.4f, 0.0f}};
+
+    RecompCostumeAsset asset;
+    memset(&asset, 0, sizeof asset);
+    asset.parts = parts; asset.part_count = 2u;
+    asset.skirts = &skirt; asset.skirt_count = 1u;
+    asset.serial = 1u;
+
+    float game[RECOMP_COSTUME_DOAX_BONES][16];
+    for (unsigned b = 0; b < RECOMP_COSTUME_DOAX_BONES; ++b) set_identity(game[b]);
+    static const float raised[16] = {1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1}; /* straight ahead */
+    memcpy(game[6], raised, sizeof raised);
+    const float relaxed[2] = {0.0f, 0.0f};
+    RecompCostumeFighterPose pose;
+    memset(&pose, 0, sizeof pose);
+    recomp_costume_pose_fighter(&pose, &asset, (const float (*)[16])game, 1u, false, false, relaxed, relaxed, NULL);
+    const float *front = skinned + (ROWS - 2u) * 8u, *back = skinned + (COLS / 2u * ROWS + ROWS - 1u) * 8u;
+    CHECK(front[1] > 0.04f && front[2] > 0.13f);
+    CHECK(back[1] < -0.09f && back[1] > -0.125f);
+    recomp_costume_pose_free(&pose);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc > 1 && strcmp(argv[1], "floor") == 0) return test_skirt_starts_over_raised_leg();
     if (test_hand_shift_primary_and_mirror() != 0) return 1;
     if (test_part_classification() != 0) return 1;
     if (test_clavicle_alignment_ignores_captured_tilt() != 0) return 1;
@@ -664,5 +731,6 @@ int main(void)
     if (test_live_hand_morph_transfer() != 0) return 1;
     if (test_accessory_follows_its_bone() != 0) return 1;
     if (test_heels_shorten_the_legs_and_hide_the_bare_feet() != 0) return 1;
+    if (test_skirt_starts_over_raised_leg() != 0) return 1;
     return 0;
 }

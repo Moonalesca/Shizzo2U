@@ -30,7 +30,7 @@ extern "C" {
 enum { RECOMP_SUIT_SKIRT_MAX = 32, RECOMP_SUIT_SKIRT_COLLIDERS = 16 };
 
 typedef struct RecompSuitSkirtCollider {
-    uint32_t bone, type; /* 3 capsule, 4 sphere, 5 ellipsoid */
+    uint32_t bone, type; /* 2 box, 3 capsule, 4 sphere, 5 ellipsoid, 8 tapered capsule */
     float p[6];          /* in the bone's frame; see suit_skirt.c */
 } RecompSuitSkirtCollider;
 
