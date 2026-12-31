@@ -933,7 +933,7 @@ class LauncherForm : Form
         intro = Choice("Intro Movies", "Skip jumps straight to the title screen at boot", new[] { "Play", "Skip" }, Game.Bool(settings, "skipIntro", false), 0, false, "Experience");
         mainMenu = Choice("Main Menu", "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row", new[] { "Grouped", "Original" }, !Game.Bool(settings, "menuCategories", true), 0);
         unlock = Choice("Unlocks", "Earn offers only profile-earned items; Everything never overwrites your save", new[] { "Everything", "Earn" }, !Game.Bool(settings, "unlockAll", true), 0);
-        earnAdded = Choice("Earn Added Costumes", "On, with Unlocks on Earn: each Story or Time Attack clear opens one costume, added ones too; offline only", new[] { "Off", "On" }, Game.Bool(settings, "earnAddedCostumes", false), 0, true);
+        earnAdded = Choice("Earn Added Costumes", "On, with Unlocks on Earn: each Story or single Time Attack clear opens one costume, added ones too; offline only", new[] { "Off", "On" }, Game.Bool(settings, "earnAddedCostumes", false), 0, true);
         cpuCostumes = new Row { Label = "CPU Costumes", Info = "Random dresses CPU opponents in any unlocked costume, and No DOA1 leaves out the DOA1 ones; offline only",
             Names = new[] { "Default", "Random", "No DOA1" }, Default = 0,
             Index = !Game.Bool(settings, "randomCpuCostumes", false) ? 0 : Game.Bool(settings, "cpuDoa1Costumes", true) ? 1 : 2 };

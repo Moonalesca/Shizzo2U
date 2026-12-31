@@ -14,7 +14,8 @@ void recomp_extra_costumes_install(void);
 /* How many added lines this player has installed for a fighter, open or not. */
 unsigned recomp_extra_costumes_added_lines(unsigned character);
 /* The profile's stock count after one more outfit opens, recolors included.
-   The same count when every outfit is open. */
+   The same count when every outfit is open. A fighter without added costumes
+   or replacements keeps the game's list, where each color is its own line. */
 unsigned recomp_extra_costumes_next_stock(unsigned character, unsigned unlocked);
 
 /* One installed outfit with its colors and hairstyles, as two players compare

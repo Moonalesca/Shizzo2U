@@ -103,7 +103,7 @@ Row kRows[] = {
     {"Intro Movies", 2, false, "Experience", "Skip jumps straight to the title screen at boot"},
     {"Main Menu", 2, false, nullptr, "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row"},
     {"Unlocks", 2, false, nullptr, "Earn offers only profile-earned items; Everything never overwrites your save"},
-    {"Earn Added Costumes", 2, true, nullptr, "On, with Unlocks on Earn: each Story or Time Attack clear opens one costume, added ones too; offline only"},
+    {"Earn Added Costumes", 2, true, nullptr, "On, with Unlocks on Earn: each Story or single Time Attack clear opens one costume, added ones too; offline only"},
     {"CPU Costumes", 3, false, nullptr, "Random dresses CPU opponents in any unlocked costume, and No DOA1 leaves out the DOA1 ones; offline only"},
     {"Added Costumes", 2, true, nullptr, "Off hides costumes imported from other DOA games and stops importing more; your own mods stay"},
     {"Christie", 2, true, nullptr, "Off takes Christie off the roster, gives Random its slot back and stops importing her"},

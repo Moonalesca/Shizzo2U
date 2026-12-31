@@ -814,7 +814,7 @@ static void onSwap(std::uint32_t frame)
     recomp_jukebox_pump();
     recomp_extras_import_pump();
     recomp_unlock_profile_frame(unlockAll);
-    recomp_costume_unlocks_set_earn(!unlockAll && earnAddedCostumes);
+    recomp_costume_unlocks_set_earn(!unlockAll && earnAddedCostumes && !onlineApplied);
     if (storyFinale) applyStoryFinale();
     recomp_netplay_session_on_swap();
     if (frame % 60u == 0u) {

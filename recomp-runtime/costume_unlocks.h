@@ -20,7 +20,7 @@ extern "C" {
 
 /* Forgets the loaded profile; call at each boot. */
 void recomp_costume_unlocks_reset(void);
-/* True while Unlocks is Earn and Earn Added Costumes is on. */
+/* True offline while Unlocks is Earn and Earn Added Costumes is on. */
 void recomp_costume_unlocks_set_earn(bool earn);
 bool recomp_costume_unlocks_earn(void);
 /* How many of a fighter's added lines are open, of the given total. Offline. */

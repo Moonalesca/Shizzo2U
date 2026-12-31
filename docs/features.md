@@ -713,7 +713,9 @@ too, turn on **Earn Added Costumes** on the launcher's **Gameplay** page. Each
 Story or single Time Attack clear then opens one costume for that fighter, at any
 difficulty: a stock one, then an added one, in turn. When one kind runs out, the
 other continues. Every fighter starts with two outfits, and an outfit's recolours
-open with it. Online, and for Christie, every added costume stays open.
+open with it. A fighter with no added or replaced costumes keeps the game's own
+list, where each colour is a separate costume and opens on its own. Online, and
+for Christie, every added costume stays open.
 
 Online, two players need not have the same added costumes: one the other player
 lacks shows to them as a stock costume, and a message says what you are missing
