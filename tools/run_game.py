@@ -280,8 +280,10 @@ def settings_env(env, cli, saved, swimsuits=None):
     for name, setting in (("RECOMP_ADDED_COSTUMES", "addedCostumes"), ("RECOMP_CHRISTIE", "christie")):
         if saved and not optional_discs.extras_on(ROOT, setting):
             env[name] = "0"
-    if saved and _launcher_json().get("earnAddedCostumes") is True:
-        env["RECOMP_EARN_ADDED_COSTUMES"] = "1"
+    if saved:
+        env.pop("RECOMP_EARN_ADDED_COSTUMES", None)
+        if _launcher_json().get("earnAddedCostumes") is True:
+            env["RECOMP_EARN_ADDED_COSTUMES"] = "1"
     use_swimsuits = swimsuits if swimsuits is not None else (saved and swimsuits_enabled())
     if swimsuits is False or (saved and not use_swimsuits):
         for key in ("RECOMP_DOAXBV_DISC", "RECOMP_COSTUME_PACK", "RECOMP_DOAX2_PACK", "RECOMP_DOAX2_ACCESSORIES",

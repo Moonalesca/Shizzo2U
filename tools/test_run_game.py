@@ -898,6 +898,7 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 for value, expected in ((True, {"RECOMP_EARN_ADDED_COSTUMES": "1"}), (False, {}), ("yes", {})):
                     (root / "private/launcher.json").write_text(json.dumps({"earnAddedCostumes": value}))
                     self.assertEqual(settings_env({}, {}, True), expected)
+                    self.assertEqual(settings_env({"RECOMP_EARN_ADDED_COSTUMES": "1"}, {}, True), expected)
                     self.assertEqual(settings_env({}, {}, False), {})  # bounded probes stay fixed
 
     def test_run_forwards_swimsuits_to_every_runner_start(self):
