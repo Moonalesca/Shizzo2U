@@ -1634,6 +1634,7 @@ static int test_hits_knock_the_hat_off(void)
     uint8_t *before = malloc(TEST_RAM_SIZE);
     CHECK(before != NULL);
     stub_swap_counter = 300u;
+    unsigned undrawn = 0u;
     /* Worn, it is drawn nearer the camera; off, where it is. */
 #define HAT_OFF(state, life, recent, motion) (*recomp_memory_u32_checked(ADDR_BATTLE_STATE) = (state), \
         *recomp_memory(ADDR_MATCH_SIDE_LIFE, 1u) = (life), *recomp_memory(ADDR_MATCH_SIDE_RECENT, 1u) = (recent), \
@@ -1641,6 +1642,7 @@ static int test_hits_knock_the_hat_off(void)
         *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = obj_addr(2u), \
         (void)recomp_costume_inject_draw(0u, kIdentity, view, kIdentity, &draw, NULL, NULL), \
         memcpy(before, guest_ram, TEST_RAM_SIZE), recomp_costume_inject_flush(), \
+        undrawn += submitted.count != 1u, \
         memcmp(submitted.draws[0].interp_world[0], kIdentity, sizeof kIdentity) == 0)
     CHECK(!HAT_OFF(2u, 250u, 0u, 0u));
     CHECK(!HAT_OFF(2u, 200u, 50u, 8u)); /* hit, but on her feet */
@@ -1702,6 +1704,7 @@ static int test_hits_knock_the_hat_off(void)
         if (i == 0u) level = accessory_pose.head_ty - heights[i].ground;
         CHECK(approx(accessory_pose.head_ty - level, heights[i].ground));
     }
+    CHECK(undrawn == 1u); /* only while she had none */
 #undef HAT_OFF
     free(before);
     memset(stub_accessories, 0, sizeof stub_accessories);
