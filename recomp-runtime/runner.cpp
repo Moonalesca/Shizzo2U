@@ -35,6 +35,7 @@
 #include "cpu_costume.h"
 #include "costume_inject.h"
 #include "costume_picture.h"
+#include "costume_unlocks.h"
 #include "extra_costumes.h"
 #include "fighter_props.h"
 #include "multi_cloth.h"
@@ -247,6 +248,7 @@ static bool sampleInput(std::uint32_t port, RecompInputGamepad *gamepad)
    the live profile is unlocked in memory each frame, while its saves and
    awards keep to what was earned, so turning this off gives it back. */
 static bool unlockAll = true; // --no-unlock-all leaves unlocks to play
+static bool earnAddedCostumes; // RECOMP_EARN_ADDED_COSTUMES=1: costume_unlocks.h
 
 /* PC SETTINGS in the game's Options menu (pc_settings.c) edits the launchers'
    private/launcher.json, which run_game.py names in RECOMP_LAUNCHER_SETTINGS.
@@ -812,6 +814,7 @@ static void onSwap(std::uint32_t frame)
     recomp_jukebox_pump();
     recomp_extras_import_pump();
     recomp_unlock_profile_frame(unlockAll);
+    recomp_costume_unlocks_set_earn(!unlockAll && earnAddedCostumes);
     if (storyFinale) applyStoryFinale();
     recomp_netplay_session_on_swap();
     if (frame % 60u == 0u) {
@@ -1150,6 +1153,9 @@ static void bootGuest()
     installHitVoices();
     recomp_ko_replay_install(online);
     recomp_unlock_profile_reset();
+    recomp_costume_unlocks_reset();
+    const char *earnAdded = std::getenv("RECOMP_EARN_ADDED_COSTUMES");
+    earnAddedCostumes = earnAdded != nullptr && std::strcmp(earnAdded, "1") == 0;
     recomp_runner_assets_reset();
     recomp_big_xpr_reset();
     recomp_multi_cloth_reset();

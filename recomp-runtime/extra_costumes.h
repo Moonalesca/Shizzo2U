@@ -11,6 +11,11 @@ extern "C" {
 /* Each distinct costumes/CC/NN.xpr + .cat outfit adds one group after character
    CC's unlocked groups. Both numbers are decimal. */
 void recomp_extra_costumes_install(void);
+/* How many added lines this player has installed for a fighter, open or not. */
+unsigned recomp_extra_costumes_added_lines(unsigned character);
+/* The profile's stock count after one more outfit opens, recolors included.
+   The same count when every outfit is open. */
+unsigned recomp_extra_costumes_next_stock(unsigned character, unsigned unlocked);
 
 /* One installed outfit with its colors and hairstyles, as two players compare
    it: equal hash and shape is the same outfit, whatever its file name.

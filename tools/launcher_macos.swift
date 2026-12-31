@@ -252,7 +252,7 @@ func expectedSchemaChoices(_ key: String) -> [(SchemaValue, [String: SchemaValue
     case "menuCategories", "unlockAll", "dedicationCard":
         return [(.bool(true), [:]), (.bool(false), [:])]
     case "smaa", "ambientOcclusion", "uiUpscale", "vrr", "surround", "skipIntro",
-         "addedCostumes", "christie", "classicStageSelect", "freeCamera", "swimsuits",
+         "earnAddedCostumes", "addedCostumes", "christie", "classicStageSelect", "freeCamera", "swimsuits",
          "swimsuit_start_favorite", "checkUpdates":
         return [(.bool(false), [:]), (.bool(true), [:])]
     default: return nil
@@ -494,6 +494,8 @@ final class LauncherView: NSView {
                         ["Off", "On"], boolSetting("swimsuits", true) ? 1 : 0, defaultIndex: 1, isToggle: true)
     let startFavorite = Row("Start In Favorite", "Each fighter starts in her first favorite swimsuit (L3 + X / B)",
                             ["Off", "On"], boolSetting("swimsuit_start_favorite", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
+    let earnAdded = Row("Earn Added Costumes", "On, with Unlocks on Earn: each Story or Time Attack clear opens one costume, added ones too; offline only",
+                        ["Off", "On"], boolSetting("earnAddedCostumes", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
     let cpuCostumes = Row("CPU Costumes", "Random dresses CPU opponents in any unlocked costume, and No DOA1 leaves out the DOA1 ones; offline only", ["Default", "Random", "No DOA1"],
                           !boolSetting("randomCpuCostumes", false) ? 0 : boolSetting("cpuDoa1Costumes", true) ? 1 : 2, defaultIndex: 0)
     let addedCostumes = Row("Added Costumes", "Off hides costumes imported from other DOA games and stops importing more; your own mods stay",
@@ -520,7 +522,7 @@ final class LauncherView: NSView {
         Page(name: "Audio", info: "Surround output, DOA4 hit voice volume and online chat",
              rows: [surround, hitVoices, voiceChat, textChat], hasDefaults: true),
         Page(name: "Gameplay", info: gameplayHint,
-             rows: [intro, mainMenu, unlock, cpuCostumes, addedCostumes, christie, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort, keyBindingsRow], hasDefaults: true),
+             rows: [intro, mainMenu, unlock, earnAdded, cpuCostumes, addedCostumes, christie, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort, keyBindingsRow], hasDefaults: true),
         Page(name: "Jukebox", info: jukeboxStatus(),
              rows: [musicFolder], hasDefaults: false),
         Page(name: "Updates", info: updaterAvailable ? "Checks GitHub for a newer release and installs it"
@@ -629,7 +631,7 @@ final class LauncherView: NSView {
             "uiUpscale": uiUpscale, "vrr": vrr, "surround": surround, "hitVoiceVolume": hitVoices,
             "voiceChat": voiceChat, "textChat": textChat,
             "skipIntro": intro, "menuCategories": mainMenu, "unlockAll": unlock, "randomCpuCostumes": cpuCostumes,
-            "addedCostumes": addedCostumes, "christie": christie,
+            "earnAddedCostumes": earnAdded, "addedCostumes": addedCostumes, "christie": christie,
             "dedicationCard": dedication, "classicStageSelect": stageSelect, "freeCamera": freeCamera,
             "swimsuits": swimsuits, "swimsuit_start_favorite": startFavorite, "textureDump": textureDump,
             "keyboardPort": keyboardPort, "checkUpdates": checkAtStart,
@@ -652,7 +654,7 @@ final class LauncherView: NSView {
         !(doa1uSelected && m == LauncherView.jukeboxPage)
     }
     // Settings only DOA2U honours (runner.cpp) stay hidden while DOA1U is selected.
-    lazy var doa2uOnlyRows: [Row] = [hitVoices, intro, mainMenu, unlock, cpuCostumes, addedCostumes, christie, dedication,
+    lazy var doa2uOnlyRows: [Row] = [hitVoices, intro, mainMenu, unlock, earnAdded, cpuCostumes, addedCostumes, christie, dedication,
                                      stageSelect, freeCamera, swimsuits, startFavorite, textureDump, importDiscRow]
     func isRowVisible(_ r: Row) -> Bool {
         !doa1uSelected || !doa2uOnlyRows.contains { $0 === r }
@@ -729,6 +731,7 @@ final class LauncherView: NSView {
             "checkUpdates": checkAtStart.index == 1,
             "unlockAll": unlock.index == 0,
             "freeCamera": freeCamera.index == 1,
+            "earnAddedCostumes": earnAdded.index == 1,
             "addedCostumes": addedCostumes.index == 1,
             "christie": christie.index == 1,
             "swimsuits": swimsuits.index == 1,

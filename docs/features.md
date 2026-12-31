@@ -589,8 +589,8 @@ saved `private/launcher.json` settings.
   (Resolution, Display Mode, Aspect Ratio, Frame Rate, MSAA, SMAA, Sharpening,
   Ambient Occlusion, Lighting, UI Upscaling, VRR), **Audio** (Output, Hit Voices,
   Voice Chat, Text Chat), **Gameplay**
-  (Intro Movies, Main Menu, Unlocks, CPU Costumes, Added Costumes, Christie,
-  Dedication Card, Stage Select, Free Camera, Swimsuits, Start In Favorite, Texture Dump, Keyboard Player,
+  (Intro Movies, Main Menu, Unlocks, Earn Added Costumes, CPU Costumes,
+  Added Costumes, Christie, Dedication Card, Stage Select, Free Camera, Swimsuits, Start In Favorite, Texture Dump, Keyboard Player,
   Key Bindings), **Jukebox** (Music Folder), and **Updates** (Release Check,
   Check at Startup, Backup Account, Restore Account, Create Bug Report).
 - **Create Bug Report** writes `private/bug-reports/doa2u-bug-report-<time>.zip`
@@ -707,6 +707,13 @@ game. Your disc files are never changed.
 Each fighter can have up to 48 extra costumes, counting colour and hairstyle
 variants. A model can hold up to 8 MB of vertex and texture data beyond the
 game's 2 MiB costume slot.
+
+With **Unlocks: Earn**, added costumes are open from the start. To earn them
+too, turn on **Earn Added Costumes** on the launcher's **Gameplay** page. Each
+Story or single Time Attack clear then opens one costume for that fighter, at any
+difficulty: a stock one, then an added one, in turn. When one kind runs out, the
+other continues. Every fighter starts with two outfits, and an outfit's recolours
+open with it. Online, and for Christie, every added costume stays open.
 
 Online, two players need not have the same added costumes: one the other player
 lacks shows to them as a stock costume, and a message says what you are missing

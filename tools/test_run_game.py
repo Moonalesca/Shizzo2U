@@ -170,7 +170,7 @@ try {
 }
 # A second game changed its own setting while the launcher was open.
 [IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{"sparringDummy2P":' + ($env:RECOMP_LAUNCHER_TEST_LAST -eq '1').ToString().ToLowerInvariant() + ',"versusCpuLevel":' + $(if ($env:RECOMP_LAUNCHER_TEST_LAST -eq '1') { '8' } else { '"options"' }) + '}')
-foreach ($name in 'gameRow', 'resolution', 'msaa', 'smaa', 'sharpen', 'ao', 'lighting', 'screen', 'renderer', 'vrr', 'fps', 'surround', 'intro', 'unlock', 'cpuCostumes', 'addedCostumes', 'christie', 'freeCamera', 'uiUpscale', 'mainMenu', 'swimsuits', 'startFavorite', 'dedication', 'stageSelect', 'voiceChat', 'textChat') {
+foreach ($name in 'gameRow', 'resolution', 'msaa', 'smaa', 'sharpen', 'ao', 'lighting', 'screen', 'renderer', 'vrr', 'fps', 'surround', 'intro', 'unlock', 'earnAdded', 'cpuCostumes', 'addedCostumes', 'christie', 'freeCamera', 'uiUpscale', 'mainMenu', 'swimsuits', 'startFavorite', 'dedication', 'stageSelect', 'voiceChat', 'textChat') {
     $row = $type.GetField($name, [Reflection.BindingFlags]'NonPublic, Instance').GetValue($form)
     $row.Index = if ($env:RECOMP_LAUNCHER_TEST_LAST -eq '1') { $row.Names.Length - 1 } else { 0 }
 }
@@ -209,6 +209,7 @@ $json = (New-Object Web.Script.Serialization.JavaScriptSerializer).Serialize($ty
                 self.assertEqual(choices["classicStageSelect"], last)
                 self.assertEqual((choices["swimsuits"], choices["swimsuit_start_favorite"]), (last, last))
                 self.assertEqual((choices["addedCostumes"], choices["christie"]), (last, last))
+                self.assertEqual(choices["earnAddedCostumes"], last)
                 self.assertEqual(choices["cpuDoa1Costumes"], not last)
                 if last:
                     self.assertEqual(saved.pop("widescreen"), "32:9")  # the last Screen choice
@@ -887,6 +888,16 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                 for key, name in (("addedCostumes", "RECOMP_ADDED_COSTUMES"), ("christie", "RECOMP_CHRISTIE")):
                     (root / "private/launcher.json").write_text(json.dumps({key: False}))
                     self.assertEqual(settings_env({}, {}, True), {name: "0"})
+                    self.assertEqual(settings_env({}, {}, False), {})  # bounded probes stay fixed
+
+    def test_settings_env_earns_added_costumes_only_when_on(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "private").mkdir()
+            with patch("run_game.ROOT", root), patch("run_game.swimsuit_env", return_value={}):
+                for value, expected in ((True, {"RECOMP_EARN_ADDED_COSTUMES": "1"}), (False, {}), ("yes", {})):
+                    (root / "private/launcher.json").write_text(json.dumps({"earnAddedCostumes": value}))
+                    self.assertEqual(settings_env({}, {}, True), expected)
                     self.assertEqual(settings_env({}, {}, False), {})  # bounded probes stay fixed
 
     def test_run_forwards_swimsuits_to_every_runner_start(self):

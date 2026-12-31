@@ -13,6 +13,7 @@
 #include "hit_voice.h"
 #include "ko_replay.h"
 #include "big_xpr.h"
+#include "costume_unlocks.h"
 #include "cpu_costume.h"
 #include "extra_costumes.h"
 #include "fighter_props.h"
@@ -216,6 +217,7 @@ static void movie_scene_tick(void)
 
 extern void sub_002A6BD0(void);
 extern void sub_000C8240(void);
+extern void sub_000DC640(void);
 extern void sub_000C89D0(void);
 extern void sub_000F8F30(void);
 
@@ -428,6 +430,13 @@ static void fighter_physics_init_dispatch(void)
     recomp_multi_cloth_physics_init_with_base(recomp_fighter_props_lookup_manual(0x000587f0u));
 }
 
+static void award_costume_unlocks(void)
+{
+    /* christie.c skips the award while the player is Christie. */
+    const RecompFunction christie = recomp_christie_lookup_manual(0x000dc640u);
+    recomp_costume_unlocks_award(christie != NULL ? christie : sub_000DC640);
+}
+
 static void fighter_render_task_dispatch(void)
 {
     /* Always chain live_fight's 0x8000 hidden-frame skip-draw wrapper into
@@ -518,6 +527,7 @@ RecompFunction recomp_lookup_manual(uint32_t guest_address)
         recomp_extra_costumes_lookup_manual(guest_address) != NULL &&
         recomp_christie_lookup_manual(guest_address) != NULL)
         return unlocked_costume_groups;
+    if (function == NULL && guest_address == 0x000dc640u) return award_costume_unlocks;
     /* Both select_memory.cpp (DOAXBV virtual slot) and extra_costumes.c (color
        variants) hook select_state_choose_costume (0x123e90). select_memory runs
        first and chains to extra_costumes when the DOAXBV picker is inactive. */

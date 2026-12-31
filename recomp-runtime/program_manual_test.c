@@ -287,6 +287,10 @@ static void dummy_extra_start_read(void) { ++stub_extra_read_calls; }
 static void dummy_extra_unlocked(void) { ++stub_extra_unlocked_calls; }
 static void dummy_christie_start_read(void) { ++stub_christie_read_calls; }
 static void dummy_christie_unlocked(void) { ++stub_christie_unlocked_calls; }
+static void dummy_christie_award(void) { }
+static RecompFunction award_base;
+void sub_000DC640(void) { }
+void recomp_costume_unlocks_award(RecompFunction base) { award_base = base; }
 
 void recomp_extra_costumes_start_read_with_fallback(RecompFunction fallback)
 {
@@ -405,6 +409,7 @@ RecompFunction recomp_christie_lookup_manual(uint32_t address)
     if (!stub_chain_hooks) return NULL;
     if (address == 0x000d6f60u) return dummy_christie_start_read;
     if (address == 0x0011e410u || address == 0x0011ed40u) return dummy_christie_unlocked;
+    if (address == 0x000dc640u) return dummy_christie_award;
     return NULL;
 }
 RecompFunction recomp_sparring_dummy_lookup_manual(uint32_t address)
@@ -883,7 +888,12 @@ static int test_extra_costumes_christie_chaining(void)
     unlocked_tail();
     ok &= stub_christie_unlocked_calls == 2u && stub_extra_unlocked_calls == 2u;
 
+    /* 0xdc640: costume_unlocks awards first, over christie's skip or the game's own award. */
+    recomp_lookup_manual(0x000dc640u)();
+    ok &= award_base == dummy_christie_award;
     stub_chain_hooks = false;
+    recomp_lookup_manual(0x000dc640u)();
+    ok &= award_base == sub_000DC640;
     return ok;
 }
 

@@ -4,6 +4,7 @@
 #include "christie.h"
 #include "costume_manifest.h"
 #include "costume_pair.h"
+#include "costume_unlocks.h"
 #include "multi_cloth.h"
 #include "kernel_abi.h"
 #include "mod_loader.h"
@@ -117,6 +118,8 @@ typedef struct CostumeRow {
     uint32_t ids, widths, pairs, values;
     uint32_t stock_ids, stock_widths, stock_pairs, stock_values;
     uint8_t stock_count, stock_groups, visible, visible_stock_groups, visible_active_groups, total_groups;
+    uint8_t open_added; /* the added lines open when shown, and whether they are earned */
+    bool earned;
     uint8_t added, added_groups, standalone_added, stock_replaced;
     uint8_t extra[SLOTS];
     char extra_stem[SLOTS][20];
@@ -413,15 +416,78 @@ static void append_variant(CostumeRow *row, unsigned out_g, unsigned *vc, unsign
     *w += hair_count;
 }
 
+/* Whether added costumes are earned (costume_unlocks.h). Online, both machines
+   need the same list, so every added line stays open. */
+static bool earns_added(void)
+{
+    return !session_online && recomp_costume_unlocks_earn();
+}
+
+unsigned recomp_extra_costumes_added_lines(unsigned character)
+{
+    return character < CHARACTERS ? local_rows[character].added_groups : 0u;
+}
+
+static bool is_recolor(const CostumeRow *row, unsigned group)
+{
+    return row->stock_merge_parent[group] < row->stock_groups;
+}
+
+/* The profile counts the stock list in order, and for some fighters its first
+   two costumes are one outfit in two colors. Two outfits are open from the start. */
+static unsigned with_starting_outfits(const CostumeRow *row, unsigned unlocked)
+{
+    unsigned outfits = 0u;
+    for (unsigned g = 0u; g < row->stock_groups; ++g) {
+        if (is_recolor(row, g)) continue;
+        if (++outfits == 2u) return unlocked > g ? unlocked : g + 1u;
+    }
+    return unlocked;
+}
+
+unsigned recomp_extra_costumes_next_stock(unsigned character, unsigned unlocked)
+{
+    if (character >= CHARACTERS) return unlocked;
+    const CostumeRow *row = &local_rows[character];
+    if (!row_active(row)) {
+        const unsigned total = *recomp_memory(GROUP_COUNT + character, 1u);
+        return unlocked < total ? unlocked + 1u : unlocked;
+    }
+    unsigned next = with_starting_outfits(row, unlocked);
+    while (next < row->stock_groups && is_recolor(row, next)) ++next;
+    if (next >= row->stock_groups) return unlocked;
+    do ++next; while (next < row->stock_groups && is_recolor(row, next));
+    return next;
+}
+
+static void append_added_group(CostumeRow *row, unsigned eg, unsigned out_g, uint8_t *widths)
+{
+    const ExtraGroup *grp = &row->extra_groups[eg];
+    unsigned w = 0u, vc = 0u;
+    for (unsigned v = 0u; v < grp->var_count; ++v) {
+        if (vc < MAX_VARIANTS) row->vis_vars[out_g][vc++] = (VariantSpan){ (uint8_t)w, grp->var_hairs[v] };
+        w += grp->var_hairs[v];
+    }
+    row->vis_var_count[out_g] = (uint8_t)vc;
+    widths[out_g] = grp->width;
+}
+
 /* In Earn mode only the unlocked prefix precedes the new outfits. Restore
    that prefix from the original rows whenever the profile or setting changes,
    folding same-outfit stock recolors and stock-attached mod variants onto
-   their primary Cos. row. */
+   their primary Cos. row. When added costumes are earned, the locked ones
+   follow the active rows. */
 static void show_groups(unsigned character, unsigned unlocked)
 {
     CostumeRow *row = &rows[character];
-    if (unlocked == row->visible) return;
+    const bool earned = earns_added();
+    const unsigned open = earned ? recomp_costume_unlocks_added_open(character, row->added_groups) : row->added_groups;
+    if (unlocked == row->visible && open == row->open_added && earned == row->earned) return;
     if (unlocked > row->stock_groups || row->stock_groups > MAX_STOCK_GROUPS) recomp_stop(2, "extra-costumes:count");
+    row->visible = (uint8_t)unlocked;
+    row->open_added = (uint8_t)open;
+    row->earned = earned;
+    if (earned) unlocked = with_starting_outfits(row, unlocked);
     const unsigned max_groups = row->stock_groups + SLOTS;
     uint8_t *widths = recomp_memory(row->widths, max_groups > 0x15u ? max_groups : 0x15u);
     uint8_t *ids = recomp_memory(row->ids, row->stock_count + row->added);
@@ -462,22 +528,18 @@ static void show_groups(unsigned character, unsigned unlocked)
     }
     row->visible_stock_groups = (uint8_t)out_g;
 
-    for (unsigned eg = 0u; eg < row->added_groups; ++eg) {
-        const ExtraGroup *grp = &row->extra_groups[eg];
-        unsigned w = 0u, vc = 0u;
-        for (unsigned v = 0u; v < grp->var_count; ++v) {
-            if (vc < MAX_VARIANTS) row->vis_vars[out_g][vc++] = (VariantSpan){ (uint8_t)w, grp->var_hairs[v] };
-            w += grp->var_hairs[v];
-        }
-        row->vis_var_count[out_g] = (uint8_t)vc;
-        widths[out_g++] = grp->width;
+    unsigned open_ids = 0u;
+    for (unsigned eg = 0u; eg < open; ++eg) {
+        open_ids += row->extra_groups[eg].width;
+        append_added_group(row, eg, out_g++, widths);
     }
-    memcpy(ids + out_id, row->extra, row->standalone_added);
-    out_id += row->standalone_added;
+    memcpy(ids + out_id, row->extra, open_ids);
+    out_id += open_ids;
+    if (earned) row->visible_active_groups = (uint8_t)out_g;
 
     /* Stock-attached add-ons targeting still-locked stock groups stay selectable
        as extra rows in Earn mode until their stock group (or its merge parent)
-       is unlocked. */
+       is unlocked. When added costumes are earned, they wait for it. */
     for (unsigned g = unlocked; g < row->stock_groups; ++g) {
         if (emitted_stock_extra[g]) continue;
         unsigned w = 0u, vc = 0u;
@@ -495,7 +557,7 @@ static void show_groups(unsigned character, unsigned unlocked)
             widths[out_g++] = (uint8_t)w;
         }
     }
-    row->visible_active_groups = (uint8_t)out_g;
+    if (!earned) row->visible_active_groups = (uint8_t)out_g;
 
     /* Battle records validate against the full list, including locked IDs. */
     for (unsigned g = unlocked; g < row->stock_groups; ++g) {
@@ -506,9 +568,11 @@ static void show_groups(unsigned character, unsigned unlocked)
         memcpy(ids + out_id, stock_ids + orig_off[g], stock_widths[g]);
         out_id += stock_widths[g];
     }
+    for (unsigned eg = open; eg < row->added_groups; ++eg) append_added_group(row, eg, out_g++, widths);
+    memcpy(ids + out_id, row->extra + open_ids, row->standalone_added - open_ids);
+    out_id += row->standalone_added - open_ids;
     row->total_groups = (uint8_t)out_g;
     *recomp_memory(ID_COUNT + character, 1u) = (uint8_t)out_id;
-    row->visible = (uint8_t)unlocked;
 }
 
 void recomp_extra_costumes_set_online(bool online)
@@ -1155,9 +1219,7 @@ bool recomp_extra_costume_resolve_legacy_stock(unsigned character, unsigned orig
     unsigned unlocked, uint8_t *group_out, uint8_t *col_out)
 {
     CostumeRow *row = active_row(character);
-    if (row == NULL || orig_stock_group >= row->stock_groups ||
-        (orig_stock_group >= unlocked && row->stock_merge_parent[orig_stock_group] >= unlocked))
-        return false;
+    if (row == NULL || orig_stock_group >= row->stock_groups) return false;
     const uint8_t *stock_widths = recomp_memory(row->stock_widths, row->stock_groups);
     const uint8_t *stock_ids = recomp_memory(row->stock_ids, row->stock_count);
     unsigned off = 0u;

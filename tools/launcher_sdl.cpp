@@ -75,7 +75,7 @@ const char *const kGameLabels[] = {"DOA2 Ultimate", "DOA1 Ultimate"};
 enum Item {
     RESOLUTION, DISPLAY_MODE, MSAA, SMAA, SHARPEN, AO, LIGHTING, UI_UPSCALE, WIDESCREEN, FPS, VRR,
     SURROUND, HIT_VOICES, VOICE_CHAT, TEXT_CHAT,
-    SKIP_INTRO, MAIN_MENU, UNLOCKS, CPU_COSTUMES, ADDED_COSTUMES, CHRISTIE, FREE_CAMERA, SWIMSUITS, START_FAVORITE,
+    SKIP_INTRO, MAIN_MENU, UNLOCKS, EARN_ADDED, CPU_COSTUMES, ADDED_COSTUMES, CHRISTIE, FREE_CAMERA, SWIMSUITS, START_FAVORITE,
     DEDICATION, STAGE_SELECT, TEXTURE_DUMP, KEYBOARD_PORT, KEY_BINDINGS,
     MUSIC_FOLDER,
     UPDATE, CHECK_UPDATES, BACKUP_ACCOUNT, RESTORE_ACCOUNT, BUG_REPORT,
@@ -103,6 +103,7 @@ Row kRows[] = {
     {"Intro Movies", 2, false, "Experience", "Skip jumps straight to the title screen at boot"},
     {"Main Menu", 2, false, nullptr, "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row"},
     {"Unlocks", 2, false, nullptr, "Earn offers only profile-earned items; Everything never overwrites your save"},
+    {"Earn Added Costumes", 2, true, nullptr, "On, with Unlocks on Earn: each Story or Time Attack clear opens one costume, added ones too; offline only"},
     {"CPU Costumes", 3, false, nullptr, "Random dresses CPU opponents in any unlocked costume, and No DOA1 leaves out the DOA1 ones; offline only"},
     {"Added Costumes", 2, true, nullptr, "Off hides costumes imported from other DOA games and stops importing more; your own mods stay"},
     {"Christie", 2, true, nullptr, "Off takes Christie off the roster, gives Random its slot back and stops importing her"},
@@ -134,7 +135,7 @@ const std::pair<Item, const char *> kSchemaKeys[] = {
     {UI_UPSCALE, "uiUpscale"}, {VRR, "vrr"}, {SURROUND, "surround"}, {HIT_VOICES, "hitVoiceVolume"},
     {VOICE_CHAT, "voiceChat"}, {TEXT_CHAT, "textChat"},
     {SKIP_INTRO, "skipIntro"}, {MAIN_MENU, "menuCategories"}, {UNLOCKS, "unlockAll"},
-    {CPU_COSTUMES, "randomCpuCostumes"}, {ADDED_COSTUMES, "addedCostumes"}, {CHRISTIE, "christie"}, {DEDICATION, "dedicationCard"}, {STAGE_SELECT, "classicStageSelect"},
+    {EARN_ADDED, "earnAddedCostumes"}, {CPU_COSTUMES, "randomCpuCostumes"}, {ADDED_COSTUMES, "addedCostumes"}, {CHRISTIE, "christie"}, {DEDICATION, "dedicationCard"}, {STAGE_SELECT, "classicStageSelect"},
     {FREE_CAMERA, "freeCamera"}, {SWIMSUITS, "swimsuits"}, {START_FAVORITE, "swimsuit_start_favorite"},
     {TEXTURE_DUMP, "textureDump"}, {KEYBOARD_PORT, "keyboardPort"}, {CHECK_UPDATES, "checkUpdates"},
 };
@@ -148,7 +149,7 @@ const Page kPages[] = {
     {"Audio", "Surround output, DOA4 hit voice volume and online chat", true,
         {SURROUND, HIT_VOICES, VOICE_CHAT, TEXT_CHAT}},
     {"Gameplay", kGameplayHint, true,
-        {SKIP_INTRO, MAIN_MENU, UNLOCKS, CPU_COSTUMES, ADDED_COSTUMES, CHRISTIE, DEDICATION, STAGE_SELECT, FREE_CAMERA, SWIMSUITS, START_FAVORITE, TEXTURE_DUMP, KEYBOARD_PORT, KEY_BINDINGS}},
+        {SKIP_INTRO, MAIN_MENU, UNLOCKS, EARN_ADDED, CPU_COSTUMES, ADDED_COSTUMES, CHRISTIE, DEDICATION, STAGE_SELECT, FREE_CAMERA, SWIMSUITS, START_FAVORITE, TEXTURE_DUMP, KEYBOARD_PORT, KEY_BINDINGS}},
     {"Jukebox", "", false, {MUSIC_FOLDER}},
     {"Updates", "Checks GitHub for a newer release and installs it", true,
         {UPDATE, CHECK_UPDATES, BACKUP_ACCOUNT, RESTORE_ACCOUNT, BUG_REPORT}},
@@ -180,6 +181,7 @@ struct Settings {
     bool skip_intro = false;
     bool check_updates = true;
     bool unlock_all = true;
+    bool earn_added_costumes = false;
     bool random_cpu_costumes = false;
     bool cpu_doa1_costumes = true;
     bool added_costumes = true;
@@ -616,6 +618,7 @@ Settings loadSettings(const std::string &path, SettingEntries *out_entries = nul
     settings.free_camera = entryBool(entries, "freeCamera", false);
     settings.swimsuits = entryBool(entries, "swimsuits", true);
     settings.start_favorite = entryBool(entries, "swimsuit_start_favorite", false);
+    settings.earn_added_costumes = entryBool(entries, "earnAddedCostumes", false);
     settings.random_cpu_costumes = entryBool(entries, "randomCpuCostumes", false);
     settings.cpu_doa1_costumes = entryBool(entries, "cpuDoa1Costumes", true);
     settings.added_costumes = entryBool(entries, "addedCostumes", true);
@@ -702,6 +705,7 @@ bool saveSettings(const std::string &path, const Settings &settings,
     put("freeCamera", settings.free_camera ? "true" : "false");
     put("swimsuits", settings.swimsuits ? "true" : "false");
     put("swimsuit_start_favorite", settings.start_favorite ? "true" : "false");
+    put("earnAddedCostumes", settings.earn_added_costumes ? "true" : "false");
     // Keep newer in-game CPU costume settings unless this launcher row was edited or missing on disk.
     if (write_cpu_costumes || findEntry(entries, "randomCpuCostumes") == nullptr ||
         findEntry(entries, "cpuDoa1Costumes") == nullptr) {
@@ -1048,7 +1052,7 @@ struct Launcher {
         if (!doa1uSelected()) return true;
         switch (item) {
         case HIT_VOICES: case SKIP_INTRO: case MAIN_MENU: case UNLOCKS:
-        case CPU_COSTUMES: case ADDED_COSTUMES: case CHRISTIE: case FREE_CAMERA: case SWIMSUITS: case START_FAVORITE:
+        case EARN_ADDED: case CPU_COSTUMES: case ADDED_COSTUMES: case CHRISTIE: case FREE_CAMERA: case SWIMSUITS: case START_FAVORITE:
         case DEDICATION: case STAGE_SELECT: case TEXTURE_DUMP: case IMPORT_DISC: case MUSIC_FOLDER:
             return false;
         default:
@@ -3476,7 +3480,7 @@ bool expectedSchemaChoices(Item item, std::vector<SchemaChoiceSpec> &out)
         out.push_back({SchemaValue::makeBool(false), {}});
         return true;
     case SMAA: case AO: case UI_UPSCALE: case VRR: case SURROUND: case SKIP_INTRO:
-    case ADDED_COSTUMES: case CHRISTIE: case STAGE_SELECT: case FREE_CAMERA: case SWIMSUITS:
+    case EARN_ADDED: case ADDED_COSTUMES: case CHRISTIE: case STAGE_SELECT: case FREE_CAMERA: case SWIMSUITS:
     case START_FAVORITE: case CHECK_UPDATES:
         out.push_back({SchemaValue::makeBool(false), {}});
         out.push_back({SchemaValue::makeBool(true), {}});
@@ -3724,6 +3728,7 @@ int main(int argc, char **argv)
     launcher.defaults[TEXT_CHAT] = 0; // left
     launcher.defaults[SKIP_INTRO] = 0;
     launcher.defaults[UNLOCKS] = 0; // everything
+    launcher.defaults[EARN_ADDED] = 0;
     launcher.defaults[CPU_COSTUMES] = 0;
     launcher.defaults[ADDED_COSTUMES] = 1;
     launcher.defaults[CHRISTIE] = 1;
@@ -3764,6 +3769,7 @@ int main(int argc, char **argv)
     launcher.choice[SKIP_INTRO] = settings.skip_intro ? 1 : 0;
     launcher.choice[CHECK_UPDATES] = settings.check_updates ? 1 : 0;
     launcher.choice[UNLOCKS] = settings.unlock_all ? 0 : 1;
+    launcher.choice[EARN_ADDED] = settings.earn_added_costumes ? 1 : 0;
     launcher.choice[CPU_COSTUMES] = !settings.random_cpu_costumes ? 0 : settings.cpu_doa1_costumes ? 1 : 2;
     launcher.choice[ADDED_COSTUMES] = settings.added_costumes ? 1 : 0;
     launcher.choice[CHRISTIE] = settings.christie ? 1 : 0;
@@ -3974,6 +3980,7 @@ int main(int argc, char **argv)
         settings.skip_intro = launcher.choice[SKIP_INTRO] != 0;
         settings.check_updates = launcher.choice[CHECK_UPDATES] != 0;
         settings.unlock_all = launcher.choice[UNLOCKS] == 0;
+        settings.earn_added_costumes = launcher.choice[EARN_ADDED] != 0;
         settings.random_cpu_costumes = launcher.choice[CPU_COSTUMES] != 0;
         settings.cpu_doa1_costumes = launcher.choice[CPU_COSTUMES] != 2;
         settings.added_costumes = launcher.choice[ADDED_COSTUMES] != 0;
