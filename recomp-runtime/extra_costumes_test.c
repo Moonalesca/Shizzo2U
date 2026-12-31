@@ -1,4 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
+#include "costume_unlocks.h"
 #include "extra_costumes.h"
 #include "big_xpr.h"
 #include "christie.h"
@@ -39,6 +40,14 @@ uint8_t *recomp_fast_ram;
 static uint8_t ram[0xe00000];
 static uint32_t cursor = 0x2000u, unlocked = 20u, unlocked_side1 = 0u;
 static bool mods = true, zack_child_mod = false;
+static bool earn;
+static unsigned added_open = UINT32_MAX;
+bool recomp_costume_unlocks_earn(void) { return earn; }
+unsigned recomp_costume_unlocks_added_open(unsigned character, unsigned total)
+{
+    (void)character;
+    return added_open < total ? added_open : total;
+}
 static const char *test_paths[5];
 static uint8_t pad_held_override;
 static bool stub_left, stub_right, stub_online, stub_online_apply, stub_confirm, stub_close, stub_up_down;
@@ -1288,6 +1297,17 @@ int main(void)
     CHECK(recomp_extra_costume_resolve_stock(0u, 5u, 3u, &g_pos, &c_pos) == 1 && g_pos == 1u && c_pos == 1u);
     CHECK(recomp_extra_costume_resolve_stock(0u, 6u, 3u, &g_pos, &c_pos) == 1 && g_pos == 2u && c_pos == 1u);
     CHECK(recomp_extra_costume_resolve_legacy_stock(0u, 5u, 3u, &g_pos, &c_pos) && g_pos == 1u && c_pos == 1u);
+    CHECK(!recomp_extra_costume_resolve_legacy_stock(0u, 7u, 3u, &g_pos, &c_pos));
+    /* Earned, s07_0 waits for its outfit but stays in the full list. */
+    earn = true;
+    CHECK(call(0x11e410u, 0u, 0u, 0u) == 3u && ram[0x6e0ee8u] == 10u);
+    CHECK(!recomp_extra_costume_resolve_stem(0u, "s07_0", 3u, &g_pos, &c_pos));
+    CHECK(call(0x11e490u, 0u, 80u, 0x90u) == 3u && ram[0x90] == 0u);
+    recomp_extra_costumes_set_online(true); /* both machines need the same list */
+    CHECK(call(0x11e410u, 0u, 0u, 0u) == 4u);
+    recomp_extra_costumes_set_online(false);
+    earn = false;
+    CHECK(call(0x11e410u, 0u, 0u, 0u) == 4u);
     /* Merged variant (id 5) is visible and substituted on preset return in Earn mode. */
     ram[STATE + 0x12u] = 0u;
     ram[STATE + 0x13u] = 5u;
@@ -1870,6 +1890,40 @@ int main(void)
         CHECK(recomp_extra_costume_stock_id(5u, 20u, 0u, &sid) == 0);
         CHECK(recomp_extra_costume_stock_id(5u, 0u, 4u, &sid) == 0);
         CHECK(recomp_extra_costume_stock_id(1u, 0u, 0u, &sid) == -1);
+
+        /* Earned: two outfits at the start, each with its recolor (0+1, 2+3), then one more a clear. */
+        earn = true;
+        added_open = 0u;
+        const uint32_t earn_ids = WORD(0x6e0f28u + 5u * 4u), earn_widths = WORD(0x6e0fa0u + 5u * 4u);
+        CHECK(recomp_extra_costumes_added_lines(5u) == 2u && recomp_extra_costumes_added_lines(255u) == 0u);
+        CHECK(call(0x11e410u, 5u, 0u, 0u) == 2u); /* the same count: only the setting changed */
+        CHECK(ram[earn_widths] == 8u && ram[earn_widths + 1u] == 8u && ram[earn_ids + 8u] == 8u);
+        uint8_t earn_g = 0xffu, earn_c = 0xffu;
+        CHECK(recomp_extra_costume_resolve_stock(5u, 14u, 2u, &earn_g, &earn_c) == 1 && earn_g == 1u && earn_c == 6u);
+        CHECK(recomp_extra_costume_resolve_legacy_stock(5u, 3u, 2u, &earn_g, &earn_c) && earn_g == 1u && earn_c == 4u);
+        CHECK(!recomp_extra_costume_resolve_legacy_stock(5u, 4u, 2u, &earn_g, &earn_c));
+        CHECK(!recomp_extra_costume_position(5u, 80u, 2u, &earn_g, &earn_c));
+        added_open = 1u; /* the same stock count: only the added one changed */
+        CHECK(call(0x11e410u, 5u, 0u, 0u) == 3u);
+        CHECK(recomp_extra_costume_position(5u, 80u, 2u, &earn_g, &earn_c) && earn_g == 2u && earn_c == 0u);
+        CHECK(!recomp_extra_costume_position(5u, 87u, 2u, &earn_g, &earn_c));
+        unsigned clears = 0u;
+        for (unsigned next; (next = recomp_extra_costumes_next_stock(5u, unlocked)) != unlocked; ++clears) {
+            unlocked = next;
+            CHECK(call(0x11e410u, 5u, 0u, 0u) == 4u + clears);
+            bool seen[88] = { false }; /* every ID stays in the full list, once */
+            for (unsigned i = 0u; i < 88u; ++i) {
+                const uint8_t id = ram[earn_ids + i];
+                CHECK(id < 88u && !seen[id]);
+                if (id < 88u) seen[id] = true;
+            }
+        }
+        CHECK(clears == 12u && unlocked == 20u);
+        unlocked = 2u;
+        CHECK(recomp_extra_costumes_next_stock(1u, 2u) == (ram[0x6e0f08u + 1u] > 2u ? 3u : 2u)); /* no added costumes */
+        earn = false;
+        added_open = UINT32_MAX;
+        CHECK(call(0x11e410u, 5u, 0u, 0u) == 3u);
 
         /* Kasumi Story manual path (0xc6f28 / 0xc6f3f / 0xc6f50 / shared 0xc7010)
            and retail Default / Earn-unlock battle callers (Survival, Story, Time Attack):

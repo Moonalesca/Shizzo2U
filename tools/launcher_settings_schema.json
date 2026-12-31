@@ -293,6 +293,19 @@
       {"value": false, "label": "Earn"}
     ]
   },
+  "earnAddedCostumes": {
+    "page": "Gameplay",
+    "label": "Earn Added Costumes",
+    "description": "On, with Unlocks on Earn: each Story or Time Attack clear opens one costume, added ones too; offline only",
+    "type": "bool",
+    "default": false,
+    "platforms": ["windows", "macos", "linux"],
+    "doa1u": false,
+    "choices": [
+      {"value": false, "label": "Off"},
+      {"value": true, "label": "On"}
+    ]
+  },
   "randomCpuCostumes": {
     "page": "Gameplay",
     "label": "CPU Costumes",

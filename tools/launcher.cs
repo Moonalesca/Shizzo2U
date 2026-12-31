@@ -586,7 +586,7 @@ class LauncherForm : Form
     const int FooterY = H - 52, FooterH = 52, TaskBarH = 30, TaskBarY = FooterY - TaskBarH - 8;
     const int RowH = 32, RowGap = 2, GameRowH = 42, SectionH = 22, SectionGap = 8;
 
-    readonly Row gameRow, resolution, displayModeRow, msaa, smaa, sharpen, ao, lighting, screen, renderer, vrr, fps, surround, voiceSetting, voiceChat, textChat, intro, unlock, cpuCostumes, addedCostumes, christie, freeCamera, uiUpscale, mainMenu, swimsuits, startFavorite, dedication, stageSelect, textureDump, keyboardPort, chooseGame, updateRow, checkAtStart, advancedRow;
+    readonly Row gameRow, resolution, displayModeRow, msaa, smaa, sharpen, ao, lighting, screen, renderer, vrr, fps, surround, voiceSetting, voiceChat, textChat, intro, unlock, earnAdded, cpuCostumes, addedCostumes, christie, freeCamera, uiUpscale, mainMenu, swimsuits, startFavorite, dedication, stageSelect, textureDump, keyboardPort, chooseGame, updateRow, checkAtStart, advancedRow;
     readonly Page[] pages;
     // The menu cursor picks a page, the row cursor a visible row on it; focus is on that row, or on the nav rail when not inPage.
     int menu, row, scroll;
@@ -822,6 +822,7 @@ class LauncherForm : Form
             case "classicStageSelect":
             case "freeCamera":
             case "addedCostumes":
+            case "earnAddedCostumes":
             case "christie":
             case "swimsuits":
             case "swimsuit_start_favorite":
@@ -932,6 +933,7 @@ class LauncherForm : Form
         intro = Choice("Intro Movies", "Skip jumps straight to the title screen at boot", new[] { "Play", "Skip" }, Game.Bool(settings, "skipIntro", false), 0, false, "Experience");
         mainMenu = Choice("Main Menu", "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row", new[] { "Grouped", "Original" }, !Game.Bool(settings, "menuCategories", true), 0);
         unlock = Choice("Unlocks", "Earn offers only profile-earned items; Everything never overwrites your save", new[] { "Everything", "Earn" }, !Game.Bool(settings, "unlockAll", true), 0);
+        earnAdded = Choice("Earn Added Costumes", "On, with Unlocks on Earn: each Story or Time Attack clear opens one costume, added ones too; offline only", new[] { "Off", "On" }, Game.Bool(settings, "earnAddedCostumes", false), 0, true);
         cpuCostumes = new Row { Label = "CPU Costumes", Info = "Random dresses CPU opponents in any unlocked costume, and No DOA1 leaves out the DOA1 ones; offline only",
             Names = new[] { "Default", "Random", "No DOA1" }, Default = 0,
             Index = !Game.Bool(settings, "randomCpuCostumes", false) ? 0 : Game.Bool(settings, "cpuDoa1Costumes", true) ? 1 : 2 };
@@ -971,7 +973,7 @@ class LauncherForm : Form
                     new Row { Label = "Voice Editor", Info = "Pick each fighter's hit and KO clips and tune how often they play", Action = "voice-editor" },
                     voiceChat, textChat } },
             new Page { Name = "Gameplay", HasDefaults = true, Info = GameplayHint,
-                Rows = new[] { intro, mainMenu, unlock, cpuCostumes, addedCostumes, christie, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort,
+                Rows = new[] { intro, mainMenu, unlock, earnAdded, cpuCostumes, addedCostumes, christie, dedication, stageSelect, freeCamera, swimsuits, startFavorite, textureDump, keyboardPort,
                     new Row { Label = "Key Bindings", Info = "View and change the keyboard keys bound to each controller button", Action = "key-bindings" } } },
             new Page { Name = "Jukebox", Info = JukeboxStatus(), Rows = new[] {
                 new Row { Label = "Music Folder", Section = "Custom Music", Info = "Open the user_music folder for your own MP3, WAV and FLAC songs; they appear in the Jukebox as USER", Action = "music" },
@@ -988,7 +990,7 @@ class LauncherForm : Form
             { "uiUpscale", uiUpscale }, { "vulkan", renderer }, { "vrr", vrr }, { "surround", surround },
             { "hitVoiceVolume", voiceSetting }, { "voiceChat", voiceChat }, { "textChat", textChat },
             { "skipIntro", intro }, { "menuCategories", mainMenu }, { "unlockAll", unlock },
-            { "randomCpuCostumes", cpuCostumes }, { "addedCostumes", addedCostumes }, { "christie", christie }, { "dedicationCard", dedication }, { "classicStageSelect", stageSelect },
+            { "earnAddedCostumes", earnAdded }, { "randomCpuCostumes", cpuCostumes }, { "addedCostumes", addedCostumes }, { "christie", christie }, { "dedicationCard", dedication }, { "classicStageSelect", stageSelect },
             { "freeCamera", freeCamera }, { "swimsuits", swimsuits }, { "swimsuit_start_favorite", startFavorite },
             { "textureDump", textureDump }, { "keyboardPort", keyboardPort }, { "checkUpdates", checkAtStart } })
             ApplySchema(schema, pair.Key, pair.Value, settings);
@@ -1072,7 +1074,7 @@ class LauncherForm : Form
     bool IsRowVisibleForTitle(Row r)
     {
         if (!Doa1uSelected || r == null) return true;
-        if (r == voiceSetting || r == intro || r == mainMenu || r == unlock || r == cpuCostumes || r == addedCostumes || r == christie
+        if (r == voiceSetting || r == intro || r == mainMenu || r == unlock || r == earnAdded || r == cpuCostumes || r == addedCostumes || r == christie
             || r == dedication || r == stageSelect || r == freeCamera || r == swimsuits || r == startFavorite
             || r == textureDump || r == importRow)
             return false;
@@ -1283,6 +1285,7 @@ class LauncherForm : Form
         merged["surround"] = surround.Index == 1;
         merged["unlockAll"] = unlock.Index == 0;
         merged["freeCamera"] = freeCamera.Index == 1;
+        merged["earnAddedCostumes"] = earnAdded.Index == 1;
         // Keep newer in-game CPU costume settings unless this launcher row was edited or missing on disk.
         if (cpuCostumesEdited || cpuCostumes.Index != savedCpuCostumesIndex ||
             !merged.ContainsKey("randomCpuCostumes") || !merged.ContainsKey("cpuDoa1Costumes"))
