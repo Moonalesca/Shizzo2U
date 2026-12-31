@@ -1138,6 +1138,8 @@ static void push_suit_tris_clear_of_skin(RecompCostumePart *p, const RecompD3dVe
     free(wpos); free(wnrm); free(push); free(push_mag);
 }
 
+static bool is_head_bone(uint32_t bone) { return bone == 1u || bone == 17u || bone == 21u; }
+
 /* Warps one suit part from suit_src rest pose into body_src rest pose and
    re-binds its bone offsets to body_src's exact skeleton translations. */
 static void warp_suit_part(RecompCostumePart *p, const RbfWarp *warp,
@@ -1152,7 +1154,7 @@ static void warp_suit_part(RecompCostumePart *p, const RbfWarp *warp,
     /* Head-attached accessories (e.g. cosplay ears/headbands on bone 1) sit
        above the torso landmark region; keep their rigid head-local shape on
        the target head bone rather than extrapolating the torso RBF. */
-    if (p->world_count == 1u && (ref_bone == 1u || ref_bone == 17u || ref_bone == 21u)) {
+    if (p->world_count == 1u && is_head_bone(ref_bone)) {
         if (!is_identity_mat(p->offsets[0])) {
             for (uint32_t v = 0; v < p->vertex_count; ++v) {
                 float posA[3], nrmA[3], localB[3];
@@ -1299,7 +1301,7 @@ static void warp_chain_shape(RecompSuitChainShape *sh, const RbfWarp *warp,
     const float rest_src[RECOMP_COSTUME_DOAX_BONES][3],
     const float rest_dst[RECOMP_COSTUME_DOAX_BONES][3])
 {
-    if (warp->identity || sh->bone == 1u || sh->bone == 17u || sh->bone == 21u) return;
+    if (is_head_bone(sh->bone)) return;
     warp_bone_point(warp, sh->bone, rest_src, rest_dst, sh->root, sh->root, NULL);
     for (uint32_t i = 0; i < sh->collider_count; ++i) warp_collider(&sh->collider[i], warp, rest_src, rest_dst);
 }
@@ -1308,7 +1310,7 @@ static void warp_skirt_shape(RecompSuitSkirtShape *sh, const RbfWarp *warp,
     const float rest_src[RECOMP_COSTUME_DOAX_BONES][3],
     const float rest_dst[RECOMP_COSTUME_DOAX_BONES][3])
 {
-    if (warp->identity || sh->bone == 1u || sh->bone == 17u || sh->bone == 21u) return;
+    if (is_head_bone(sh->bone)) return;
     float orig_perim = 0.0f, new_perim = 0.0f;
     float old_roots[RECOMP_SUIT_SKIRT_MAX][3];
     for (uint32_t c = 0; c < sh->cols && c < RECOMP_SUIT_SKIRT_MAX; ++c) {
@@ -1352,16 +1354,18 @@ static void warp_cloth(McLayer *l, const RbfWarp *warp,
     const float rest_src[RECOMP_COSTUME_DOAX_BONES][3],
     const float rest_dst[RECOMP_COSTUME_DOAX_BONES][3])
 {
-    if (warp->identity) return;
+    if (is_head_bone(l->target_bone)) return;
     for (uint32_t i = 0; i < l->node_count; ++i)
         warp_bone_point(warp, l->target_bone, rest_src, rest_dst, l->nodes[i].rest, l->nodes[i].rest, NULL);
     for (uint32_t i = 0; i < l->pin_count; ++i)
         warp_bone_point(warp, l->pins[i].bone, rest_src, rest_dst, l->pins[i].local, l->pins[i].local, NULL);
-    for (uint32_t i = 0; i < l->edge_count; ++i)
-        l->edges[i].rest_len = sqrtf(dist2_3(l->nodes[l->edges[i].a].rest, l->nodes[l->edges[i].b].rest));
-    for (uint32_t i = 0; i < l->thread_link_count; ++i)
-        l->thread_links[i].rest_len = sqrtf(dist2_3(l->nodes[l->thread_links[i].parent].rest,
-            l->nodes[l->thread_links[i].child].rest));
+    if (!warp->identity) {
+        for (uint32_t i = 0; i < l->edge_count; ++i)
+            l->edges[i].rest_len = sqrtf(dist2_3(l->nodes[l->edges[i].a].rest, l->nodes[l->edges[i].b].rest));
+        for (uint32_t i = 0; i < l->thread_link_count; ++i)
+            l->thread_links[i].rest_len = sqrtf(dist2_3(l->nodes[l->thread_links[i].parent].rest,
+                l->nodes[l->thread_links[i].child].rest));
+    }
     for (uint32_t i = 0; i < l->collider_count; ++i) {
         McCollider *k = &l->colliders[i];
         float p0[3], J[3][3], scale[3], tip[3];

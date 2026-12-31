@@ -141,6 +141,8 @@ class PhysicsTests(unittest.TestCase):
         (kind, bone, start, axis, _, radius), = costume_doa4_cloth._parse_mcl_colliders(model, bytes(data), 8)
         self.assertEqual((kind, bone), (1, 6))
         np.testing.assert_allclose((*start, *axis, radius), (0, 0.1, 0, -0.1, 0.05, 0, 0.08), atol=1e-6)
+        model.skeleton = bytes(0x180)  # Christie's DOA4 costumes
+        self.assertEqual(costume_doa4_cloth._parse_mcl_colliders(model, bytes(data), 8), [])
 
     def test_cloth_writes_name_the_parts_kept(self):
         cloth = b"MULTI_CLOTH".ljust(24, b"\0") + struct.pack(">3I", 1, 36, 0) + struct.pack(">I", 40) + b"layer"

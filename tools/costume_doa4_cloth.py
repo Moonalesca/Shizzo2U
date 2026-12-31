@@ -397,7 +397,7 @@ def _parse_mcl_colliders(model, buf, base):
         t, bone, nxt, sz = x360.u32s(buf, q, 4)
         fl = x360.u32s(buf, q + 16, 4)
         # fl[1] == 1 is a broad-phase bounding volume, not a push-out collider.
-        if t == 9 and fl[1] == 0 and hasattr(model, "skeleton"):
+        if t == 9 and fl[1] == 0 and isinstance(getattr(model, "skeleton", None), dict):  # Christie's is bytes
             # A capsule from this bone to a point on another. shortcut: both ends ride on this
             # bone, which fits a thigh and its hip, until a layer joins bones farther apart.
             p0 = np.array(struct.unpack_from(">3f", buf, q + 0x30))

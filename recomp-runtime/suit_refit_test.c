@@ -513,6 +513,56 @@ int main(void)
         CHECK(memcmp(p->vertices, girlA->parts[2].vertices, (size_t)p->vertex_count * p->stride) == 0);
     }
 
+    /* 3b. The same torso with a thigh bone 4 cm further out: what hangs on that bone keeps its
+       place on the body, as the mesh does. */
+    {
+        recomp_suit_refit_clear_cache();
+        RecompCostumeAsset *thighA = make_girl_asset(rxA, rzA, y0A, y1A, b0A, b23A, nA, 0.07f, true);
+        RecompCostumeAsset *thighC = make_girl_asset(rxA, rzA, y0A, y1A, b0A, b23A, nA, 0.07f, false);
+        RecompCostumeAsset *thighs[2] = {thighA, thighC};
+        for (unsigned g = 0; g < 2u; ++g) {
+            thighs[g]->hierarchy_bone[3] = 6u; thighs[g]->hierarchy_parent[3] = 2u;
+            thighs[g]->hierarchy_offset[3][0] = g ? 0.24f : 0.20f;
+            thighs[g]->hierarchy_count = 4u;
+        }
+        thighA->parts = realloc(thighA->parts, 5u * sizeof *thighA->parts);
+        thighA->parts[4] = make_rigid_part(0.05f, 0.05f, -0.1f, 0.0f, 6u, 2, 0x12u, 0.0f, NULL);
+        thighA->parts[4].file_index = 4u;
+        thighA->part_count = 5u;
+        thighA->chains[0].shape.bone = thighA->skirts[0].shape.bone = 6u;
+        OutBuf cloth = serialize_cloth(thighA, 2u);
+        thighA->cloth = calloc(1, sizeof *thighA->cloth);
+        CHECK(mc_load(thighA->cloth, cloth.p, cloth.n));
+        free(cloth.p);
+        McLayer *from = &thighA->cloth->layers[0];
+        from->target_bone = from->pins[0].bone = 6u;
+
+        RecompCostumeAsset *moved = calloc(1, sizeof *moved);
+        CHECK(recomp_suit_refit_compose(thighC, thighA, 0u, moved));
+        const McLayer *to = &moved->cloth->layers[0];
+        bool saw_thigh = false;
+        for (uint32_t i = 0; i < moved->part_count; ++i) {
+            if (moved->parts[i].bones[0] != 6u) continue;
+            saw_thigh = true;
+            CHECK(fabsf(((const Vtx1 *)moved->parts[i].vertices)[0].x -
+                ((const Vtx1 *)thighA->parts[4].vertices)[0].x + 0.04f) < 1e-5f);
+        }
+        CHECK(saw_thigh);
+        CHECK(fabsf(moved->chains[0].shape.root[0] - thighA->chains[0].shape.root[0] + 0.04f) < 1e-5f);
+        CHECK(fabsf(moved->skirts[0].shape.root[1][0] - thighA->skirts[0].shape.root[1][0] + 0.04f) < 1e-5f);
+        CHECK(fabsf(moved->skirts[0].shape.length[1] - thighA->skirts[0].shape.length[1]) < 1e-5f);
+        CHECK(fabsf(moved->chains[0].shape.collider[0].p[1]) < 1e-5f); /* on a bone that did not move */
+        for (uint32_t i = 0; i < 2u; ++i) {
+            CHECK(fabsf(to->nodes[i].rest[0] - from->nodes[i].rest[0] + 0.04f) < 1e-5f);
+            CHECK(fabsf(to->nodes[i].rest[1] - from->nodes[i].rest[1]) < 1e-5f);
+        }
+        CHECK(fabsf(to->pins[0].local[0] - from->pins[0].local[0] + 0.04f) < 1e-5f);
+        CHECK(to->edges[0].rest_len == from->edges[0].rest_len);
+        recomp_costume_asset_free(moved);
+        recomp_costume_asset_free(thighA);
+        recomp_costume_asset_free(thighC);
+    }
+
     /* 4. Partially matched shared region must NOT trigger the identity shortcut:
        leave half of back skin matching identically while shifting the other half
        outward with perturbed UVs so zone_matches > 0 yet zone_matches != na. */
@@ -653,7 +703,11 @@ int main(void)
                 CHECK(l->writes[0].obj == l->writes[1].obj && (worn->flags & 0x13u) == 0x12u);
                 for (uint32_t i = 0; i < 2u; ++i)
                     for (unsigned c = 0; c < 3u; ++c) CHECK(fabsf(l->nodes[i].rest[c] - (&v[i].x)[c]) < 0.003f);
-                CHECK(l->edges[0].rest_len < hypotf(0.13f, 0.11f) && l->edges[0].rest_len > 0.0f);
+                const float *r0 = l->nodes[0].rest, *r1 = l->nodes[1].rest;
+                const Vtx2 *was = (const Vtx2 *)girlA->parts[2].vertices;
+                CHECK(fabsf(l->edges[0].rest_len - hypotf(hypotf(r1[0] - r0[0], r1[1] - r0[1]), r1[2] - r0[2])) < 1e-5f);
+                CHECK(l->edges[0].rest_len <
+                    0.95f * hypotf(hypotf(was[1].x - was[0].x, was[1].y - was[0].y), was[1].z - was[0].z));
                 RecompCostumeFighterPose worn_pose;
                 memset(&worn_pose, 0, sizeof worn_pose);
                 recomp_costume_pose_fighter(&worn_pose, loaded, bones, 1u, false, false, relaxed, relaxed, NULL);
@@ -662,7 +716,7 @@ int main(void)
                 const float *q = worn->skinned;
                 const float apart = sqrtf((q[8] - q[0]) * (q[8] - q[0]) + (q[9] - q[1]) * (q[9] - q[1]) +
                     (q[10] - q[2]) * (q[10] - q[2]));
-                CHECK(fabsf(q[0] - l->nodes[0].rest[0]) < 1e-3f && fabsf(q[2] - l->nodes[0].rest[2]) < 1e-3f);
+                for (unsigned c = 0; c < 3u; ++c) CHECK(fabsf(q[c] - r0[c] - worn_pose.bank[0][12u + c]) < 1e-3f);
                 CHECK(q[1] - q[9] > 0.95f * apart); /* beside it at rest */
                 CHECK(fabsf(apart - l->edges[0].rest_len) < 0.2f * l->edges[0].rest_len);
                 recomp_costume_pose_free(&worn_pose);
