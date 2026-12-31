@@ -863,7 +863,11 @@ bool recomp_suit_recipe_build(const uint8_t *recipe, size_t recipe_size, RecompS
     if (!recipe || !d || !image || !image_size || recipe_size < 12 || memcmp(recipe, "DXR1", 4) != 0) return false;
     Cursor c = {recipe, recipe_size, 4, true};
     Out o = {NULL, 0, 0, true};
-    if (u32(&c) != 1u) return false;
+    /* Version 2 is an accessory (tools/doaxbv_accessories.py): its pieces only
+       follow their bones, but heels bring ankles that bend as a suit's do. */
+    const uint32_t recipe_version = u32(&c);
+    const bool accessory = recipe_version == 2u;
+    if (recipe_version != 1u && !accessory) return false;
     const uint32_t head_len = u32(&c);
     if (!c.ok || c.at + head_len > c.n) return false;
     put(&o, c.p + c.at, head_len); c.at += head_len;
@@ -903,7 +907,7 @@ bool recomp_suit_recipe_build(const uint8_t *recipe, size_t recipe_size, RecompS
         Rows r = {0};
         if (!c.ok || !provenance(&c, d, &r, 0u, (h[5] & 4u) != 0u)) { free(r.data); c.ok = false; break; }
         /* A cloth piece straight from a file record: a skirt record may move it. */
-        if ((h[5] & 16u) && g_record.valid && !g_mirrored && skirt_src) {
+        if (!accessory && (h[5] & 16u) && g_record.valid && !g_mirrored && skirt_src) {
             SkirtSource *s = &skirt_src[skirt_src_count];
             s->part = pi; s->arc = g_record.arc; s->entry = g_record.entry; s->vbo = g_record.vbo;
             s->stride = g_record.stride; s->nv = g_record.nv; s->own_count = g_own_count;
@@ -937,14 +941,14 @@ bool recomp_suit_recipe_build(const uint8_t *recipe, size_t recipe_size, RecompS
             const float one = 1.0f;
             for (uint32_t i = 0; i < r.n; ++i) memcpy(vtx + (size_t)i * h[0] + 12, &one, 4);
         }
-        if (!bent && h[6] == 1u && (first_bone == 5u || first_bone == 11u) && part_hand(d, first_bone, r.n, &hands[hand_count]))
+        if (!accessory && !bent && h[6] == 1u && (first_bone == 5u || first_bone == 11u) && part_hand(d, first_bone, r.n, &hands[hand_count]))
             hands[hand_count++].part = pi;
         /* The cord behind the ankle: foot pieces, the ankle joint and shin
            pieces (single bind, or the ankle joint). */
         {
             const unsigned s_ = first_bone == 3u || first_bone == 7u ? 0u : first_bone == 9u || first_bone == 13u ? 1u : 2u;
             const uint32_t foot = s_ == 0u ? 3u : 9u;
-            const bool candidate = s_ < 2u && lf.normal >= 0 && (h[6] == 1u || (bent && first_bone == foot));
+            const bool candidate = !accessory && s_ < 2u && lf.normal >= 0 && (h[6] == 1u || (bent && first_bone == foot));
             if (candidate && !side[s_].fitted && load_body(d))
                 side[s_].fitted = recomp_suit_leg_rest(g_body.geometry, g_body.geometry_size, g_body.joints, g_body.joints_size,
                     foot, side[s_].rest);

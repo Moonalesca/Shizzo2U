@@ -460,6 +460,18 @@ def _is_hat(points):
     return bool(x.min() < -0.06 and x.max() > 0.06 and ((abs(x) < 0.03) & (abs(z) < 0.05) & (y > 0.22)).any())
 
 
+def fit_head(code, placed, meshes):
+    """Moves 4x4 placements on DOAX's head bone to DOA2U's, and enlarges hats; meshes: their positions."""
+    up, forward = FACES[code]
+    for matrix in placed:
+        matrix[3, 1:3] += up / 100, forward / 100
+    points = [mesh @ matrix[:3, :3] + matrix[3, :3] for matrix, parts in zip(placed, meshes) for mesh in parts]
+    if _is_hat(np.concatenate(points)):
+        for matrix in placed:
+            matrix[:3, :3] *= HAT_SCALE
+            matrix[3, :3] = SKULL + (matrix[3, :3] - SKULL) * HAT_SCALE
+
+
 def accessory(xpr_bytes, cat, kind, feet):
     """{girl: a DXC1 image as chunks} of an accessory, its head pieces placed on DOA2U's head bone.
 
@@ -483,17 +495,9 @@ def accessory(xpr_bytes, cat, kind, feet):
         model, meshes = models[objects]
         if not model.parts:
             raise ValueError("DOAX2 accessory has no meshes")
-        up, forward = FACES[code]
         placed = [matrix.copy() for _obj, _bone, matrix in entries]
         if kind in ("hea", "fac"):
-            for matrix in placed:
-                matrix[3, 1:3] += up / 100, forward / 100
-            points = [_part_points(part) @ matrix[:3, :3] + matrix[3, :3]
-                      for matrix, parts in zip(placed, meshes) for part in parts]
-            if _is_hat(np.concatenate(points)):
-                for matrix in placed:
-                    matrix[:3, :3] *= HAT_SCALE
-                    matrix[3, :3] = SKULL + (matrix[3, :3] - SKULL) * HAT_SCALE
+            fit_head(code, placed, [[_part_points(part) for part in parts] for parts in meshes])
         textures, foot_parts = model.textures, []
         if kind == "ank":
             soles = [(_part_points(part) @ matrix[:3, :3] + matrix[3, :3])[:, 1].min()

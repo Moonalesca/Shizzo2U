@@ -28,7 +28,7 @@
      blend [4][part][parts][revision u32][joint blending u32 of each costume in the list]
      suits [5][the DOAXBV swimsuit i16 each girl of the sender's wears, 0 or less for none]
      setup [6]: live_match_setup.h's
-     worn  [7][the DOAX2 accessory i16 of each kind each girl of the sender's wears, 0 for none]
+     worn  [7][the accessory i16 of each kind each girl of the sender's wears, 0 for none]
    A spectator asks for blend, with BLENDS_ASK on the part, since a stand-in
    for an outfit both fighters have moves as theirs. A unit is 18 bytes. The
    sender's revision tells the other player that its copy of the sender's list

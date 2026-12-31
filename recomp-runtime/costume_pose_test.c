@@ -579,6 +579,20 @@ static int test_accessory_follows_its_bone(void)
     recomp_costume_pose_accessory(&asset, bank);
     const float want[8] = {0.8f, 2.1f, 3.0f, 0.0f, 1.0f, 0.0f, 0.25f, 0.5f};
     for (unsigned i = 0u; i < 8u; ++i) CHECK(approx_eq(skinned[i], want[i]));
+
+    /* A heeled foot's ankle: this vertex is the parent bone's, 0.3 up it. */
+    float stream[8] = {0.0f, 0.3f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f}, bent[8] = {0};
+    uint32_t words[] = {16u, 0u, RECOMP_SUIT_JOINT_END, RECOMP_SUIT_JOINT_END, 0u};
+    RecompSuitJoint joint = {.bone_a = 10u, .bone_b = 13u, .stream_count = 1u, .stream = stream,
+        .word_count = 5u, .words = words};
+    part.vertices = (uint8_t *)bent;
+    part.offsets[0][13] = 0.0f;
+    part.joint = &joint;
+    for (unsigned i = 0u; i < 4u; ++i) bank[13][i * 5u] = 1.0f;
+    bank[13][13] = 5.0f;
+    recomp_costume_pose_accessory(&asset, bank);
+    CHECK(approx_eq(skinned[0], 0.0f) && approx_eq(skinned[1], 5.3f) && approx_eq(skinned[2], 0.0f));
+    CHECK(approx_eq(skinned[4], 1.0f));
     return 0;
 }
 

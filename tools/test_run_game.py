@@ -796,8 +796,9 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     self.assertEqual(swimsuit_env(), {})
                     unpack.assert_not_called()
                 with patch("run_game.ROOT", root), patch("run_game.doaxbv_disc", return_value=Path("xbv.iso")), \
-                        patch("run_game.suit_pack", return_value=Path("pack")):
-                    expected = {"RECOMP_DOAXBV_DISC": "xbv.iso", "RECOMP_COSTUME_PACK": "pack"}
+                        patch("run_game.suit_pack", side_effect=lambda name="pack": Path(name)):
+                    expected = {"RECOMP_DOAXBV_DISC": "xbv.iso", "RECOMP_COSTUME_PACK": "pack",
+                                "RECOMP_DOAXBV_ACCESSORIES": "doaxbv-accessories.pack"}
                     self.assertEqual(swimsuit_env(), expected)
                     (root / "private/launcher.json").write_text(json.dumps({"swimsuit_start_favorite": True}))
                     self.assertEqual(swimsuit_env(), {**expected, "RECOMP_COSTUME_START_FAVORITE": "1"})
@@ -816,9 +817,9 @@ $type.GetMethod('RedactPrivate').Invoke($null, @($line))
                     accessories.unlink()
                 os.environ["RECOMP_COSTUME_PACK"] = "custom.pack"
                 with patch("run_game.ROOT", root), patch("run_game.doaxbv_disc", return_value=Path("xbv.iso")), \
-                        patch("run_game.suit_pack") as unpack:
-                    self.assertEqual(swimsuit_env()["RECOMP_COSTUME_PACK"], "custom.pack")
-                    unpack.assert_not_called()
+                        patch("run_game.suit_pack", return_value=None) as unpack:
+                    self.assertEqual(swimsuit_env(), {"RECOMP_DOAXBV_DISC": "xbv.iso", "RECOMP_COSTUME_PACK": "custom.pack"})
+                    unpack.assert_called_once_with("doaxbv-accessories.pack")
 
     def test_swimsuits_are_on_unless_the_launcher_turned_them_off(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -192,15 +192,14 @@ def doaxbv_disc():
     return None
 
 
-def suit_pack():
-    """The suit recipes ship as recipes/doaxbv-suits.pack.gz (a copy in
+def suit_pack(name="doaxbv-suits.pack"):
+    """The recipes ship as recipes/<name>.gz (a copy in
     private/ is used only when that is missing); the runtime reads them
     unpacked, so unpack once into private/. The unpacked copy takes the archive's
     time, so an update always replaces it, even one packaged before it was unpacked."""
-    pack = ROOT / "private" / "doaxbv-suits.pack"
-    packed = next((p for p in (ROOT / "recipes" / "doaxbv-suits.pack.gz",
-                               ROOT / "private" / "doaxbv-suits.pack.gz") if p.is_file()),
-                  ROOT / "recipes" / "doaxbv-suits.pack.gz")
+    pack = ROOT / "private" / name
+    packed = next((p for p in (ROOT / "recipes" / f"{name}.gz", ROOT / "private" / f"{name}.gz") if p.is_file()),
+                  ROOT / "recipes" / f"{name}.gz")
     # Read before unpacking, so an archive replaced meanwhile is unpacked next time.
     stamp = packed.stat().st_mtime if packed.is_file() else None
     # Copying a time can round it off slightly.
@@ -223,8 +222,8 @@ def suit_pack():
 
 def swimsuit_env():
     """Variables for the swimsuit switch: every DOA2U woman can wear her DOAXBV
-    swimsuits, built from the player's own DOAXBV disc, and the DOAX2 ones and
-    accessories tools/import_doax2_swimsuits.py converted."""
+    swimsuits and accessories, built from the player's own DOAXBV disc, and the
+    DOAX2 ones tools/import_doax2_swimsuits.py converted."""
     env = {}
     disc = doaxbv_disc()
     if disc is not None:
@@ -232,6 +231,9 @@ def swimsuit_env():
         pack = Path(named_pack) if named_pack else suit_pack()
         if pack is not None:
             env = {"RECOMP_DOAXBV_DISC": str(disc), "RECOMP_COSTUME_PACK": str(pack)}
+            accessories = suit_pack("doaxbv-accessories.pack")
+            if accessories is not None:
+                env["RECOMP_DOAXBV_ACCESSORIES"] = str(accessories)
     doax2 = ROOT / "private" / "doax2-suits.pack"
     if doax2.is_file():
         env["RECOMP_DOAX2_PACK"] = str(doax2)
@@ -281,7 +283,7 @@ def settings_env(env, cli, saved, swimsuits=None):
     use_swimsuits = swimsuits if swimsuits is not None else (saved and swimsuits_enabled())
     if swimsuits is False or (saved and not use_swimsuits):
         for key in ("RECOMP_DOAXBV_DISC", "RECOMP_COSTUME_PACK", "RECOMP_DOAX2_PACK", "RECOMP_DOAX2_ACCESSORIES",
-                    "RECOMP_COSTUME_START_FAVORITE"):
+                    "RECOMP_DOAXBV_ACCESSORIES", "RECOMP_COSTUME_START_FAVORITE"):
             env.pop(key, None)
     elif use_swimsuits:
         env.pop("RECOMP_COSTUME_START_FAVORITE", None)

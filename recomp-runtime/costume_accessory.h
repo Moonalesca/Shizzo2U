@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
-/* DOAX2 headwear, glasses, wristwear and footwear: the catalog, what each girl
+/* DOAX2 and DOAXBV headwear, glasses, wristwear and footwear: the catalog, what each girl
    of each team wears, and the built meshes. No DOA2U guest RAM or UI. */
 #ifndef DOA2U_RECOMP_COSTUME_ACCESSORY_H
 #define DOA2U_RECOMP_COSTUME_ACCESSORY_H
@@ -11,7 +11,8 @@
 #include <stdint.h>
 
 /* An accessory's ID names it to other players online: its kind, then its
-   place on the disc (tools/import_doax2_swimsuits.py). */
+   place on the disc (tools/import_doax2_swimsuits.py), or from 250 on its
+   place among DOAXBV's of the kind (tools/doaxbv_accessories.py). */
 enum {
     RECOMP_ACCESSORY_HEAD,
     RECOMP_ACCESSORY_FACE,
@@ -26,9 +27,10 @@ enum {
 extern "C" {
 #endif
 
-/* Opens the player's pack, for this module or a thread that needs its own
-   handle; NULL without one. */
-RecompSuitPack *recomp_accessory_open_pack(void);
+/* Opens the player's DOAX2 pack and, with a DOAXBV disc to build them from,
+   DOAXBV's recipes, for this module or a thread that needs its own handle;
+   NULL without either. */
+RecompSuitPack *recomp_accessory_open_pack(const RecompSuitDisc *disc);
 bool recomp_accessory_enabled(void);
 /* Accessory `index` of the catalog, NULL past its end. */
 const char *recomp_accessory_item(unsigned index, int *girl, int *kind, int16_t *id);

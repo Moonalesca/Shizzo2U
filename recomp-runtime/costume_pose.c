@@ -1567,6 +1567,8 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
 void recomp_costume_pose_accessory(RecompCostumeAsset *a, const float bank[RECOMP_COSTUME_DOAX_BONES][16])
 {
     static const float open_hand[2] = {0.0f, 0.0f};
-    for (uint32_t i = 0; i < a->part_count; ++i)
+    for (uint32_t i = 0; i < a->part_count; ++i) {
+        if (a->parts[i].joint) bend_joint(&a->parts[i], bank);
         skin_part(a, &a->parts[i], bank, NULL, NULL, open_hand, NULL, NULL);
+    }
 }

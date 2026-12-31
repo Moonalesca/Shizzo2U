@@ -277,6 +277,16 @@ int main(void)
     build_and_check(dir, &r);
     check_rejected(dir);
     check_two_threads(dir, &r);
+    const unsigned accessory = 2, later = 3; /* an accessory's recipe builds alike; an unknown version does not */
+    memcpy(r.p + 4, &accessory, 4);
+    build_and_check(dir, &r);
+    memcpy(r.p + 4, &later, 4);
+    RecompSuitDisc *disc = recomp_suit_disc_open(dir);
+    unsigned char *none_built = NULL; size_t none_size = 0;
+    CHECK(!recomp_suit_recipe_build(r.p, r.n, disc, &none_built, &none_size));
+    recomp_suit_disc_close(disc);
+    const unsigned suit_version = 1;
+    memcpy(r.p + 4, &suit_version, 4);
     check_soft_capture_residual(dir);
 
     /* The same archives in a minimal XDVDFS image: root directory at sector 33. */

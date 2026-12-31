@@ -98,7 +98,7 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
     const float hand_fist[2], const float hand_flat[2],
     const RecompCostumeHandMorph hand_morph[2]);
 
-/* Poses an accessory's rigid parts on bank's bones. */
+/* Poses an accessory's rigid parts, and the ankles heels bring, on bank's bones. */
 void recomp_costume_pose_accessory(RecompCostumeAsset *a, const float bank[RECOMP_COSTUME_DOAX_BONES][16]);
 
 #ifdef __cplusplus
