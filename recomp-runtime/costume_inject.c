@@ -129,7 +129,7 @@ enum { FALLING = RECOMP_ACCESSORY_FACE + 1 };
 static struct {
     uint32_t present;
     float head[3];
-    uint16_t recent;
+    uint16_t spent[FALLING]; /* recent damage a refill made good, which must not take it off again */
     int16_t life[FALLING]; /* as the hit that took it off left it */
     const RecompCostumeAsset *asset[FALLING];
     RecompAccessoryFall item[FALLING];
@@ -933,15 +933,21 @@ static void move_falls(void)
         const uint16_t move = *recomp_memory_u16(ADDR_MATCH_SIDE_MOVE + side * MATCH_SIDE_STRIDE);
         knocked = round >= 2u && (motion == MOTION_THROWN || (motion == MOTION_HIT && move >= MOVE_KNOCKED));
     }
-    /* Only a new hit: Sparring may refill her life while she still falls from the last. */
-    knocked &= recent > falls[trailing.slot].recent;
-    falls[trailing.slot].recent = recent;
     for (unsigned k = 0u; k < FALLING; ++k) {
         RecompAccessoryFall *f = &falls[trailing.slot].item[k];
         RecompCostumeAsset *a = trailing.assets[k];
         if (!a) continue;
-        if (round < 2u || life > falls[trailing.slot].life[k]) f->off = false;
-        if (!f->off && knocked && recent >= holds[k]) {
+        uint16_t *spent = &falls[trailing.slot].spent[k];
+        if (f->off && life > falls[trailing.slot].life[k]) {
+            f->off = false;
+            *spent = recent;
+        }
+        if (round < 2u) {
+            f->off = false;
+            *spent = 0u;
+        }
+        if (recent < *spent) *spent = recent;
+        if (!f->off && knocked && recent >= holds[k] && recent > *spent) {
             float speed[3];
             for (unsigned c = 0u; c < 3u; ++c) speed[c] = since == 1 ? head[12u + c] - falls[trailing.slot].head[c] : 0.0f;
             const float floor = stage_ground(head[12], head[14]);
