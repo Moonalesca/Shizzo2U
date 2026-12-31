@@ -44,6 +44,14 @@ enum {
     ADDR_MATCH_SIDE_HUMAN = 0x0087ae30u,
     ADDR_MATCH_SIDE_VISIBLE = 0x0087ae50u,
     ADDR_MATCH_SIDE_BANK = 0x0087ae51u,
+    ADDR_MATCH_SIDE_LIFE = 0x0087ae54u,
+    ADDR_MATCH_SIDE_RECENT = 0x0087ae5cu,
+    ADDR_MATCH_SIDE_MOVE = 0x0087ae62u,
+    ADDR_MATCH_SIDE_MOTION = 0x0087ae67u,
+    ADDR_STAGE_GROUND = 0x00e0d690u,
+    ADDR_STAGE_SPECIAL = 0x00e0d64cu,
+    ADDR_BATTLE_STATE = 0x008a3968u,
+    ADDR_TASKS_SUSPENDED = 0x008783c9u,
     MATCH_SIDE_STRIDE = 0x94u,
     SLOT0_XPR_ADDR = 0x00400000u,
     SLOT_XPR_SPACING = 0x00200000u,
@@ -213,7 +221,7 @@ void recomp_costume_pose_fighter(RecompCostumeFighterPose *pose, RecompCostumeAs
 /* What the fighter of each menu bank wears. */
 static RecompCostumeAsset *stub_accessories[4][RECOMP_ACCESSORY_KINDS];
 static unsigned accessory_asks;
-static struct { unsigned calls; float head_tx, wrist_tx; } accessory_pose;
+static struct { unsigned calls; float head_tx, head_ty, wrist_tx; } accessory_pose;
 void (*recomp_d3d8_intercept_flush_hook)(void);
 bool recomp_accessory_enabled(void) { return true; }
 RecompCostumeAsset *recomp_accessory_asset(unsigned bank, int girl, int kind)
@@ -227,6 +235,7 @@ void recomp_costume_pose_accessory(RecompCostumeAsset *a, const float bank[RECOM
     (void)a;
     ++accessory_pose.calls;
     accessory_pose.head_tx = bank[1][12];
+    accessory_pose.head_ty = bank[1][13];
     accessory_pose.wrist_tx = bank[4][12];
 }
 
@@ -1592,6 +1601,116 @@ static int test_accessories_follow_the_fighters_own_draws(void)
     return 0;
 }
 
+/* A knockdown with enough damage takes the hat off; a rewind, a new round or a new hat puts it on. */
+static int test_hits_knock_the_hat_off(void)
+{
+    recomp_costume_inject_install();
+    setup_slot0(0x05u, 0u, 1u, 2u, 8u, 20u);
+    *recomp_memory(ADDR_MATCH_SIDE_VISIBLE, 1u) = 1u;
+    *recomp_memory(ADDR_MATCH_SIDE_BANK, 1u) = 0u;
+    memcpy(recomp_memory(ADDR_BONE_MATRICES + 64u, 64u), kIdentity, sizeof kIdentity);
+    float skinned[24] = {0.1f, 0.0f, 0.0f, 0, 0, 0, 0, 0, -0.1f, 0.0f, 0.1f};
+    uint16_t idx[3] = {0, 1, 2};
+    RecompCostumePart part;
+    memset(&part, 0, sizeof part);
+    part.primitive = 4u;
+    part.vertex_count = part.index_count = 3u;
+    part.texture = -1;
+    part.skinned = skinned;
+    part.indices = idx;
+    RecompCostumeAsset hat;
+    memset(&hat, 0, sizeof hat);
+    hat.part_count = 1u;
+    hat.parts = &part;
+    RecompCostumeAsset other = hat;
+    memset(stub_accessories, 0, sizeof stub_accessories);
+    stub_accessories[0][RECOMP_ACCESSORY_HEAD] = &hat;
+    stub_asset = NULL;
+    const float verts[9] = {0};
+    const RecompD3dPresenterDrawCommand draw = make_draw(verts, 3u, idx, 3u);
+    float view[16];
+    memcpy(view, kIdentity, sizeof view);
+    view[14] = -2.0f;
+    uint8_t *before = malloc(TEST_RAM_SIZE);
+    CHECK(before != NULL);
+    stub_swap_counter = 300u;
+    unsigned undrawn = 0u;
+    /* Worn, it is drawn nearer the camera; off, where it is. */
+#define HAT_OFF(state, life, recent, motion) (*recomp_memory_u32_checked(ADDR_BATTLE_STATE) = (state), \
+        *recomp_memory(ADDR_MATCH_SIDE_LIFE, 1u) = (life), *recomp_memory(ADDR_MATCH_SIDE_RECENT, 1u) = (recent), \
+        *recomp_memory(ADDR_MATCH_SIDE_MOTION, 1u) = (motion), ++stub_swap_counter, submitted.count = 0u, \
+        *recomp_memory_u32_checked(ADDR_G_RENDER_MODEL) = obj_addr(2u), \
+        (void)recomp_costume_inject_draw(0u, kIdentity, view, kIdentity, &draw, NULL, NULL), \
+        memcpy(before, guest_ram, TEST_RAM_SIZE), recomp_costume_inject_flush(), \
+        undrawn += submitted.count != 1u, \
+        memcmp(submitted.draws[0].interp_world[0], kIdentity, sizeof kIdentity) == 0)
+    CHECK(!HAT_OFF(2u, 250u, 0u, 0u));
+    CHECK(!HAT_OFF(2u, 200u, 50u, 8u)); /* hit, but on her feet */
+    *recomp_memory(ADDR_MATCH_SIDE_MOVE, 1u) = 0xedu;
+    CHECK(!HAT_OFF(2u, 200u, 50u, 9u));
+    *recomp_memory(ADDR_MATCH_SIDE_MOVE, 1u) = 0xeeu;
+    CHECK(!HAT_OFF(2u, 180u, 20u, 9u));
+    CHECK(HAT_OFF(2u, 150u, 50u, 9u));
+    CHECK(submitted.count == 1u && memcmp(before, guest_ram, TEST_RAM_SIZE) == 0);
+    const float fell = accessory_pose.head_ty;
+    CHECK(HAT_OFF(2u, 150u, 0u, 0u) && accessory_pose.head_ty != fell);
+    const float held = accessory_pose.head_ty;
+    *recomp_memory(ADDR_TASKS_SUSPENDED, 1u) = 1u;
+    CHECK(HAT_OFF(2u, 150u, 0u, 0u) && accessory_pose.head_ty == held);
+    *recomp_memory(ADDR_TASKS_SUSPENDED, 1u) = 0u;
+    stub_swap_counter -= 2u; /* SyncTest draws a present again */
+    CHECK(HAT_OFF(2u, 150u, 0u, 0u) && accessory_pose.head_ty == held);
+    CHECK(HAT_OFF(3u, 100u, 60u, 9u)); /* knocked out */
+    CHECK(HAT_OFF(2u, 150u, 0u, 0u)); /* a rewind took only the last hit back */
+    CHECK(!HAT_OFF(2u, 180u, 0u, 0u)); /* and then the one that knocked it off */
+    CHECK(HAT_OFF(2u, 150u, 40u, 10u)); /* thrown */
+    CHECK(!HAT_OFF(2u, 250u, 40u, 10u) && !HAT_OFF(2u, 250u, 37u, 10u)); /* refilled during the throw */
+    CHECK(HAT_OFF(2u, 200u, 60u, 10u)); /* and hit again */
+    CHECK(!HAT_OFF(1u, 150u, 40u, 9u)); /* the next round */
+    CHECK(HAT_OFF(2u, 150u, 40u, 9u));
+    *recomp_memory(ADDR_TASKS_SUSPENDED, 1u) = 1u;
+    stub_accessories[0][RECOMP_ACCESSORY_HEAD] = &other;
+    CHECK(!HAT_OFF(2u, 150u, 0u, 0u));
+    *recomp_memory(ADDR_TASKS_SUSPENDED, 1u) = 0u;
+    CHECK(!HAT_OFF(2u, 150u, 40u, 9u)); /* the hit that took the last one */
+    CHECK(!HAT_OFF(2u, 150u, 0u, 0u));
+    *recomp_memory(ADDR_MATCH_SIDE_MOVE, 1u) = 0xedu;
+    CHECK(!HAT_OFF(2u, 150u, 40u, 9u));
+    *recomp_memory(ADDR_MATCH_SIDE_MOVE, 1u) = 0xeeu; /* the same hit, once it brings her down */
+    CHECK(HAT_OFF(2u, 150u, 40u, 9u));
+    stub_accessories[0][RECOMP_ACCESSORY_HEAD] = NULL; /* taken off and put on again */
+    (void)HAT_OFF(2u, 150u, 0u, 0u);
+    stub_accessories[0][RECOMP_ACCESSORY_HEAD] = &other;
+    CHECK(!HAT_OFF(2u, 150u, 0u, 0u));
+
+    /* On a stage of one height 0.5 m down, flagged cells are ground and those outside it are not:
+       there it falls 1 m. The mesh lies far below, so that it lands at once. */
+    for (unsigned v = 0u; v < 3u; ++v) skinned[8u * v + 1u] = -10.0f;
+    float level = 0.0f;
+    const uint32_t cells = 0x00100000u;
+    const float grid[7] = {1.0f, 1.0f, -6.5f, -4.0f, -4.0f, 4.0f, 4.0f};
+    memcpy(recomp_memory(ADDR_STAGE_GROUND, sizeof grid), grid, sizeof grid);
+    *recomp_memory_u32_checked(ADDR_STAGE_GROUND + 0x20u) = 9u;
+    *recomp_memory_u32_checked(ADDR_STAGE_GROUND + 0x24u) = cells;
+    static const struct { uint16_t cell; bool special; float ground; } heights[] = {
+        {0x0005u, false, -0.5f}, {0x1005u, false, -0.5f}, {0xe005u, false, -0.5f}, {0xe005u, true, -1.0f}, {0xf005u, false, -1.0f}};
+    for (unsigned i = 0u; i < sizeof heights / sizeof heights[0]; ++i) {
+        for (uint32_t c = 0u; c < 81u; ++c) {
+            *recomp_memory(cells + 2u * c, 1u) = (uint8_t)heights[i].cell;
+            *recomp_memory(cells + 2u * c + 1u, 1u) = (uint8_t)(heights[i].cell >> 8);
+        }
+        *recomp_memory_u32_checked(ADDR_STAGE_SPECIAL) = heights[i].special ? cells : 0u;
+        CHECK(!HAT_OFF(1u, 150u, 0u, 0u) && HAT_OFF(2u, 150u, 40u, 9u));
+        if (i == 0u) level = accessory_pose.head_ty - heights[i].ground;
+        CHECK(approx(accessory_pose.head_ty - level, heights[i].ground));
+    }
+    CHECK(undrawn == 1u); /* only while she had none */
+#undef HAT_OFF
+    free(before);
+    memset(stub_accessories, 0, sizeof stub_accessories);
+    return 0;
+}
+
 int main(void)
 {
     guest_ram = calloc(1u, TEST_RAM_SIZE);
@@ -1609,6 +1728,7 @@ int main(void)
     if (test_story_hand_props_passthrough() != 0) { free(guest_ram); return 1; }
     if (test_live_hand_morph_channels_and_fallback() != 0) { free(guest_ram); return 1; }
     if (test_accessories_follow_the_fighters_own_draws() != 0) { free(guest_ram); return 1; }
+    if (test_hits_knock_the_hat_off() != 0) { free(guest_ram); return 1; }
     free(guest_ram);
     return 0;
 }
