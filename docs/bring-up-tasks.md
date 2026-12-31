@@ -680,7 +680,10 @@ answers her in `0xbd240` (`0x2a0083`, `0x2a0084`) and `0xbd120` (`0x2a0085`,
 `0x2a0086`). A row is `{s16 left, top, right, bottom; u16 texture, group}`;
 a row with group 0 draws from group 0's textures, the font's. The results
 and ranking screens use two 52×24 portraits cropped from the imported HUD
-faces at boot. `match_intro_move_select` (`0x110b70`) temporarily marks
+faces at boot. Team Battle's Character Select takes its 60×33 member icons
+from `0x127580`, whose 15 ids are on its stack, indexed by cursor. Christie's
+read the return address, which crashed, so `christie_ui.c` answers with a cut
+of her select icon. `match_intro_move_select` (`0x110b70`) temporarily marks
 `g_character_is_female[0x14]` (`0x6ac5d0`) so Bass picks his female-opponent
 intro (`0xdb` instead of `0xa7`) against her without changing `0x10a710`.
 

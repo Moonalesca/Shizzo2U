@@ -23,6 +23,7 @@ extern void sub_0011E410(void);
 extern void sub_0011E640(void);
 extern void sub_0011EFF0(void);
 extern void sub_00123760(void);
+extern void sub_00127580(void);
 extern void sub_00129F00(void);
 extern void sub_0012A100(void);
 extern void sub_0012EC80(void);
@@ -526,6 +527,18 @@ static void tag_icon(void)
     sub_0012EC80();
 }
 
+/* 0x127580 (character in al; argument 0 for a wide picture) looks its icon up in a table
+   of 15 on the stack, and her cursor is past its end. */
+static void team_icon(void)
+{
+    if (!christie.enabled || (uint8_t)recomp_runtime.registers.eax != CHRISTIE) {
+        sub_00127580();
+        return;
+    }
+    kernel_return_caller_cleanup(recomp_runner_sprite_id(kernel_arg(1u) == 0u
+        ? RECOMP_RUNNER_SPRITE_CHRISTIE_TEAM_ICON_ALT : RECOMP_RUNNER_SPRITE_CHRISTIE_TEAM_ICON));
+}
+
 static void with_tag_name(RecompFunction draw)
 {
     const uint32_t saved = *recomp_memory_u32(TAG_NAMES);
@@ -825,6 +838,7 @@ RecompFunction christie_lookup_ui(uint32_t guest_address)
     case 0x00129f00u: return tag_line;
     case 0x0012a100u: return tag_detail;
     case 0x0012ec80u: return tag_icon;
+    case TEAM_ICON: return team_icon;
     case REPEAT_DOWN: return repeat_down;
     case RESOLVE_RANDOM: return resolve_random;
     case RESOLVE_RANDOM_ONLINE: return resolve_random_online;
