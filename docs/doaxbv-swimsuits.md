@@ -96,6 +96,10 @@ browser, and everything below works the same for them. Suits are named by the
 disc's own code, their colour's number and their owner, such as
 _SP-E 1 Tina (DOAX2)_.
 
+If your existing pack has 336 suits, run the terminal command above again to
+add Christie's three CM-C colours; updating the game alone does not rebuild
+that pack.
+
 The disc's 176 hats, hair ornaments, glasses, bracelets and shoes come with
 them as further [accessories](#accessories), placed for each fighter.
 

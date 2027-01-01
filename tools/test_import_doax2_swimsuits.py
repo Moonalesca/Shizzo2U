@@ -113,6 +113,12 @@ class ConverterTests(unittest.TestCase):
             self.assertIsNone(doax2.suit(b"", make_cat({1: [0, 5, 2, 6]}), 3, {}, 0, 0))
             suit = doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0, 0)
             self.assertEqual(suit.physics, bytes(16))  # no skirts, chains, cloth or ropes
+        for covered in ({0}, {2}, set()):
+            model = mock.Mock(parts=[b"part"], covered_bones=covered)
+            with mock.patch.object(doax2, "Xpr"), mock.patch.object(doax2, "Model", return_value=model):
+                suit = doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0, 0)
+                self.assertIs(suit, model)
+                self.assertEqual(suit.physics, bytes(16))
         with mock.patch.object(doax2, "Xpr"), \
                 mock.patch.object(doax2, "Model", return_value=mock.Mock(parts=[], covered_bones=set())):
             self.assertIsNone(doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0, 0))
