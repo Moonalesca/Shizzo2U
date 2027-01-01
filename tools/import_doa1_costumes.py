@@ -42,7 +42,7 @@ from game_process import refuse_if_running
 
 ROOT = Path(__file__).resolve().parents[1]
 MOD_NAME = "doa1u-costumes"
-LAYOUT = 2  # raise when conversion changes, so that build_game.py converts installed costumes again
+LAYOUT = 3  # raise when conversion changes, so that build_game.py converts installed costumes again
 MANIFEST_REL = Path("costumes", "._doa1_manifest.json")
 MAX_STOCK_EXTRAS = 8  # Matches extra_costumes.c's per-stock-group limit.
 

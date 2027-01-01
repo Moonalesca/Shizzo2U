@@ -13,7 +13,7 @@ try:
 except ImportError:
     np = None
 
-from costume_doa1_joints import bend_joints, joint_section
+from costume_doa1_joints import bend_joints, joint_section, triangles
 from costume_doa1_physics import (
     borrow_colliders, chain_offsets, leg_capsules, physics_section, replace_section_b, section_b, split_skirt)
 from costume_doa3 import _canonical_w, convert_xpr, triangle_count
@@ -152,17 +152,30 @@ def _turned(points, turn):
     return matmul(points.astype(float), turn.T)
 
 
-def _light(meshes, unlit):
-    """Let the stage light every mesh but `unlit`.
+def _smooth_normals(mesh):
+    """Rebuild a mesh's normals from its triangles.
 
-    DOA1U draws texture stages 2 and 3 unlit. DOA2U's stages 0 and 1 are the lit
-    versions, but its face mesh is too coarse for them and turns grey at the mouth.
+    DOA1U gives each vertex the flat normal of one polygon around it, so the two
+    corners of a mouth can face different ways and light the face in patches.
     """
-    for i, mesh in enumerate(meshes):
+    points = mesh.verts[:, :3].astype(float)
+    corner = np.unique(points.round(4), axis=0, return_inverse=True)[1].reshape(-1)
+    total = np.zeros_like(points)
+    for _record, strip in mesh.strips:
+        tris = triangles(strip)
+        a, b, c = points[tris].transpose(1, 0, 2)
+        np.add.at(total, corner[tris], np.cross(b - a, c - a)[:, None])
+    normals = total[corner]
+    length = np.linalg.norm(normals, axis=1)
+    found = length > 1e-9  # a card with two sides has no sum of its own
+    mesh.verts[found, 3:6] = normals[found] / length[found, None]
+
+
+def _light(meshes):
+    """Let the stage light every mesh: DOA1U draws texture stages 2 and 3 unlit, DOA2U's 0 and 1 are the lit versions."""
+    for mesh in meshes:
         for record, _strip in mesh.strips:
             struct.pack_into("<I", record, MAT_NO_SPECULAR, 1)
-            if i == unlit:
-                continue
             for stage in range(u32(record, MAT_TEXTURES)):
                 at = MAT_STAGES + STAGE_BYTES * stage + STAGE_KIND
                 kind = u32(record, at)
@@ -373,7 +386,9 @@ def convert_doa1_costume(costume, src_xpr, stock_xpr, stock_cat, stock_offsets, 
         verts[:, :3], verts[:, 3:6] = _turned(verts[:, :3], turn) + shift, _turned(verts[:, 3:6], turn)
     if costume.chest is not None:
         meshes[chest].verts[costume.chest["index"], :3] = costume.chest["rest"]
-    _light(meshes, None if costume.fighter == "ps1" else head)
+    if costume.fighter != "ps1":  # PlayStation costumes have their own vertex normals
+        _smooth_normals(meshes[head])
+    _light(meshes)
 
     offsets = {bone: costume.bones[bone].pos for bone in PARENT}
     section = _hold_head(meshes, {obj for bone, obj, _shift in draws if bone == HEAD}, section,
