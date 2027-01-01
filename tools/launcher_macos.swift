@@ -243,6 +243,8 @@ func expectedSchemaChoices(_ key: String) -> [(SchemaValue, [String: SchemaValue
     case "lighting": return [(.string("original"), [:]), (.string("per-pixel"), [:])]
     case "hitVoiceVolume": return [(.null, ["hitVoices": .bool(false)]), (.string("quiet"), ["hitVoices": .bool(true)]),
                                    (.string("normal"), ["hitVoices": .bool(true)]), (.string("loud"), ["hitVoices": .bool(true)])]
+    case "randomCpuCostumes": return [(.bool(false), ["cpuDoa1Costumes": .bool(true)]), (.bool(true), ["cpuDoa1Costumes": .bool(true)]),
+                                      (.bool(true), ["cpuDoa1Costumes": .bool(false)])]
     case "voiceChat": return voiceChats.map { (.string($0), [:]) }
     case "textChat": return textChats.map { (.string($0), [:]) }
     case "textureDump": return dumps.map { (.string($0), [:]) }
@@ -250,7 +252,7 @@ func expectedSchemaChoices(_ key: String) -> [(SchemaValue, [String: SchemaValue
     case "menuCategories", "unlockAll", "dedicationCard":
         return [(.bool(true), [:]), (.bool(false), [:])]
     case "smaa", "ambientOcclusion", "uiUpscale", "vrr", "surround", "skipIntro",
-         "randomCpuCostumes", "addedCostumes", "christie", "classicStageSelect", "freeCamera", "swimsuits",
+         "addedCostumes", "christie", "classicStageSelect", "freeCamera", "swimsuits",
          "swimsuit_start_favorite", "checkUpdates":
         return [(.bool(false), [:]), (.bool(true), [:])]
     default: return nil
@@ -492,8 +494,8 @@ final class LauncherView: NSView {
                         ["Off", "On"], boolSetting("swimsuits", true) ? 1 : 0, defaultIndex: 1, isToggle: true)
     let startFavorite = Row("Start In Favorite", "Each fighter starts in her first favorite swimsuit (L3 + X / B)",
                             ["Off", "On"], boolSetting("swimsuit_start_favorite", false) ? 1 : 0, defaultIndex: 0, isToggle: true)
-    let cpuCostumes = Row("CPU Costumes", "Random dresses CPU opponents in any unlocked costume; offline only", ["Default", "Random"],
-                          boolSetting("randomCpuCostumes", false) ? 1 : 0, defaultIndex: 0)
+    let cpuCostumes = Row("CPU Costumes", "Random dresses CPU opponents in any unlocked costume, and No DOA1 leaves out the DOA1 ones; offline only", ["Default", "Random", "No DOA1"],
+                          !boolSetting("randomCpuCostumes", false) ? 0 : boolSetting("cpuDoa1Costumes", true) ? 1 : 2, defaultIndex: 0)
     let addedCostumes = Row("Added Costumes", "Off hides costumes imported from other DOA games and stops importing more; your own mods stay",
                             ["Off", "On"], boolSetting("addedCostumes", true) ? 1 : 0, defaultIndex: 1, isToggle: true)
     let christie = Row("Christie", "Off takes Christie off the roster, gives Random its slot back and stops importing her",
@@ -726,7 +728,8 @@ final class LauncherView: NSView {
             "checkUpdates": checkAtStart.index == 1,
             "unlockAll": unlock.index == 0,
             "freeCamera": freeCamera.index == 1,
-            "randomCpuCostumes": cpuCostumes.index == 1,
+            "randomCpuCostumes": cpuCostumes.index != 0,
+            "cpuDoa1Costumes": cpuCostumes.index != 2,
             "addedCostumes": addedCostumes.index == 1,
             "christie": christie.index == 1,
             "swimsuits": swimsuits.index == 1,

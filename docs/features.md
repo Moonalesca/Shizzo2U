@@ -297,8 +297,9 @@ player slots; private and invite-only lobbies remain hidden and unspectatable.
 - **Unlocks without touching your save.** **Unlocks: Everything** (default)
   offers every character, costume and mode while your profile only saves what
   you genuinely earn. Switching to **Earn** returns to your earned progress.
-- **CPU Costumes (`Default` / `Random`).** Offline, **Random** dresses CPU
-  fighters in any unlocked costume.
+- **CPU Costumes (`Default` / `Random` / `No DOA1`).** Offline, **Random**
+  dresses CPU fighters in any unlocked costume, and **No DOA1** in any but those
+  imported from DOA1 and DOA1U.
 - **Remember Picks (`Off` / `On`).** Offline, starts Character Select on each
   controller's last confirmed character and costume, and Stage Select on the
   last confirmed stage (stored in `private/last-picks.json`; ignores costumes
@@ -637,7 +638,7 @@ profile).
 | | Voice Chat Volume | 0–200% in steps of 25% | Immediately |
 | | Microphone | Default, or a recording device | Immediately |
 | **Gameplay** | Unlocks | Everything, Earn | Immediately |
-| | CPU Costumes | Default, Random | Immediately offline (after DOA ONLINE if online) |
+| | CPU Costumes | Default, Random, No DOA1 | Immediately offline (after DOA ONLINE if online) |
 | | Free Camera | Off, On | Immediately offline (after DOA ONLINE if online) |
 | | KO Replay | Original, Dynamic | Immediately (off while in DOA ONLINE) |
 | | Intro Movies | Play, Skip | Next launch |

@@ -105,6 +105,13 @@ int main()
         again[RECOMP_PC_SCREEN] == 3u && again[RECOMP_PC_UNLOCKS] == 1u && again[RECOMP_PC_DEDICATION] == 1u &&
         again[RECOMP_PC_FRAME_DATA] == RECOMP_PC_HUD_ALWAYS);
 
+    // CPU Costumes: No DOA1 is Random with a second key, so an older build still reads Random.
+    c[RECOMP_PC_CPU_COSTUMES] = 2u;
+    expect("no DOA1 saved", recomp_pc_settings_write(path, store, c) &&
+        read(path).find("\"randomCpuCostumes\":true") != std::string::npos &&
+        read(path).find("\"cpuDoa1Costumes\":false") != std::string::npos);
+    expect("no DOA1 read", recomp_pc_settings_read(path, store, again) && again[RECOMP_PC_CPU_COSTUMES] == 2u);
+
     // Hold Feedback is off unless the launcher's file asked for it.
     expect("hold feedback default", c[RECOMP_PC_HOLD_FEEDBACK] == 0u);
     write(path, "{\"holdFeedback\":true}");

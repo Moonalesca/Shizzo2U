@@ -28,7 +28,7 @@ enum RecompPcSetting {
     RECOMP_PC_AUDIO,         /* Stereo, 5.1 Surround */
     RECOMP_PC_INTRO,         /* Play, Skip */
     RECOMP_PC_UNLOCKS,       /* Everything, Earn */
-    RECOMP_PC_CPU_COSTUMES,  /* Default, Random */
+    RECOMP_PC_CPU_COSTUMES,  /* Default, Random, Random without DOA1 costumes */
     RECOMP_PC_FREE_CAMERA,   /* Off, On */
     RECOMP_PC_DEDICATION,    /* Show, Hide */
     RECOMP_PC_LIFE_BAR,      /* Default, 16 colours, Custom (combo_hud.h) */

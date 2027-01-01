@@ -306,12 +306,14 @@ holding the unlocked values gets its earned values back, so unlocks come only
 from the game's own award paths. Profiles saved by earlier builds keep the
 unlocks those builds saved.
 
-With `RECOMP_RANDOM_CPU_COSTUMES=1` (the launchers' **CPU Costumes: Random**,
-issue #116), `cpu_costume.c` wraps `battle_get_fighter_costume` (`0xc6b00`,
+With `RECOMP_RANDOM_CPU_COSTUMES=1` (the launchers' **CPU Costumes: Random** or
+**No DOA1**, issues #116 and #844), `cpu_costume.c` wraps `battle_get_fighter_costume` (`0xc6b00`,
 cdecl character and opponent index). In Story, Time Attack, Survival and Team
 (battle modes 3, 4, 6, 7) a plain pick, the character's first costume group or
 the second when the player wears the first, becomes a random unlocked group
-(`0x11e410`), skipping one that matches the player's costume (`0xc5490`).
+(`0x11e410`), skipping one that matches the player's costume (`0xc5490`); with
+**No DOA1** (`cpuDoa1Costumes: false`), entries imported from DOA1 and DOA1U
+are filtered out of the candidate pool.
 Other callers ask again during a run, so the pick hashes a per-boot seed with
 the run's opponent lists (`0x8a3a08`, `0x8a3a24`), the character and the
 index. Story's scenes read the per-opponent array (`0x8a393c`) through

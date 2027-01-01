@@ -652,6 +652,37 @@ int main(void)
         expect("Offline uses folded list_entries", list_entries_calls == 1u);
     }
 
+    /* No DOA1 leaves out both games' costumes, and keeps the game's pick when nothing else is left. */
+    {
+        bool worn[4] = {false};
+        for (unsigned run = 0u; run < 64u; ++run) {
+            begin();
+            recomp_cpu_costume_set_doa1(run < 32u);
+            stock_table_on = true;
+            stock_table_status[0] = stock_table_status[1] = 1;
+            stock_table_ids[0] = 0u; stock_table_ids[1] = 1u;
+            list_entries_on = true;
+            list_entries_count = 4u;
+            list_entries[0] = (RecompCostumeEntry){.raw_id = 40u, .source = RECOMP_COSTUME_SOURCE_DOA1U};
+            list_entries[1] = (RecompCostumeEntry){.raw_id = 41u, .source = RECOMP_COSTUME_SOURCE_DOA1};
+            list_entries[2] = (RecompCostumeEntry){.raw_id = 42u, .source = RECOMP_COSTUME_SOURCE_DOA3};
+            list_entries[3] = (RecompCostumeEntry){.raw_id = 43u, .source = RECOMP_COSTUME_SOURCE_DOA2U};
+            base_result = 0u;
+            opponents[0] = (uint8_t)run;
+            const uint32_t pick = call_costume(0u, 2u);
+            if (run < 32u) {
+                if (pick >= 40u && pick < 44u) worn[pick - 40u] = true;
+            } else {
+                expect("No DOA1 picks another game's costume", pick == 42u || pick == 43u);
+            }
+        }
+        expect("Random picks every game's costumes", worn[0] && worn[1] && worn[2] && worn[3]);
+        list_entries_count = 2u;
+        base_result = 0u;
+        expect("No DOA1 with nothing else keeps the game's pick", call_costume(0u, 2u) == 0u);
+        recomp_cpu_costume_set_doa1(true);
+    }
+
     /* Kasumi Story: folded stock group 1 (id 1) stays consistent between scene
        and fight even though id 1 still passes is_plain_costume on the second call. */
     {

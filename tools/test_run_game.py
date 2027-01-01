@@ -199,6 +199,7 @@ $json = (New-Object Web.Script.Serialization.JavaScriptSerializer).Serialize($ty
                 self.assertEqual(choices["classicStageSelect"], last)
                 self.assertEqual((choices["swimsuits"], choices["swimsuit_start_favorite"]), (last, last))
                 self.assertEqual((choices["addedCostumes"], choices["christie"]), (last, last))
+                self.assertEqual(choices["cpuDoa1Costumes"], not last)
                 if last:
                     self.assertEqual(saved.pop("widescreen"), "32:9")  # the last Screen choice
                 self.assertEqual(saved, expected)
@@ -1767,6 +1768,7 @@ $saved = @{
     skipIntro = $true
     unlockAll = $false
     randomCpuCostumes = $true
+    cpuDoa1Costumes = $false
     dedicationCard = $false
     freeCamera = $true
     swimsuits = $false
@@ -1821,6 +1823,7 @@ $out = $type.GetMethod('Settings').Invoke($form, $null)
 if ($out['game'] -ne 'doa1u') { throw 'Expected game=doa1u' }
 if ($out['displayMode'] -ne 'borderless' -or $out['hitVoices'] -ne $false -or $out['hitVoiceVolume'] -ne 'loud' -or
     $out['skipIntro'] -ne $true -or $out['unlockAll'] -ne $false -or $out['randomCpuCostumes'] -ne $true -or
+    $out['cpuDoa1Costumes'] -ne $false -or
     $out['dedicationCard'] -ne $false -or $out['freeCamera'] -ne $true -or $out['swimsuits'] -ne $false -or
     $out['swimsuit_start_favorite'] -ne $true -or $out['textureDump'] -ne 'png' -or $out['keyboardPort'] -ne 2) {
     throw 'DOA2U-only setting was overwritten while DOA1U was selected'

@@ -296,14 +296,15 @@
   "randomCpuCostumes": {
     "page": "Gameplay",
     "label": "CPU Costumes",
-    "description": "Random dresses CPU opponents in any unlocked costume; offline only",
+    "description": "Random dresses CPU opponents in any unlocked costume, and No DOA1 leaves out the DOA1 ones; offline only",
     "type": "bool",
     "default": false,
     "platforms": ["windows", "macos", "linux"],
     "doa1u": false,
     "choices": [
-      {"value": false, "label": "Default"},
-      {"value": true, "label": "Random"}
+      {"value": false, "label": "Default", "also": {"cpuDoa1Costumes": true}},
+      {"value": true, "label": "Random", "also": {"cpuDoa1Costumes": true}},
+      {"value": true, "label": "No DOA1", "also": {"cpuDoa1Costumes": false}}
     ]
   },
   "addedCostumes": {

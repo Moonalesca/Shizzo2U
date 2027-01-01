@@ -569,7 +569,8 @@ int main(void)
     expect("choice counts", recomp_pc_settings_choices(RECOMP_PC_MSAA) == 4u &&
         recomp_pc_settings_choices(RECOMP_PC_SHARPEN) == 4u && recomp_pc_settings_choices(RECOMP_PC_AO) == 2u &&
         recomp_pc_settings_choices(RECOMP_PC_LIGHTING) == 2u &&
-        recomp_pc_settings_choices(RECOMP_PC_RENDERER) == 3u && recomp_pc_settings_choices(RECOMP_PC_DISPLAY_MODE) == 3u &&
+        recomp_pc_settings_choices(RECOMP_PC_RENDERER) == 3u && recomp_pc_settings_choices(RECOMP_PC_CPU_COSTUMES) == 3u &&
+        recomp_pc_settings_choices(RECOMP_PC_DISPLAY_MODE) == 3u &&
         recomp_pc_settings_choices(RECOMP_PC_MUSIC_VOLUME) == 101u &&
         recomp_pc_settings_choices(RECOMP_PC_EFFECTS_VOLUME) == 101u &&
         recomp_pc_settings_choices(RECOMP_PC_VOICE_VOLUME) == 101u &&
@@ -752,10 +753,22 @@ int main(void)
     label_calls = 0u;
     hook(draw, &context, 1u);
     expect("gameplay rows", label_list_counts[1] == 10u && value_count == 10u &&
+        strcmp(label_str[1], "CPU Costumes") == 0 && strcmp(value_str[1], "Default") == 0 &&
         strcmp(label_str[6], "Remember Picks") == 0 && strcmp(value_str[6], "Off") == 0 &&
         strcmp(label_str[7], "Stage Select") == 0 && strcmp(value_str[7], "Wide Hero") == 0 &&
         strcmp(label_str[8], "Versus CPU") == 0 && strcmp(value_str[8], "Options") == 0 &&
         strcmp(label_str[9], "Costumes & Christie") == 0 && strcmp(value_str[9], "Import Disc") == 0);
+    wr16(CURSORS + 2u, 1u);
+    static const char *const cpu_costume_values[3] = {"Random", "No DOA1", "Default"};
+    for (unsigned step = 0u; step < 3u; ++step) {
+        step_delta = 1;
+        hook(0x0011cfc0u, none, 2u);
+        step_delta = 0;
+        hook(draw, &context, 1u);
+        expect("cpu costumes steps", changed_setting == RECOMP_PC_CPU_COSTUMES && changed_choice == (step + 1u) % 3u &&
+            recomp_pc_settings_choice(RECOMP_PC_CPU_COSTUMES) == (step + 1u) % 3u &&
+            strcmp(value_str[1], cpu_costume_values[step]) == 0);
+    }
     wr16(CURSORS + 2u, 6u);
     step_delta = 1;
     hook(0x0011cfc0u, none, 2u);
@@ -958,6 +971,18 @@ int main(void)
     expect("deadzone steps live", changed_setting == RECOMP_PC_STICK_DEADZONE && changed_choice == 1u);
     hook(draw, &context, 1u);
     expect("socd and deadzone values", strcmp(value_str[5], "Up Priority") == 0 && strcmp(value_str[6], "10%") == 0);
+    /* Wrapping to the last value of the last setting verifies VALUE_COUNT reaches the end without hitting MSG_CATEGORIES. */
+    step_delta = -1;
+    hook(0x0011cfc0u, none, 2u);
+    hook(0x0011cfc0u, none, 2u);
+    step_delta = 0;
+    hook(draw, &context, 1u);
+    expect("deadzone last value", changed_setting == RECOMP_PC_STICK_DEADZONE && changed_choice == 5u &&
+        strcmp(value_str[6], "30%") == 0);
+    step_delta = 1;
+    hook(0x0011cfc0u, none, 2u);
+    hook(0x0011cfc0u, none, 2u);
+    step_delta = 0;
     nav_delta = 1;
     hook(0x0011cfc0u, none, 2u);
     nav_delta = 0;

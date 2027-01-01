@@ -45,7 +45,7 @@ enum {
 extern void sub_000C6B00(void);
 extern void sub_000C3EE0(void);
 
-static bool chosen, online_session;
+static bool chosen, online_session, doa1_allowed = true;
 static uint32_t seed;
 
 void recomp_cpu_costume_install(bool online)
@@ -117,6 +117,8 @@ void recomp_cpu_costume_set_enabled(bool on)
     chosen = on;
 }
 
+void recomp_cpu_costume_set_doa1(bool allowed) { doa1_allowed = allowed; }
+
 bool recomp_cpu_costume_enabled(void)
 {
     return enabled();
@@ -166,6 +168,14 @@ static bool random_pick(uint8_t mode, uint8_t character, uint8_t index, uint8_t 
     unsigned count = recomp_extra_costumes_list_entries(character, 0u, entries, MAX_COSTUME_ENTRIES);
     if (count > 0u) {
         if (count > MAX_COSTUME_ENTRIES) count = MAX_COSTUME_ENTRIES;
+        if (!doa1_allowed) {
+            unsigned kept = 0u;
+            for (unsigned i = 0u; i < count; ++i) {
+                if (entries[i].source != RECOMP_COSTUME_SOURCE_DOA1U && entries[i].source != RECOMP_COSTUME_SOURCE_DOA1)
+                    entries[kept++] = entries[i];
+            }
+            count = kept;
+        }
         const unsigned first = run_pick(character, index, count);
         for (unsigned step = 0u; step < count; ++step) {
             *costume = entries[(first + step) % count].raw_id;

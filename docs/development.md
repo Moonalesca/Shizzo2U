@@ -164,8 +164,8 @@ builds saved.
 `--random-cpu-costumes`, or **CPU Costumes: Random** on the **GAMEPLAY** page,
 dresses CPU opponents in Story, Time Attack, Survival and Team in random
 unlocked costumes where the game would give their first one. Story's special
-picks, such as a costume about to unlock, stay. It stays off while logged on
-to DOA ONLINE.
+picks, such as a costume about to unlock, stay. **No DOA1** on that page also
+leaves out the DOA1 and DOA1U imports. It stays off while logged on to DOA ONLINE.
 
 To package a release ZIP from a clean checkout:
 
