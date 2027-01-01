@@ -556,8 +556,8 @@ final class LauncherView: NSView {
     var updating = false, installing = false, planningOptional = false, supportRunning = false
     var voiceReceiptBeforeBuild: String?
     var hitVoicesEditedDuringTask = false
-    var savedVoiceChatIndex = 0, savedTextChatIndex = 0
-    var voiceChatEdited = false, textChatEdited = false
+    var savedVoiceChatIndex = 0, savedTextChatIndex = 0, savedCpuCostumesIndex = 0
+    var voiceChatEdited = false, textChatEdited = false, cpuCostumesEdited = false
     let voiceReceiptURL = root.appendingPathComponent("private/doa4-voice-all/.import-complete")
 
     func readVoiceReceiptStamp() -> String? {
@@ -637,6 +637,7 @@ final class LauncherView: NSView {
         for (key, schemaRow) in schemaRows { schemaRow.applySchema(key) }
         savedVoiceChatIndex = voiceChat.index
         savedTextChatIndex = textChat.index
+        savedCpuCostumesIndex = cpuCostumes.index
         refreshGameState()
         row = built ? 0 : 2
         registerForDraggedTypes([.fileURL])
@@ -728,8 +729,6 @@ final class LauncherView: NSView {
             "checkUpdates": checkAtStart.index == 1,
             "unlockAll": unlock.index == 0,
             "freeCamera": freeCamera.index == 1,
-            "randomCpuCostumes": cpuCostumes.index != 0,
-            "cpuDoa1Costumes": cpuCostumes.index != 2,
             "addedCostumes": addedCostumes.index == 1,
             "christie": christie.index == 1,
             "swimsuits": swimsuits.index == 1,
@@ -745,6 +744,12 @@ final class LauncherView: NSView {
         }
         if textChatEdited || textChat.index != savedTextChatIndex || latest["textChat"] == nil {
             chosen["textChat"] = textChats[textChat.index]
+        }
+        // Keep newer in-game CPU costume settings unless this launcher row was edited or missing on disk.
+        if cpuCostumesEdited || cpuCostumes.index != savedCpuCostumesIndex ||
+            latest["randomCpuCostumes"] == nil || latest["cpuDoa1Costumes"] == nil {
+            chosen["randomCpuCostumes"] = cpuCostumes.index != 0
+            chosen["cpuDoa1Costumes"] = cpuCostumes.index != 2
         }
         // Keep both aspect keys from the game unless the launcher row changed.
         let resize = forPlay && screen.index == 3 && (latest["screen"] as? String) == screenSetting()
@@ -771,6 +776,7 @@ final class LauncherView: NSView {
             try data.write(to: settingsURL, options: .atomic)
             if voiceChatEdited || voiceChat.index != savedVoiceChatIndex { savedVoiceChatIndex = voiceChat.index; voiceChatEdited = false }
             if textChatEdited || textChat.index != savedTextChatIndex { savedTextChatIndex = textChat.index; textChatEdited = false }
+            if cpuCostumesEdited || cpuCostumes.index != savedCpuCostumesIndex { savedCpuCostumesIndex = cpuCostumes.index; cpuCostumesEdited = false }
             return nil
         } catch {
             return "Cannot save private/launcher.json: \(error.localizedDescription)"
@@ -1459,6 +1465,7 @@ final class LauncherView: NSView {
                 if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
                 if r === voiceChat { voiceChatEdited = true }
                 if r === textChat { textChatEdited = true }
+                if r === cpuCostumes { cpuCostumesEdited = true }
             }
             resetArmedPage = -1
             notice = "Defaults restored on \(pages[tab].name)"
@@ -1477,6 +1484,7 @@ final class LauncherView: NSView {
         if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
         if r === voiceChat { voiceChatEdited = true }
         if r === textChat { textChatEdited = true }
+        if r === cpuCostumes { cpuCostumesEdited = true }
         if r === gameRow { refreshGameState() }
         return true
     }
@@ -1750,6 +1758,7 @@ final class LauncherView: NSView {
                 if r === hitVoices && buildProcess != nil { hitVoicesEditedDuringTask = true }
                 if r === voiceChat { voiceChatEdited = true }
                 if r === textChat { textChatEdited = true }
+                if r === cpuCostumes { cpuCostumesEdited = true }
                 if r === gameRow { refreshGameState() }
             }
             else { change(1) }

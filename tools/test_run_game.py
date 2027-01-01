@@ -143,13 +143,23 @@ if ($env:RECOMP_LAUNCHER_TEST_LAST -eq '1') {
     $initial = $type.GetMethod('Settings').Invoke($form, $null)
     if ($initial['screen'] -ne '16:9' -or $initial['widescreen'] -ne $true) { throw 'Missing first-launch aspect ratio' }
 }
-# Both exit and Play should keep a newer aspect ratio and untouched chat settings unless changed.
-[IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{"screen":"4:3","widescreen":false,"voiceChat":"off","textChat":"off"}')
+# Both exit and Play should keep a newer aspect ratio and untouched chat/CPU costume settings unless changed.
+[IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{"screen":"4:3","widescreen":false,"voiceChat":"off","textChat":"off","randomCpuCostumes":true,"cpuDoa1Costumes":false}')
 $build = $type.GetMethod('BuildSettings', [Reflection.BindingFlags]'NonPublic, Instance')
 foreach ($play in $false, $true) {
     $kept = $build.Invoke($form, @($play))
     if ($kept['screen'] -ne '4:3' -or $kept['widescreen'] -ne $false) { throw 'Overwrote the in-game aspect ratio' }
     if ($kept['voiceChat'] -ne 'off' -or $kept['textChat'] -ne 'off') { throw 'Overwrote the in-game chat settings' }
+    if ($kept['randomCpuCostumes'] -ne $true -or $kept['cpuDoa1Costumes'] -ne $false) { throw 'Overwrote the in-game CPU costumes setting' }
+}
+# Open on Random, switch to No DOA1 on disk, and verify both exit and Play preserve No DOA1 while untouched.
+[IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{"randomCpuCostumes":true,"cpuDoa1Costumes":true}')
+$randomForm = $type.GetConstructor([type[]]@([string])).Invoke(@($null))
+if ($type.GetField('cpuCostumes', [Reflection.BindingFlags]'NonPublic, Instance').GetValue($randomForm).Index -ne 1) { throw 'Random form did not load Random' }
+[IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{"randomCpuCostumes":true,"cpuDoa1Costumes":false}')
+foreach ($play in $false, $true) {
+    $kept = $build.Invoke($randomForm, @($play))
+    if ($kept['randomCpuCostumes'] -ne $true -or $kept['cpuDoa1Costumes'] -ne $false) { throw 'Random form overwrote in-game No DOA1' }
 }
 [IO.File]::WriteAllText($env:RECOMP_LAUNCHER_TEST_OUT, '{')
 try {

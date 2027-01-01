@@ -605,8 +605,8 @@ class LauncherForm : Form
     string importedDiscsSummary;
     int savedScreenIndex;
     string savedShape;
-    int savedVoiceChatIndex, savedTextChatIndex;
-    bool voiceChatEdited, textChatEdited;
+    int savedVoiceChatIndex, savedTextChatIndex, savedCpuCostumesIndex;
+    bool voiceChatEdited, textChatEdited, cpuCostumesEdited;
     bool built, needsRebuild, discMissingDoa1u;
     bool updateBuild;
     Process build, detectProcess;
@@ -994,6 +994,7 @@ class LauncherForm : Form
             ApplySchema(schema, pair.Key, pair.Value, settings);
         savedVoiceChatIndex = voiceChat.Index;
         savedTextChatIndex = textChat.Index;
+        savedCpuCostumesIndex = cpuCostumes.Index;
         RefreshGameState();
         row = built ? 0 : 2;
         // The exe's own icon, when the build embedded private\launcher-icon.ico, also marks the window and taskbar.
@@ -1282,8 +1283,13 @@ class LauncherForm : Form
         merged["surround"] = surround.Index == 1;
         merged["unlockAll"] = unlock.Index == 0;
         merged["freeCamera"] = freeCamera.Index == 1;
-        merged["randomCpuCostumes"] = cpuCostumes.Index != 0;
-        merged["cpuDoa1Costumes"] = cpuCostumes.Index != 2;
+        // Keep newer in-game CPU costume settings unless this launcher row was edited or missing on disk.
+        if (cpuCostumesEdited || cpuCostumes.Index != savedCpuCostumesIndex ||
+            !merged.ContainsKey("randomCpuCostumes") || !merged.ContainsKey("cpuDoa1Costumes"))
+        {
+            merged["randomCpuCostumes"] = cpuCostumes.Index != 0;
+            merged["cpuDoa1Costumes"] = cpuCostumes.Index != 2;
+        }
         merged["addedCostumes"] = addedCostumes.Index == 1;
         merged["christie"] = christie.Index == 1;
         merged["swimsuits"] = swimsuits.Index == 1;
@@ -1322,6 +1328,7 @@ class LauncherForm : Form
             savedScreenIndex = screen.Index;
             if (voiceChatEdited || voiceChat.Index != savedVoiceChatIndex) { savedVoiceChatIndex = voiceChat.Index; voiceChatEdited = false; }
             if (textChatEdited || textChat.Index != savedTextChatIndex) { savedTextChatIndex = textChat.Index; textChatEdited = false; }
+            if (cpuCostumesEdited || cpuCostumes.Index != savedCpuCostumesIndex) { savedCpuCostumesIndex = cpuCostumes.Index; cpuCostumesEdited = false; }
             return true;
         }
         catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
@@ -2439,6 +2446,7 @@ class LauncherForm : Form
                 if (each == voiceSetting && build != null) hitVoicesEditedDuringTask = true;
                 if (each == voiceChat) voiceChatEdited = true;
                 if (each == textChat) textChatEdited = true;
+                if (each == cpuCostumes) cpuCostumesEdited = true;
             }
             RefreshGameState();
             resetArmedPage = -1;
@@ -2470,6 +2478,7 @@ class LauncherForm : Form
             if (r == voiceSetting && build != null) hitVoicesEditedDuringTask = true;
             if (r == voiceChat) voiceChatEdited = true;
             if (r == textChat) textChatEdited = true;
+            if (r == cpuCostumes) cpuCostumesEdited = true;
             if (r == gameRow || r == renderer) RefreshGameState();
             return true;
         }
@@ -2989,6 +2998,7 @@ class LauncherForm : Form
             if (r == voiceSetting && build != null) hitVoicesEditedDuringTask = true;
             if (r == voiceChat) voiceChatEdited = true;
             if (r == textChat) textChatEdited = true;
+            if (r == cpuCostumes) cpuCostumesEdited = true;
             if (r == gameRow || r == renderer) RefreshGameState();
         }
         else ChangeValue(1);

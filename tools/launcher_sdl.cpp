@@ -664,7 +664,8 @@ bool saveExtras(const std::string &path, bool added_costumes, bool christie)
 }
 
 bool saveSettings(const std::string &path, const Settings &settings,
-                  bool write_voice_chat = true, bool write_text_chat = true)
+                  bool write_voice_chat = true, bool write_text_chat = true,
+                  bool write_cpu_costumes = true)
 {
     SettingEntries entries;
     if (!readEntries(path, entries)) return false;
@@ -701,8 +702,12 @@ bool saveSettings(const std::string &path, const Settings &settings,
     put("freeCamera", settings.free_camera ? "true" : "false");
     put("swimsuits", settings.swimsuits ? "true" : "false");
     put("swimsuit_start_favorite", settings.start_favorite ? "true" : "false");
-    put("randomCpuCostumes", settings.random_cpu_costumes ? "true" : "false");
-    put("cpuDoa1Costumes", settings.cpu_doa1_costumes ? "true" : "false");
+    // Keep newer in-game CPU costume settings unless this launcher row was edited or missing on disk.
+    if (write_cpu_costumes || findEntry(entries, "randomCpuCostumes") == nullptr ||
+        findEntry(entries, "cpuDoa1Costumes") == nullptr) {
+        put("randomCpuCostumes", settings.random_cpu_costumes ? "true" : "false");
+        put("cpuDoa1Costumes", settings.cpu_doa1_costumes ? "true" : "false");
+    }
     put("addedCostumes", settings.added_costumes ? "true" : "false");
     put("christie", settings.christie ? "true" : "false");
     put("dedicationCard", settings.dedication ? "true" : "false");
@@ -985,6 +990,7 @@ struct Launcher {
     bool hit_voices_edited_during_task = false;
     bool voice_chat_edited = false;
     bool text_chat_edited = false;
+    bool cpu_costumes_edited = false;
     std::string optional_last_error;
     // Disc detection via tools/import_soundtrack.py --detect.
     SDL_Process *detect = nullptr;
@@ -1246,6 +1252,7 @@ struct Launcher {
         if (item == HIT_VOICES && build != nullptr) hit_voices_edited_during_task = true;
         if (item == VOICE_CHAT) voice_chat_edited = true;
         if (item == TEXT_CHAT) text_chat_edited = true;
+        if (item == CPU_COSTUMES) cpu_costumes_edited = true;
         if (item == GAME) refreshGameState();
     }
 
@@ -3773,6 +3780,7 @@ int main(int argc, char **argv)
     applySchema(launcher, saved_entries, settings_readable);
     const int loaded_voice_chat = launcher.choice[VOICE_CHAT];
     const int loaded_text_chat = launcher.choice[TEXT_CHAT];
+    const int loaded_cpu_costumes = launcher.choice[CPU_COSTUMES];
     launcher.refreshGameState();
     if (launcher.updater_available && launcher.choice[CHECK_UPDATES] != 0) launcher.startUpdate(true);
     if (launcher.needs_rebuild) launcher.startUpdateBuild();
@@ -3981,7 +3989,8 @@ int main(int argc, char **argv)
         if (result != 0 && launcher.choice[WIDESCREEN] == loaded_screen) settings.screen = loaded.screen;
         const bool write_voice_chat = launcher.voice_chat_edited || launcher.choice[VOICE_CHAT] != loaded_voice_chat;
         const bool write_text_chat = launcher.text_chat_edited || launcher.choice[TEXT_CHAT] != loaded_text_chat;
-        if (!saveSettings(settings_path, settings, write_voice_chat, write_text_chat)) {
+        const bool write_cpu_costumes = launcher.cpu_costumes_edited || launcher.choice[CPU_COSTUMES] != loaded_cpu_costumes;
+        if (!saveSettings(settings_path, settings, write_voice_chat, write_text_chat, write_cpu_costumes)) {
             std::fprintf(stderr, "launcher: cannot write %s\n", settings_path.c_str());
             if (result == 0) result = 1;
         }
