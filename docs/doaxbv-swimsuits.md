@@ -92,9 +92,13 @@ gets her own DOAX2 suits, each other's, Lisa's and Kokoro's, in every colour on
 the disc. Character-exclusive DOAX2 suits are refitted onto every other
 fighter's body at load time, so all seven fighters share the full DOAX2 catalog.
 They share the **DOAXBV** row, with a **DOAX2** group of their own in the
-browser, and everything below works the same for them. One see-through style is
-left out. Suits are named by the disc's own code, their colour's number and
-their owner, such as _SP-E 1 Tina (DOAX2)_.
+browser, and everything below works the same for them. Suits are named by the
+disc's own code, their colour's number and their owner, such as
+_SP-E 1 Tina (DOAX2)_.
+
+If your existing pack has 336 suits, run the terminal command above again to
+add Christie's three CM-C colours; updating the game alone does not rebuild
+that pack.
 
 The disc's 176 hats, hair ornaments, glasses, bracelets and shoes come with
 them as further [accessories](#accessories), placed for each fighter.

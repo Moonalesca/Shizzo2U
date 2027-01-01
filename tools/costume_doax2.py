@@ -373,16 +373,14 @@ def heel_feet(code, xpr_bytes, cat, first_texture):
 
 
 def suit(xpr_bytes, cat, shape, skeleton, first_texture, first_part):
-    """Model of a suit's meshes for one body shape, or None when it has none.
-
-    A suit that covers neither chest nor hips is refused: the body is never drawn bare."""
+    """Model of a suit's meshes for one body shape, or None when it has none."""
     draw_list = draw_lists(cat).get(shape)
-    if draw_list is None:
+    if not draw_list:
         return None
     model = Model(Xpr(xpr_bytes), draw_list, skeleton, cloth=True, first_texture=first_texture,
                   first_part=first_part)
-    if not {0, 2} <= model.covered_bones or not model.parts:
-        raise ValueError("DOAX2 suit has no chest or hip piece")
+    if not model.parts:
+        return None
     model.physics = physics.sections(cat, shape, model)
     return model
 
