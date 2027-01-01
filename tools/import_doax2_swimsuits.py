@@ -37,7 +37,6 @@ FIRST_ID, ARCHIVE_IDS = 1000, 500
 ACCESSORY_ARCHIVE = "itm.afs"
 FIRST_ACCESSORY_ID, KIND_IDS = 2000, 500
 KINDS = {"hea": "Headwear", "fac": "Glasses", "wri": "Wristwear", "ank": "Footwear"}
-SHEER = ("vcr_cm_c_m",)  # see-through over the chest, so left out: no fighter is drawn bare
 
 _worker = {}
 
@@ -50,7 +49,7 @@ def list_suits(source):
             for entry in range(0, len(afs.names) - 1, 2):
                 stem = afs.names[entry] or ""
                 owner, _, style = stem.partition("_")
-                if owner not in doax2.OWNERS or stem in SHEER or afs.names[entry + 1] != stem:
+                if owner not in doax2.OWNERS or afs.names[entry + 1] != stem:
                     continue
                 if entry // 2 >= ARCHIVE_IDS:
                     raise ValueError(f"{archive} has more than {ARCHIVE_IDS} swimsuit entries")

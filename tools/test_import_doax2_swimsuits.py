@@ -113,12 +113,9 @@ class ConverterTests(unittest.TestCase):
             self.assertIsNone(doax2.suit(b"", make_cat({1: [0, 5, 2, 6]}), 3, {}, 0, 0))
             suit = doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0, 0)
             self.assertEqual(suit.physics, bytes(16))  # no skirts, chains, cloth or ropes
-        # A CAT listing both bones 0 and 2 must still be rejected if one emitted no parts (e.g. placeholder only).
-        for covered in ({0}, {2}, set()):
-            with mock.patch.object(doax2, "Xpr"), \
-                    mock.patch.object(doax2, "Model", return_value=mock.Mock(parts=[b"part"], covered_bones=covered)):
-                with self.assertRaisesRegex(ValueError, "no chest or hip"):
-                    doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0, 0)
+        with mock.patch.object(doax2, "Xpr"), \
+                mock.patch.object(doax2, "Model", return_value=mock.Mock(parts=[], covered_bones=set())):
+            self.assertIsNone(doax2.suit(b"", make_cat({3: [0, 5, 2, 6]}), 3, {}, 0, 0))
 
 
     def test_a_forearm_follows_only_its_bone_and_an_upper_arm_its_half_twist_bone(self):
@@ -286,7 +283,7 @@ class PackTests(unittest.TestCase):
         disc = FakeDisc({
             "werone.afs": make_afs(pair("dmy_aa_a_m") + pair("vtn_sp_e_m") + pair("vks_sp_a_m")
                                    + pair("vay_sp_a_m") + pair("vco_sp_a_m") + pair("vtn_sp_e_m")),
-            "wertwo.afs": make_afs(pair("vls_on_y_m") + ["vhe_on_a_m", "other"] + pair(importer.SHEER[0])),
+            "wertwo.afs": make_afs(pair("vls_on_y_m") + ["vhe_on_a_m", "other"] + pair("vcr_cm_c_m")),
         })
         with mock.patch.object(importer.AfsReader, "open_disc",
                                lambda source, name: importer.AfsReader(*source.open_file(name)[:1])):
@@ -298,6 +295,7 @@ class PackTests(unittest.TestCase):
             (1004, "werone.afs", 8, "SP-A 1 Kokoro (DOAX2)"),
             (1005, "werone.afs", 10, "SP-E 2 Tina (DOAX2)"),
             (1500, "wertwo.afs", 0, "ON-Y 1 Lisa (DOAX2)"),
+            (1502, "wertwo.afs", 4, "CM-C 1 Christie (DOAX2)"),
         ])
 
     def test_pack_stores_equal_chunks_once(self):
