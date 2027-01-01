@@ -405,13 +405,15 @@ static bool list_missing(const Peer *peer, bool differ, char *out, size_t size, 
     const unsigned count = recomp_extra_costumes_units(&mine);
     for (unsigned i = 0u; i < peer->count; ++i) {
         const RecompCostumeUnit *unit = &peer->units[i];
+        if (unit->group == RECOMP_COSTUME_HAIR) continue; /* how many fit depends on each player's other mods */
         const unsigned kind = unit->source < sizeof KIND_OF ? KIND_OF[unit->source] : CUSTOM;
         ++more[kind];
         unsigned at = 0u;
         while (at < count && (mine[at].hash != unit->hash || mine[at].character != unit->character)) ++at;
         if (at == count) lacks[kind] = true;
     }
-    for (unsigned i = 0u; i < count; ++i) --more[mine[i].source < sizeof KIND_OF ? KIND_OF[mine[i].source] : CUSTOM];
+    for (unsigned i = 0u; i < count; ++i)
+        if (mine[i].group != RECOMP_COSTUME_HAIR) --more[mine[i].source < sizeof KIND_OF ? KIND_OF[mine[i].source] : CUSTOM];
     lacks[HER] = peer->christie != 0u && my_christie == 0u;
     for (unsigned k = 0u; k < KINDS; ++k) lacks[k] &= ((k == DOA3 || k == DOA4) && more[k] <= 0) == differ;
     /* Nobody is told to add what they turned off. */

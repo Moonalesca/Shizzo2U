@@ -236,7 +236,7 @@ DOAX2_ACCESSORY_PACK = "private/doax2-accessories.pack"  # beside it, where the 
 DOAX2_PACK_HEAD = struct.pack("<4s2I", b"DXP1", 4, 7)
 FAILED_DOAX2_SWIMSUITS = "private/doax2-swimsuits-failed.txt"
 DOA4_COSTUMES_RECEIPT = ".doa4-costumes.json"
-DOA4_COSTUMES_LAYOUT = 6
+DOA4_COSTUMES_LAYOUT = 7
 
 
 def _doa4_costumes_available(root):

@@ -676,6 +676,16 @@ int main(void)
     now += 300u;
     recomp_live_costumes_tick(now);
     CHECK(strstr(notice, "DOA4 costumes differ from yours") != NULL && strstr(notice, "you don't") == NULL);
+    /* DOA4's hairstyles that fit only there are no difference to speak of. */
+    fill(theirs, 2u, 100u, RECOMP_COSTUME_SOURCE_DOA4);
+    theirs[2] = (RecompCostumeUnit){.hash = 9u, .group = RECOMP_COSTUME_HAIR, .variants = 1u, .source = RECOMP_COSTUME_SOURCE_DOA4};
+    theirs_count = 3u;
+    notice[0] = '\0';
+    start();
+    recomp_live_costumes_tick(now);
+    now += 300u;
+    recomp_live_costumes_tick(now);
+    CHECK(notice[0] == '\0');
     fill(mine, 2u, 100u, RECOMP_COSTUME_SOURCE_DOA3);
     fill(theirs, UNITS, 1000u, RECOMP_COSTUME_SOURCE_DOA1U);
     theirs_count = UNITS;
