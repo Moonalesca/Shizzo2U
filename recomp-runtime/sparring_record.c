@@ -59,7 +59,7 @@ static void toggle_play(void)
     if (mode == RECORDING) stop_recording();
     if (length == 0u) return;
     mode = PLAYING;
-    position = 0u;
+    position = saved_frames = 0u;
 }
 
 bool recomp_sparring_record_step(uint8_t *player, uint8_t *dummy)

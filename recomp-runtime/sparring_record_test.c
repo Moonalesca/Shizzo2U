@@ -180,6 +180,8 @@ static void record_and_play(void)
     PLAY();
     frame(9u);
     expect("record straight into play", seen_player == 9u && seen_dummy == 7u);
+    frame(9u);
+    expect("no saved pill after playback", pill(NULL));
     RECORD();
     RECORD();
     PLAY();
