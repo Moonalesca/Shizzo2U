@@ -1206,25 +1206,19 @@ class Doa4LayoutTests(unittest.TestCase):
             {"kor02": "costumes/21/45", "kor05": "costumes/21/45_1", "kor03": "costumes/21/s00_0"},
         )
 
-    def test_hairstyles_fill_only_the_slots_costumes_leave_free(self):
+    def test_plans_hairstyles_up_to_the_first_that_is_missing(self):
         cat = b"CAT\0" + bytes(20) + bytes([0x90, 0, 0, 0, 0])  # no bone 1: wears a separate head
         whole = b"CAT\0" + bytes(20) + bytes([0x90, 1, 0, 0, 0])
-        bodies = {"kas00": (b"", cat), "kas01": (b"", cat), "kas02": (b"", whole), "lei01": (b"", cat)}
+        bodies = {"kas00": (b"", cat), "kas02": (b"", whole), "lei01": (b"", cat)}
         planned = import_doa4_costumes.plan_doa4_layout(bodies)
         heads = dict.fromkeys(("kasaa", "kasba", "kasca", "kasda", "leiaa", "leiba"), (b"", b""))
         plan = import_doa4_costumes.plan_doa4_hair
-        self.assertEqual(plan(planned, bodies, heads, {}, {}), [
-            ("kas00", 1, "kasca"), ("kas01", 1, "kasca"), ("lei01", 1, "leiba"),
-            ("kas00", 2, "kasda"), ("kas01", 2, "kasda"), ("kas00", 3, "kasba"), ("kas01", 3, "kasba"),
-        ])
-        # 42 others and Kasumi's three leave three slots: one style each, then a second for one.
-        self.assertEqual([h[:2] for h in plan(planned, bodies, heads, {5: 42, 12: 47}, {})],
-                         [("kas00", 1), ("kas01", 1), ("kas00", 2)])
-        # The game stops at a missing style, so later ones would be wasted.
+        self.assertEqual(sorted(plan(planned, bodies, heads, {})), [
+            ("kas00", 1, "kasca"), ("kas00", 2, "kasda"), ("kas00", 3, "kasba"), ("lei01", 1, "leiba")])
         kas00 = next(rel.name for name, _host, rel in planned if name == "kas00")
-        self.assertEqual([h[1] for h in plan(planned, bodies, heads, {}, {5: {f"{kas00}h2"}}) if h[0] == "kas00"], [1])
+        self.assertEqual([h[1] for h in plan(planned, bodies, heads, {5: {f"{kas00}h2"}}) if h[0] == "kas00"], [1])
         del heads["kasda"]
-        self.assertEqual({h[1] for h in plan(planned, bodies, heads, {}, {})}, {1})
+        self.assertEqual({h[1] for h in plan(planned, bodies, heads, {})}, {1})
 
     def test_import_doa4_installs_hairstyles_beside_the_costume(self):
         body = b"CAT\0" + bytes(20) + bytes([0x90, 0, 0, 0, 0])
@@ -1259,40 +1253,66 @@ class Doa4LayoutTests(unittest.TestCase):
                                      "kas00h2": "costumes/05/s00_0h2", "kas00h3": "costumes/05/s00_0h3"})
             # Neither a costume import nor this one counts them, and the column stays the costume's.
             self.assertEqual(costume_format.extra_pair_counts_in(mods), {5: 1})
+            # A player's own costume in the folder keeps its slot, and the import its column.
+            (mods / "kas00/costumes/05/00.xpr").write_bytes(b"mine")
+            (mods / "kas00/costumes/05/00.cat").write_bytes(b"mine")
+            self.assertEqual(costume_format.find_mod_primary_slots(mods), {})
+            files, again = run()
+            self.assertEqual((files.pop("00.xpr"), len(files), again), (b"mine", 4, stems))
+            (mods / "kas00/costumes/05/00.xpr").unlink()
+            # So does a hairstyle of theirs, which ends the import's.
+            manifest = mods / "kas00/costumes/._doa4_manifest.json"
+            manifest.write_text(json.dumps({"stems": {"kas00": stems["kas00"], "kas00h1": stems["kas00h1"]}}), encoding="utf-8")
+            (mods / "kas00/costumes/05/s00_0h2.xpr").write_bytes(b"mine")
+            files, again = run()
+            self.assertEqual((files["s00_0h2.xpr"], sorted(again)), (b"mine", ["kas00", "kas00h1"]))
+            manifest.write_text(json.dumps({"stems": stems}), encoding="utf-8")
             # A hairstyle that will not convert leaves out only itself and those after it.
             files, stems = run(fail={"kas00h2"})
             self.assertEqual(sorted(files), ["s00_0.xpr", "s00_0h1.xpr"])
             self.assertEqual(sorted(stems), ["kas00", "kas00h1"])
 
-    def test_excess_hairstyles_go_last_style_first(self):
+    def test_reimport_keeps_a_players_own_files_in_the_costume_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             mods = Path(tmp)
+            folder = mods / "kas00/costumes/05"
 
-            def put(mod, *stems):
-                folder = mods / mod / "costumes" / "05"
-                folder.mkdir(parents=True, exist_ok=True)
-                for stem in stems:
-                    (folder / f"{stem}.xpr").write_bytes(b"x")
-                    (folder / f"{stem}.cat").write_bytes(b"c")
+            def publish(stem):
+                import_doa4_costumes._publish_mod_dir(
+                    mods, "kas00", Path("costumes/05") / stem, b"x", b"c", b"", [(b"x", b"c", b"m"), (b"x", b"c", b"")])
 
-            for mod, stem in (("kas00", "s00_0"), ("kas05", "s01_0")):
-                put(mod, stem, *(f"{stem}h{i}" for i in (1, 2, 3)))
-                (mods / mod / "costumes" / costume_format.DOA4_MANIFEST).write_text(json.dumps({"stems": {
-                    f"{mod}h{i}": f"costumes/05/{stem}h{i}" for i in (1, 2, 3)}}), encoding="utf-8")
-            put("kas05", "09h1")  # a player's own, in the import's folder
-            put("mine", "00", "00h1", *(f"{n:02d}" for n in range(1, 38)))  # 40 with their own two hairstyles
-            self.assertEqual(costume_format.extra_pair_counts_in(mods), {5: 42})
-            self.assertEqual(costume_format.excess_doa4_hair(mods), [])
-            put("mine", "38", "39", "40")
-            self.assertEqual([p.stem for p in costume_format.excess_doa4_hair(mods)], ["s01_0h3", "s00_0h3", "s01_0h2"])
-            put("mine", "s00_0h1")  # replaces the import's in the same slot
-            self.assertNotIn("kas00/costumes/05/s00_0h1.xpr",
-                             [p.relative_to(mods).as_posix() for p in costume_format.excess_doa4_hair(mods)])
-            (mods / "mine/costumes/05/s00_0h1.xpr").unlink()
-            (mods / "mine/costumes/05/s00_0h1.cat").unlink()
-            put("mine", *(f"{n:02d}_1" for n in range(8)))  # full without them: the player's own styles stay
-            self.assertEqual({p.parents[2].name for p in costume_format.excess_doa4_hair(mods)}, {"kas00", "kas05"})
-            self.assertEqual(len(costume_format.excess_doa4_hair(mods)), 6)
+            publish("s00_0")
+            for name in ("09h1", "s00_1h1"):
+                (folder / f"{name}.xpr").write_bytes(b"mine")
+                (folder / f"{name}.cat").write_bytes(b"mine")
+            publish("s00_1")  # its own hairstyles stop at the player's
+            self.assertEqual(sorted(p.name for p in folder.glob("*.xpr")), ["09h1.xpr", "s00_1.xpr", "s00_1h1.xpr"])
+            self.assertEqual((folder / "s00_1h1.xpr").read_bytes(), b"mine")
+            self.assertEqual(list(folder.glob("*.mcl")), [])
+            # The costume's slot is the import's, though the player's is lower.
+            publish("08")
+            for ext in ("xpr", "cat"):
+                (folder / f"00.{ext}").write_bytes(b"mine")
+            self.assertEqual(costume_format.find_mod_primary_slots(mods), {"kas00": (5, 8)})
+            for ext in ("xpr", "cat"):
+                (folder / f"00.{ext}").unlink()
+            # Nor is one replaced by the costume itself.
+            with self.assertRaises(OSError):
+                publish("09h1")
+            import_doa4_costumes._remove_stale_costumes(mods, "kas00")
+            self.assertEqual(sorted(p.stem for p in folder.iterdir()), ["09h1", "09h1", "s00_1h1", "s00_1h1"])
+
+    def test_pair_counts_leave_out_only_hairstyles_the_import_owns(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mods = Path(tmp)
+            import_doa4_costumes._publish_mod_dir(
+                mods, "kas00", Path("costumes/05/s00_0"), b"x", b"c", b"", [(b"x", b"c", b"")] * 3)
+            self.assertEqual(costume_format.extra_pair_counts_in(mods), {5: 1})
+            (mods / "kas00/costumes/05/00h1.xpr").write_bytes(b"x")  # a player's own, in the import's folder
+            (mods / "kas00/costumes/05/00h1.cat").write_bytes(b"c")
+            (mods / "mine/costumes/05").mkdir(parents=True)
+            (mods / "mine/costumes/05/s00_0h2.cat").write_bytes(b"c")  # replaces half of one
+            self.assertEqual(costume_format.active_costume_pairs_in(mods), {5: {"s00_0", "00h1", "s00_0h2"}})
 
     def test_import_doa4_replaces_legacy_rNN_with_stock_variant_on_reimport(self):
         cat = b"CAT\0" + bytes(20) + bytes([0x90, 1, 0, 0, 0])

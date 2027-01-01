@@ -194,6 +194,8 @@ static bool christie_team_mods = false;
 static unsigned christie_base_count = 5u;
 static bool manifest_mods = false;
 static const char *manifest_paths[8];
+static struct { char stem[12], path[2][48]; } hair_mods[64]; /* Kasumi's only mods while there are any */
+static unsigned hair_mod_count;
 static void stub_christie_unlocked(void)
 {
     if ((uint8_t)kernel_arg(1u) == 20u) kernel_return_caller_cleanup(christie_base_count);
@@ -204,6 +206,12 @@ static void stub_fallback_read(void) { kernel_return_caller_cleanup(7u); }
 const char *recomp_mod_replacement(const char *key)
 {
     if (!mods) return NULL;
+    for (unsigned i = 0u; i < hair_mod_count && strncmp(key, "costumes/05/", 12u) == 0; ++i) {
+        const size_t length = strlen(hair_mods[i].stem);
+        if (strncmp(key + 12u, hair_mods[i].stem, length) == 0 && key[12u + length] == '.')
+            return hair_mods[i].path[key[13u + length] == 'c'];
+    }
+    if (hair_mod_count != 0u) return NULL;
     if (manifest_mods) {
         if (strcmp(key, "costumes/05/00.xpr") == 0) return manifest_paths[0];
         if (strcmp(key, "costumes/05/00.cat") == 0) return manifest_paths[1];
@@ -493,6 +501,190 @@ static void test_share(void)
         const char *stem = recomp_extra_costume_stem(CHARACTER, RECOMP_EXTRA_COSTUME_FIRST + i);
         CHECK(strcmp(stem != NULL ? stem : "", own_stems[i]) == 0);
     }
+}
+
+static void add_hair_mod(const char *mod, const char *stem)
+{
+    snprintf(hair_mods[hair_mod_count].stem, sizeof hair_mods[0].stem, "%s", stem);
+    for (unsigned k = 0u; k < 2u; ++k) {
+        char *path = hair_mods[hair_mod_count].path[k];
+        snprintf(path, sizeof hair_mods[0].path[0], "ec_hair_test/%s/costumes/05/%s.%s", mod, stem, k == 0u ? "xpr" : "cat");
+        FILE *from = fopen(test_paths[k], "rb"), *to = fopen(path, "wb");
+        uint8_t bytes[61];
+        CHECK(from != NULL && to != NULL);
+        if (from == NULL || to == NULL) exit(1);
+        CHECK(fwrite(bytes, 1u, fread(bytes, 1u, sizeof bytes, from), to) == sizeof bytes);
+        fclose(from);
+        fclose(to);
+    }
+    ++hair_mod_count;
+}
+
+static void remove_hair_mods(void)
+{
+    for (unsigned i = 0u; i < hair_mod_count; ++i)
+        for (unsigned k = 0u; k < 2u; ++k) remove(hair_mods[i].path[k]);
+    hair_mod_count = 0u;
+}
+
+/* A player with one DOA4 outfit on Cos. 1, one of two colors in slot 30, their other
+   hairstyles, and outfits of their own from first up. */
+static unsigned install_hair_mods(unsigned first, unsigned own, const char *own_style, RecompCostumeUnit *units)
+{
+    static const char *const DOA4[] = {"s00_0", "s00_0h1", "s00_0h2", "s00_0h3",
+        "30", "30h1", "30h2", "30_1", "30_1h1", "30_1h2"};
+    remove_hair_mods();
+    for (unsigned i = 0u; i < sizeof DOA4 / sizeof DOA4[0]; ++i)
+        add_hair_mod(own_style != NULL && strcmp(DOA4[i], own_style) == 0 ? "mine" : "doa4", DOA4[i]);
+    for (unsigned i = 0u, slot = first; i < own; ++i, ++slot) {
+        char stem[8];
+        if (slot == 30u) ++slot;
+        snprintf(stem, sizeof stem, "%02u", slot);
+        add_hair_mod("mine", stem);
+    }
+    WORD(IDS_AT) = IDS; WORD(WIDTHS_AT) = WIDTHS; WORD(PAIRS_AT) = PAIRS; WORD(VALUES_AT) = VALUES;
+    ram[COUNT_AT] = 21u; ram[GROUPS_AT] = 20u;
+    recomp_extra_costumes_install();
+    const RecompCostumeUnit *mine;
+    const unsigned count = recomp_extra_costumes_units(&mine);
+    memcpy(units, mine, count * sizeof *units);
+    return count;
+}
+
+static unsigned file_of(unsigned id) { return WORD(WORD(PAIRS_AT) + id * 4u) & 0xffffu; }
+
+/* DOA4's hairstyles fill what the outfits leave, for one player and for two, and
+   never change which outfits two players have in common. */
+static void test_doa4_hairs(void)
+{
+    enum { MAX = 48u, FULL = 21u + MAX };
+    static RecompCostumeUnit units[3][MAX];
+    unsigned count[3];
+    static const char *const DIRS[] = {"ec_hair_test", "ec_hair_test/doa4", "ec_hair_test/doa4/costumes",
+        "ec_hair_test/doa4/costumes/05", "ec_hair_test/mine", "ec_hair_test/mine/costumes", "ec_hair_test/mine/costumes/05"};
+    for (unsigned i = 0u; i < sizeof DIRS / sizeof DIRS[0]; ++i) test_mkdir(DIRS[i]);
+    FILE *manifest = fopen("ec_hair_test/doa4/costumes/._doa4_manifest.json", "wb");
+    CHECK(manifest != NULL);
+    if (manifest == NULL) return;
+    fputs("{\"stems\": {\"a\": \"costumes/05/s00_0\", \"ah1\": \"costumes/05/s00_0h1\", \"ah2\": \"costumes/05/s00_0h2\", "
+          "\"ah3\": \"costumes/05/s00_0h3\", \"b\": \"costumes/05/30\", \"bh1\": \"costumes/05/30h1\", \"bh2\": \"costumes/05/30h2\", "
+          "\"c\": \"costumes/05/30_1\", \"ch1\": \"costumes/05/30_1h1\", \"ch2\": \"costumes/05/30_1h2\"}}", manifest);
+    fclose(manifest);
+    unlocked = 20u;
+    ram[ORDER] = CHARACTER;
+
+    /* Two of their own: everything fits, each style after its color's. */
+    count[0] = install_hair_mods(0u, 2u, NULL, units[0]);
+    CHECK(count[0] == 4u + 7u && call(0x11e410u, CHARACTER, 0u, 0u) == 23u && ram[COUNT_AT] == 21u + 12u);
+    CHECK(ram[WORD(WIDTHS_AT)] == 2u + 4u && ram[WORD(WIDTHS_AT) + 20u] == 6u);
+    CHECK(recomp_extra_costumes_hairs(CHARACTER, 0u, 0u, 1u) == 4u);
+    uint8_t g = 0u, c = 0u;
+    static const char *const ROW30[] = {"30", "30h1", "30h2", "30_1", "30_1h1", "30_1h2"};
+    unsigned own_file[2][6], own_stock[2][4];
+    for (unsigned i = 0u; i < 6u; ++i) {
+        CHECK(recomp_extra_costume_resolve_stem(CHARACTER, ROW30[i], 20u, &g, &c) && g == 20u && c == i);
+        own_file[0][i] = file_of(ram[WORD(IDS_AT) + 2u + 4u + 19u + i]);
+    }
+    for (unsigned h = 0u; h < 4u; ++h) own_stock[0][h] = file_of(ram[WORD(IDS_AT) + 2u + h]);
+    /* Each outfit is the same unit whatever styles it has, and is followed by them. */
+    for (unsigned i = 0u; i < count[0]; ++i)
+        CHECK(units[0][i].hairs == 0u && (units[0][i].group == RECOMP_COSTUME_HAIR) ==
+            ((i >= 1u && i <= 3u) || (i >= 5u && i <= 8u)));
+    const uint32_t *blends;
+    CHECK(recomp_extra_costumes_blends(&blends) == 12u);
+
+    /* 40 of their own leave five slots: the first style for each color, then the second for two. */
+    count[1] = install_hair_mods(3u, 40u, NULL, units[1]);
+    (void)call(0x11e410u, CHARACTER, 0u, 0u);
+    CHECK(count[1] == 42u + 5u && ram[COUNT_AT] == FULL);
+    CHECK(recomp_extra_costumes_hairs(CHARACTER, 0u, 0u, 1u) == 3u);
+    for (unsigned i = 0u; i < 6u; ++i) {
+        const bool fits = recomp_extra_costume_resolve_stem(CHARACTER, ROW30[i], 20u, &g, &c);
+        CHECK(fits == (i != 5u));
+        unsigned at = 0u;
+        for (unsigned k = 0u; k < g; ++k) at += ram[WORD(WIDTHS_AT) + k];
+        own_file[1][i] = fits ? file_of(ram[WORD(IDS_AT) + at + c]) : 0u;
+    }
+    for (unsigned h = 0u; h < 3u; ++h) own_stock[1][h] = file_of(ram[WORD(IDS_AT) + 2u + h]);
+
+    /* Together: 3 colors, 2 and 40 leave three slots, one style for each color, the same on both machines. */
+    uint8_t ids[3][FULL], widths[3][24];
+    uint8_t hair_id = 0u;
+    RecompCostumePin pin = {0};
+    for (unsigned local = 0u; local < 2u; ++local) {
+        if (local == 0u) (void)install_hair_mods(0u, 2u, NULL, units[2]);
+        else (void)install_hair_mods(3u, 40u, NULL, units[2]);
+        recomp_extra_costumes_share(&(RecompCostumeShare){.units = {units[0], units[1]}, .count = {count[0], count[1]}, .local = (int)local});
+        (void)call(0x11e410u, CHARACTER, 0u, 0u);
+        CHECK(ram[COUNT_AT] == FULL && ram[WORD(WIDTHS_AT)] == 2u + 2u);
+        memcpy(ids[local], ram + WORD(IDS_AT), FULL);
+        memcpy(widths[local], ram + WORD(WIDTHS_AT), 24u);
+        const uint8_t *row30 = ram + WORD(IDS_AT) + 4u + 19u;
+        CHECK(ram[WORD(WIDTHS_AT) + 20u] == 4u);
+        CHECK(file_of(ram[WORD(IDS_AT) + 2u]) == own_stock[local][0] && file_of(ram[WORD(IDS_AT) + 3u]) == own_stock[local][1]);
+        CHECK(file_of(row30[0]) == own_file[local][0] && file_of(row30[1]) == own_file[local][1] &&
+              file_of(row30[2]) == own_file[local][3] && file_of(row30[3]) == own_file[local][4]);
+        hair_id = row30[3];
+        CHECK(recomp_extra_costumes_pin(CHARACTER, hair_id, &pin) && pin.unit.group == RECOMP_COSTUME_HAIR &&
+              pin.first + 80u == hair_id && recomp_extra_costumes_watchable(&pin.unit));
+        recomp_extra_costumes_unshare(false);
+    }
+    CHECK(memcmp(ids[0], ids[1], FULL) == 0 && memcmp(widths[0], widths[1], 24u) == 0);
+
+    /* A viewer finds the files of the hairstyle in a fight by its ID alone. */
+    recomp_extra_costumes_show_pins(&pin, 1u, false);
+    CHECK(file_of(hair_id) == own_file[1][4]);
+
+    /* A spectator with none of it builds the same list, with the fight's blending for the style's stand-in. */
+    remove_hair_mods();
+    mods = false;
+    WORD(IDS_AT) = IDS; WORD(WIDTHS_AT) = WIDTHS; WORD(PAIRS_AT) = PAIRS; WORD(VALUES_AT) = VALUES;
+    ram[COUNT_AT] = 21u;
+    recomp_extra_costumes_install();
+    static uint32_t their_blends[RECOMP_COSTUME_IDS];
+    their_blends[1] = 0x0304u; /* s00_0h1, after s00_0 */
+    recomp_extra_costumes_share(&(RecompCostumeShare){.units = {units[0], units[1]}, .count = {count[0], count[1]},
+        .local = -1, .blends = their_blends});
+    (void)call(0x11e410u, CHARACTER, 0u, 0u);
+    memcpy(ids[2], ram + WORD(IDS_AT), FULL);
+    CHECK(memcmp(ids[0], ids[2], FULL) == 0);
+    (void)call(0x5c240u, 1u, CHARACTER, ids[2][3]);
+    CHECK(WORD(0x00850714u) == 0x0304u);
+
+    /* Another player may send anything: a style with no outfit, for no color, or of someone else's. */
+    RecompCostumeUnit bad[] = {units[0][1], units[0][0], units[0][1], units[0][1], units[0][1], units[0][1], units[0][1]};
+    bad[2].variants = 0u;
+    bad[3].variants = 200u;
+    bad[4].character = 99u;
+    bad[5].variants = 2u; /* of an outfit with one color */
+    bad[6].hairs = 0xffffu;
+    recomp_extra_costumes_share(&(RecompCostumeShare){.units = {bad, bad}, .count = {7u, 7u}, .local = -1});
+    (void)call(0x11e410u, CHARACTER, 0u, 0u);
+    CHECK(ram[COUNT_AT] == 22u && ram[WORD(WIDTHS_AT)] == 3u);
+
+    /* The same outfit installed twice, each with a style of its own. */
+    RecompCostumeUnit twice[] = {units[0][0], units[0][1], units[0][0], units[0][1]};
+    twice[0].group = twice[2].group = RECOMP_COSTUME_STANDALONE;
+    ++twice[3].hash;
+    recomp_extra_costumes_share(&(RecompCostumeShare){.units = {twice, twice}, .count = {4u, 4u}, .local = -1});
+    (void)call(0x11e410u, CHARACTER, 0u, 0u);
+    CHECK(ram[WORD(WIDTHS_AT) + 20u] == 2u && ram[WORD(WIDTHS_AT) + 21u] == 2u);
+    /* One only the first player has stays without, whatever follows it. */
+    recomp_extra_costumes_share(&(RecompCostumeShare){.units = {twice, twice + 1}, .count = {2u, 1u}, .local = -1});
+    (void)call(0x11e410u, CHARACTER, 0u, 0u);
+    CHECK(ram[COUNT_AT] == 22u && ram[WORD(WIDTHS_AT) + 20u] == 1u);
+    mods = true;
+
+    /* A player's own style is the outfit's, and DOA4's come after it. */
+    (void)install_hair_mods(0u, 0u, "30h1", units[2]);
+    (void)call(0x11e410u, CHARACTER, 0u, 0u);
+    for (unsigned i = 0u; i < 6u; ++i)
+        CHECK(recomp_extra_costume_resolve_stem(CHARACTER, ROW30[i], 20u, &g, &c) && g == 20u && c == i);
+    CHECK(units[2][4].group == RECOMP_COSTUME_STANDALONE && units[2][4].hairs == 1u && units[2][4].variants == 2u);
+
+    remove_hair_mods();
+    remove("ec_hair_test/doa4/costumes/._doa4_manifest.json");
+    for (unsigned i = sizeof DIRS / sizeof DIRS[0]; i-- > 0u;) test_rmdir(DIRS[i]);
 }
 
 int main(void)
@@ -1717,6 +1909,7 @@ int main(void)
         WORD(0x00df57b4u) = 0u;
     }
 
+    test_doa4_hairs();
     for (unsigned i = 0u; i < 5u; ++i) remove(test_paths[i]);
     if (!failures) puts("extra costumes passed");
     return failures != 0;

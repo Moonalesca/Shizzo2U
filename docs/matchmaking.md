@@ -189,9 +189,11 @@ stops, as when a player drops: the runner tells the host until the opponent is
 out of the session, and holds back the opponent's datagrams meanwhile, so
 character select cannot go on with two different lists. A player's cursor skips
 costumes only the other one has, and a costume the viewer lacks draws as a stock
-one of that fighter. A costume whose bone lengths differ from that stock one's
-needs both players to have it, since bones move the hit boxes; so does Christie,
-with the same files. A stand-in also drops the joint blending some stock
+one of that fighter. DOA4's extra hairstyles go in the list on their own, each
+after its costume, because how many a player has depends on their other mods.
+The slots left after both players' costumes go to those both have. A costume
+whose bone lengths differ from that stock one's needs both players to have it,
+since bones move the hit boxes; so does Christie, with the same files. A stand-in also drops the joint blending some stock
 costumes ask for (CAT tag 10), which the desync check would see; the note DOA TV
 viewers get names the fight's blending, and a spectator in the room asks a
 fighter for it, and gets no fight in an added costume before it has that. A viewer without the players' Christie,

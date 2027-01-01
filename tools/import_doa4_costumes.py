@@ -7,7 +7,7 @@ extracted disc folder (chrone.afs, chrtwo.afs, chrthree.afs), or a local folder
 of .tpr/.cat pairs, adapts each fighter's skeleton and eye-bone pivot to DOA2U's
 stock templates in private/play-disc/DOA2/datahdd2.afs, and writes mod
 additions into mods/<costume>/costumes/<fighter>/{slot,sGG_C}.{xpr,cat,mcl}. Kasumi's and Lei Fang's
-other hairstyles go beside them (h1..h3) while the fighter has slots no costume needs.
+other hairstyles go beside them (h1..h3); the game loads those that fit after every costume.
 
 Requires a built DOA2U disc in --disc (private/play-disc) and numpy
 (`pip install numpy`; plus optional `Pillow>=11.2.1` if any costume exceeds
@@ -38,7 +38,7 @@ from costume_format import (
     active_costume_keys_in,
     active_costume_pairs_in,
     allocate_primary_slot,
-    doa4_hair_in,
+    doa4_listed_stems,
     find_mod_primary_slots,
     find_mod_stock_slots,
     next_slots_in,
@@ -302,28 +302,19 @@ def _needed_heads(bodies):
     return {head for p in prefixes for head in (f"{p}aa", *HAIR_HEADS.get(p, ()))}
 
 
-def plan_doa4_hair(planned, bodies, heads, pair_counts, other_pairs):
-    """[(costume, style 1..3, head)] for the slots pair_counts and the planned costumes leave free.
+def plan_doa4_hair(planned, bodies, heads, other_pairs):
+    """[(costume, style 1..3, head)]: DOA4's other hairstyles for the planned costumes.
 
-    other_pairs: per character ID, the stems other mods have; a costume keeps the styles a player gave it.
+    other_pairs: per character ID, the stems this import does not own; a costume keeps the styles a player gave it.
     """
-    used = dict(pair_counts)
-    styles = {}
-    for name, host, rel_stem in planned:
-        char_id, _ = ALL_FIGHTERS[host]
-        used[char_id] = used.get(char_id, 0) + 1
-        if _body_needs_head(bodies[name][1]):
-            # The game stops at the first style that is missing.
-            theirs = other_pairs.get(char_id, ())
-            styles[name] = (char_id, [head for _style, head in takewhile(
-                lambda s: s[1] in heads and f"{rel_stem.name}h{s[0]}" not in theirs,
-                enumerate(HAIR_HEADS.get(name[:3], ()), 1))])
     hair = []
-    for style in range(3):  # one more for every costume before any gets its next
-        for name, (char_id, found) in sorted(styles.items()):
-            if style < len(found) and used[char_id] < MAX_EXTRA_SLOTS:
-                used[char_id] += 1
-                hair.append((name, style + 1, found[style]))
+    for name, host, rel_stem in planned:
+        if _body_needs_head(bodies[name][1]):
+            theirs = other_pairs.get(ALL_FIGHTERS[host][0], ())
+            # The game stops at the first style that is missing.
+            hair += [(name, style, head) for style, head in takewhile(
+                lambda s: s[1] in heads and f"{rel_stem.name}h{s[0]}" not in theirs,
+                enumerate(HAIR_HEADS.get(name[:3], ()), 1))]
     return hair
 
 
@@ -443,27 +434,37 @@ def _manifest_bytes(stems_map):
     return (json.dumps({"stems": dict(sorted(stems_map.items()))}, indent=2) + "\n").encode("utf-8")
 
 
+def _costume_files(mod_dir):
+    """(files an earlier import wrote, the player's own) in a costume's mod folder, relative to it."""
+    files = [p.relative_to(mod_dir) for p in sorted((mod_dir / "costumes").rglob("*"))
+             if p.is_file() and p.suffix.lower() in (".xpr", ".cat", ".mcl")]
+    listed = doa4_listed_stems(mod_dir)
+    if listed is None:  # from before the import had a manifest
+        return files, []
+    ours = [rel for rel in files if rel.with_suffix("").as_posix().lower() in listed]
+    return ours, [rel for rel in files if rel not in ours]
+
+
 def _publish_mod_dir(out_dir, name, rel_stem, xpr, cat, mcl, hair=()):
     """Stage and swap one DOA4 costume mod's files into `out_dir/name`; hair is its (xpr, cat, mcl) h1, h2, ..."""
     mod_dir = safe_mod_dir(out_dir, name)
+    installed, own = _costume_files(mod_dir)
+    own_stems = {rel.with_suffix("").as_posix().lower() for rel in own}
     new_files, stems = {}, {}
     for style, files in enumerate(((xpr, cat, mcl), *hair)):
         suffix = f"h{style}" if style else ""
         stem = rel_stem.with_name(rel_stem.name + suffix)
+        if stem.as_posix().lower() in own_stems:
+            if style:
+                break
+            raise FileExistsError(f"{mod_dir / stem} is not from this import; move it to a mod folder of its own")
         stems[name.lower() + suffix] = stem.as_posix()
         for ext, data in zip((".xpr", ".cat", ".mcl"), files):
             if data or ext != ".mcl":
                 new_files[stem.with_suffix(ext)] = data
     new_files[MANIFEST_REL] = _manifest_bytes(stems)
     new_rel_set = {p.as_posix().lower() for p in new_files}
-    remove = []
-    costumes_dir = mod_dir / "costumes"
-    if costumes_dir.is_dir():
-        for existing in sorted(costumes_dir.rglob("*")):
-            if existing.is_file() and existing.suffix.lower() in (".xpr", ".cat", ".mcl"):
-                rel = existing.relative_to(mod_dir)
-                if rel.as_posix().lower() not in new_rel_set:
-                    remove.append(rel)
+    remove = [rel for rel in installed if rel.as_posix().lower() not in new_rel_set]
     publish_mod_files(out_dir, name, new_files, remove_paths=remove)
 
 
@@ -517,14 +518,7 @@ def _christie_skeleton_path(disc_dir, christie_dir=None):
 
 def _remove_stale_costumes(out_dir, name):
     mod_dir = safe_mod_dir(out_dir, name)
-    costumes_dir = mod_dir / "costumes"
-    if not costumes_dir.is_dir():
-        return
-    stale = [
-        p.relative_to(mod_dir)
-        for p in sorted(costumes_dir.rglob("*"))
-        if p.is_file() and p.suffix.lower() in (".xpr", ".cat", ".mcl")
-    ]
+    stale, _own = _costume_files(mod_dir)
     if (mod_dir / MANIFEST_REL).is_file():
         stale.append(MANIFEST_REL)
     if stale:
@@ -572,18 +566,25 @@ def import_doa4(source_path, disc_dir, out_dir, *, only=None, jobs=4, christie_d
     # capacity so unselected costumes never fail a filtered run on a full fighter.
     if only:
         selected = {n for n in all_names if n in wanted}
-        ignore_mods = selected
     else:
         selected = all_names
-        ignore_mods = all_names
 
-    existing_next = next_slots_in(out_dir, ignore_mods=ignore_mods)
-    existing_occ = occupied_slots_in(out_dir, ignore_mods=ignore_mods)
-    other_pairs = active_costume_pairs_in(out_dir, ignore_mods=ignore_mods)
+    # What this import replaces; a player's own files in those folders count as anyone's.
+    listed = {name: doa4_listed_stems(out_dir / name) for name in selected}
+    ours = {
+        "ignore_mods": {name for name, stems in listed.items() if stems is None},
+        "ignore_rel_by_mod": {name: stems for name, stems in listed.items() if stems is not None},
+    }
+    existing_next = next_slots_in(out_dir, **ours)
+    existing_occ = occupied_slots_in(out_dir, **ours)
+    other_pairs = active_costume_pairs_in(out_dir, **ours)
     existing_pairs = {char_id: len(stems) for char_id, stems in other_pairs.items()}
-    existing_keys = active_costume_keys_in(out_dir, ignore_mods=ignore_mods)
-    installed_primaries = {k: v for k, v in all_primary.items() if k not in ignore_mods}
-    preserve_primaries = {k: v for k, v in all_primary.items() if k in ignore_mods}
+    # A player's own hairstyle beside a costume is no reason to move the costume off its column.
+    beside = {name: {*stems, *(f"{stem}h{style}" for stem in stems for style in (1, 2, 3))}
+              for name, stems in ours["ignore_rel_by_mod"].items()}
+    existing_keys = active_costume_keys_in(out_dir, ours["ignore_mods"], beside)
+    installed_primaries = {k: v for k, v in all_primary.items() if k not in selected}
+    preserve_primaries = {k: v for k, v in all_primary.items() if k in selected}
 
     planned = plan_doa4_layout(
         selected,
@@ -613,11 +614,7 @@ def import_doa4(source_path, disc_dir, out_dir, *, only=None, jobs=4, christie_d
             effect_packs.update(load_stock_effect_packs(disc_dir, {tmpl_host: templates[tmpl_host]}))
         except Exception:
             effect_errors[tmpl_host] = traceback.format_exc()
-    # An unselected costume keeps its hairstyles, which the pair counts leave out.
-    room = dict(existing_pairs)
-    for char_id, kept in doa4_hair_in(out_dir, ignore_mods).items():
-        room[char_id] = room.get(char_id, 0) + len(kept)
-    hair = plan_doa4_hair(planned, bodies, heads, room, other_pairs)
+    hair = plan_doa4_hair(planned, bodies, heads, other_pairs)
     tasks = []
     by_name = {}
     for name, host, _rel_stem in planned:

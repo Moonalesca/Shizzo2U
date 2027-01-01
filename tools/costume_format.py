@@ -854,60 +854,47 @@ def is_discoverable_extra_stem(stem):
     return False
 
 
-def _is_doa4_hair(path):
-    """True for an extra hairstyle import_doa4_costumes.py added: it uses only slots no costume needs."""
-    if path.stem[-2:-1].lower() != "h":
-        return False
+def doa4_listed_stems(mod_dir):
+    """What import_doa4_costumes.py wrote in a mod, as costumes/<fighter>/<stem>; None without its manifest."""
     try:
-        stems = json.loads((path.parents[1] / DOA4_MANIFEST).read_text(encoding="utf-8"))["stems"].values()
+        stems = json.loads((Path(mod_dir) / "costumes" / DOA4_MANIFEST).read_text(encoding="utf-8"))["stems"]
+        return {str(stem).lower() for stem in stems.values()}
+    except FileNotFoundError:
+        return None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        return False
-    # A player's own file in the same folder is not listed.
-    return path.relative_to(path.parents[2]).with_suffix("").as_posix().lower() in [str(s).lower() for s in stems]
+        return set()
 
 
-def doa4_hair_in(mods_dir, ignore_mods=()):
-    """Per fighter character ID -> [(style, mod, .xpr path)] of the installed DOA4 hairstyles that use a slot."""
-    found = [f for f in _iter_active_costume_files(mods_dir, ".xpr", ignore_mods)
-             if _is_doa4_hair(f[3]) and f[3].with_suffix(".cat").is_file()]
-    pairs = active_costume_pairs_in(mods_dir, ignore_mods) if found else {}
-    hair = {}
-    for mod, char_id, stem, path in found:
-        if stem not in pairs.get(char_id, ()):  # else another mod replaces it, in the same slot
-            hair.setdefault(char_id, []).append((stem[-1], mod, path))
-    return hair
+def _rel_stem(path):
+    return path.relative_to(path.parents[2]).with_suffix("").as_posix().lower()
 
 
-def excess_doa4_hair(mods_dir):
-    """The .xpr paths of the DOA4 hairstyles past each fighter's limit: last styles first, so no style is skipped."""
-    hair = doa4_hair_in(mods_dir)
-    counts = extra_pair_counts_in(mods_dir) if hair else {}
-    excess = []
-    for char_id, found in hair.items():
-        over = counts.get(char_id, 0) + len(found) - MAX_EXTRA_SLOTS
-        excess += [path for _style, _mod, path in sorted(found, reverse=True)[:max(over, 0)]]
-    return excess
+def _is_doa4_hair(path):
+    """True for an extra hairstyle import_doa4_costumes.py added, not a player's own in the same folder."""
+    return path.stem[-2:-1].lower() == "h" and _rel_stem(path) in (doa4_listed_stems(path.parents[2]) or ())
+
+
+def _is_own_in_doa4_mod(path):
+    """True for a player's own file in a folder import_doa4_costumes.py made."""
+    listed = doa4_listed_stems(path.parents[2])
+    return listed is not None and _rel_stem(path) not in listed
 
 
 def active_costume_pairs_in(mods_dir, ignore_mods=(), ignore_rel_by_mod=None):
     """Per fighter character ID -> set of complete runtime-discoverable extra stems across active mods.
 
-    Leaves out DOA4 hairstyles, which give way to costumes (excess_doa4_hair).
+    Leaves out DOA4 hairstyles: the game gives them only the slots no costume needs.
     """
-    xprs_by_char = {}
-    cats_by_char = {}
-    for _mod, char_id, stem, p in _iter_active_costume_files(mods_dir, ".xpr", ignore_mods, ignore_rel_by_mod):
-        if is_discoverable_extra_stem(stem) and not _is_doa4_hair(p):
-            xprs_by_char.setdefault(char_id, set()).add(stem)
-    for _mod, char_id, stem, _p in _iter_active_costume_files(mods_dir, ".cat", ignore_mods, ignore_rel_by_mod):
-        if is_discoverable_extra_stem(stem):
-            cats_by_char.setdefault(char_id, set()).add(stem)
-    out = {}
-    for c, xprs in xprs_by_char.items():
-        both = xprs & cats_by_char.get(c, set())
-        if both:
-            out[c] = both
-    return out
+    found = {".xpr": {}, ".cat": {}}
+    counted = {}
+    for suffix, by_char in found.items():
+        for _mod, char_id, stem, path in _iter_active_costume_files(mods_dir, suffix, ignore_mods, ignore_rel_by_mod):
+            if is_discoverable_extra_stem(stem):
+                by_char.setdefault(char_id, set()).add(stem)
+                if not _is_doa4_hair(path):  # also where another mod has either file: its may be the one that loads
+                    counted.setdefault(char_id, set()).add(stem)
+    pairs = {c: stems & found[".cat"].get(c, set()) & counted.get(c, set()) for c, stems in found[".xpr"].items()}
+    return {c: stems for c, stems in pairs.items() if stems}
 
 
 def active_costume_keys_in(mods_dir, ignore_mods=(), ignore_rel_by_mod=None):
@@ -954,8 +941,8 @@ def find_mod_primary_slots(mods_dir):
         if is_canonical_primary_stem(stem)
     }
     found = {}
-    for mod_low, char_id, stem, _p in _iter_active_costume_files(mods_dir, ".xpr"):
-        if mod_low in found or not is_canonical_primary_stem(stem):
+    for mod_low, char_id, stem, path in _iter_active_costume_files(mods_dir, ".xpr"):
+        if mod_low in found or not is_canonical_primary_stem(stem) or _is_own_in_doa4_mod(path):
             continue
         if (mod_low, char_id, stem) in cats:
             found[mod_low] = (char_id, int(stem))
@@ -970,8 +957,8 @@ def find_mod_stock_slots(mods_dir):
         if match is not None and match.group(3) is None and int(match.group(1)) < 24:
             cats.add((mod_low, char_id, stem))
     found = {}
-    for mod_low, char_id, stem, _p in _iter_active_costume_files(mods_dir, ".xpr"):
-        if mod_low in found:
+    for mod_low, char_id, stem, path in _iter_active_costume_files(mods_dir, ".xpr"):
+        if mod_low in found or _is_own_in_doa4_mod(path):
             continue
         match = _STOCK_EXTRA_RE.fullmatch(stem)
         if match is not None and match.group(3) is None and int(match.group(1)) < 24:

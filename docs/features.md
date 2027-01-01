@@ -747,9 +747,10 @@ costume with a different button, as with their DOA2U costumes:
 | **Y** | S | Low ponytail | |
 | **White** | Q | Braid | |
 
-Each hairstyle uses one of the 48 places, so the import adds only as many as
-fit. If you add more costumes later, the game removes hairstyles at the next
-start to make room; import DOA4 again to get back any that fit.
+Each hairstyle uses one of the fighter's 48 places. Costumes come first, so if
+you have many, the game leaves out the hairstyles that no longer fit. Online,
+you can pick the hairstyles that both players have, as far as there is room
+after both players' costumes.
 
 To play without imported costumes, set **Added Costumes** to **Off** on the launcher's
 **Gameplay** page. The game then leaves out every costume these imports made,
