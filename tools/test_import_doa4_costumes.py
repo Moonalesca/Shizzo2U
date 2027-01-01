@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import math
+import os
 from pathlib import Path
 import shutil
 import struct
@@ -1275,7 +1276,26 @@ class Doa4LayoutTests(unittest.TestCase):
             (mods / "kas00/costumes").rename(mods / "kas00/Costumes")
             self.assertEqual(run(), (files, stems))
             self.assertEqual(costume_format.extra_pair_counts_in(mods), {5: 2})
+            # Half of one is not completed: no slot was reserved for it.
+            (mods / "kas00/costumes/05/s00_0h1.cat").unlink()
+            self.assertEqual(sorted(run()[1]), ["kas00"])
             shutil.rmtree(mods / "mine")
+            # Only a folder of a selected costume inside mods is renamed.
+            for folder in (mods / "lei01", mods / "_off", Path(tmp) / "outside"):
+                (folder / "Costumes").mkdir(parents=True)
+                (folder / "Costumes/._doa4_manifest.json").write_text('{"stems": {}}', encoding="utf-8")
+            self.assertEqual(run(), (files, stems))
+            for folder in (mods / "lei01", mods / "_off"):
+                self.assertEqual([p.name for p in folder.iterdir()], ["Costumes"])
+                shutil.rmtree(folder)
+            if os.name != "nt":  # making a link needs extra rights there, and any case is the same folder
+                (mods / "kas00").rename(mods / "kept")
+                (mods / "kas00").symlink_to(Path(tmp) / "outside", target_is_directory=True)
+                with self.assertRaises(ValueError):
+                    run()
+                self.assertEqual([p.name for p in (Path(tmp) / "outside").iterdir()], ["Costumes"])
+                (mods / "kas00").unlink()
+                (mods / "kept").rename(mods / "kas00")
             # A player's own costume in the folder keeps its slot, and the import its column.
             (mods / "kas00/costumes/05/00.xpr").write_bytes(b"mine")
             (mods / "kas00/costumes/05/00.cat").write_bytes(b"mine")
