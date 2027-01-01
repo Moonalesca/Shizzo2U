@@ -387,8 +387,9 @@ and never alter match outcomes.
   repeats. One controller or the keyboard is enough, and it takes the dummy
   over from both **CPU** and **2P** until it ends. A pill shows `REC`, `PLAY`
   or `SAVED` with the time.
-  - The recording keeps your exact inputs, so left and right are the same on
-    screen: it does not mirror if the fighters swap sides.
+  - The recording works from either side: if the fighters have swapped sides,
+    left and right swap too, so toward you stays toward you. It follows a swap
+    in the middle of playback. Up and down stay the same on screen.
   - Pausing freezes a recording or playback. Leaving the fight (character
     select, menus or DOA ONLINE) erases it; it is never saved to disk.
   - **Back** alone still resets both fighters' positions, as in the original

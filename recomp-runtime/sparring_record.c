@@ -19,6 +19,7 @@ typedef enum Mode { IDLE, RECORDING, PLAYING } Mode;
 typedef enum BackState { BACK_UP, BACK_WITHHELD, BACK_USED, BACK_PASSED } BackState;
 
 static uint8_t take[RECOMP_SPARRING_RECORD_FRAMES][RECOMP_SPARRING_RECORD_PAD];
+static uint8_t take_side[RECOMP_SPARRING_RECORD_FRAMES];
 static unsigned length, position, saved_frames;
 static Mode mode;
 static bool loop_playback, ready;
@@ -62,9 +63,28 @@ static void toggle_play(void)
     position = saved_frames = 0u;
 }
 
-bool recomp_sparring_record_step(uint8_t *player, uint8_t *dummy)
+/* Swaps left and right in a pad record, as input_update_pad_state (0xfa760) lays it out. */
+static void mirror_pad(uint8_t *pad)
+{
+    for (unsigned at = 0x00u; at < 0x14u; at += 4u) { /* held, last held, pressed, released, repeat */
+        uint32_t buttons;
+        memcpy(&buttons, pad + at, sizeof buttons);
+        /* Left and right: bits 2 and 3 for the d-pad, 18 and 19 for the stick. */
+        buttons = (buttons & ~0x000c000cu) | (buttons & 0x00040004u) << 1 | (buttons & 0x00080008u) >> 1;
+        memcpy(pad + at, &buttons, sizeof buttons);
+    }
+    for (unsigned at = 0x1cu; at < 0x28u; at += 4u) { /* x of both sticks and of the d-pad as a stick */
+        int16_t x;
+        memcpy(&x, pad + at, sizeof x);
+        x = x == INT16_MIN ? INT16_MAX : (int16_t)-x;
+        memcpy(pad + at, &x, sizeof x);
+    }
+}
+
+bool recomp_sparring_record_step(uint8_t *player, uint8_t *dummy, uint8_t camera_side)
 {
     if (mode == RECORDING) {
+        take_side[length] = camera_side;
         memcpy(take[length++], player, RECOMP_SPARRING_RECORD_PAD);
         memcpy(dummy, player, RECOMP_SPARRING_RECORD_PAD);
         memset(player, 0, RECOMP_SPARRING_RECORD_PAD);
@@ -72,7 +92,8 @@ bool recomp_sparring_record_step(uint8_t *player, uint8_t *dummy)
         return true;
     }
     if (mode == PLAYING) {
-        memcpy(dummy, take[position++], RECOMP_SPARRING_RECORD_PAD);
+        memcpy(dummy, take[position], RECOMP_SPARRING_RECORD_PAD);
+        if (take_side[position++] != camera_side) mirror_pad(dummy);
         if (position == length) {
             position = 0u;
             if (!loop_playback) mode = IDLE;

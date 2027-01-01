@@ -14,8 +14,8 @@ extern "C" {
 /* Record and play back the Sparring dummy's inputs. F9 or Back + White (LB)
    records: the player's pad drives the dummy while their own fighter stands
    still. F2 or Back + Black (RB) plays the take back on the dummy. The take is
-   the game's own pad records, one per fight input frame, kept in host memory;
-   directions are absolute, so it does not mirror when the fighters swap sides. */
+   the game's own pad records, one per fight input frame, kept in host memory,
+   each with the camera side it was made on: left and right swap on the other. */
 enum {
     RECOMP_SPARRING_RECORD_FRAMES = 600, /* 10 s */
     RECOMP_SPARRING_RECORD_PAD = 0x30,   /* one g_player_pads record */
@@ -30,9 +30,10 @@ void recomp_sparring_record_frame(bool controls);
    Back alone resets positions in Sparring, so a held Back reaches the game
    when it is let go, and only if it was not used for a shortcut. */
 void recomp_sparring_record_filter_pad(uint32_t port, RecompInputGamepad *gamepad);
-/* One fight input frame, over both sides' pad records. True when the dummy's
-   record was filled in; while recording the player's is cleared too. */
-bool recomp_sparring_record_step(uint8_t *player, uint8_t *dummy);
+/* One fight input frame, over both sides' pad records; camera_side is which
+   fighter the game shows on the left. True when the dummy's record was filled
+   in; while recording the player's is cleared too. */
+bool recomp_sparring_record_step(uint8_t *player, uint8_t *dummy, uint8_t camera_side);
 
 #ifdef __cplusplus
 }
