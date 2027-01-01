@@ -693,12 +693,17 @@ static void test_doa4_hairs(void)
     for (unsigned i = 0u; i < 6u; ++i)
         CHECK(recomp_extra_costume_resolve_stem(CHARACTER, ROW30[i], 20u, &g, &c) && g == 20u && c == i);
     CHECK(units[2][4].group == RECOMP_COSTUME_STANDALONE && units[2][4].hairs == 1u && units[2][4].variants == 2u);
-    /* Theirs after a DOA4 one keeps both, even where no style fits otherwise. */
+    /* Theirs after a DOA4 one gets both their slots before any other style. */
     (void)install_hair_mods(3u, 43u, "30h2", units[2]);
     (void)call(0x11e410u, CHARACTER, 0u, 0u);
     for (unsigned i = 0u; i < 6u; ++i)
         CHECK(recomp_extra_costume_resolve_stem(CHARACTER, ROW30[i], 20u, &g, &c) == (i < 4u));
-    CHECK(units[2][1].hairs == 2u && ram[WORD(WIDTHS_AT)] == 3u);
+    CHECK(units[2][1].hairs == 0u && units[2][3].group == RECOMP_COSTUME_HAIR && ram[WORD(WIDTHS_AT)] == 3u);
+    /* But no costume's slot: one is left here, which theirs could not use. */
+    (void)install_hair_mods(3u, 44u, "30h2", units[2]);
+    (void)call(0x11e410u, CHARACTER, 0u, 0u);
+    CHECK(recomp_extra_costume_resolve_stem(CHARACTER, "47", 20u, &g, &c) && ram[WORD(WIDTHS_AT)] == 4u);
+    CHECK(!recomp_extra_costume_resolve_stem(CHARACTER, "30h1", 20u, &g, &c));
 
     remove_hair_mods();
     remove("ec_hair_test/doa4/costumes/._doa4_manifest.json");

@@ -1216,12 +1216,15 @@ class Doa4LayoutTests(unittest.TestCase):
         planned = import_doa4_costumes.plan_doa4_layout(bodies)
         heads = dict.fromkeys(("kasaa", "kasba", "kasca", "kasda", "leiaa", "leiba"), (b"", b""))
         plan = import_doa4_costumes.plan_doa4_hair
-        self.assertEqual(sorted(plan(planned, bodies, heads, ())), [
+        self.assertEqual(sorted(plan(planned, bodies, heads, (), {})), [
             ("kas00", 1, "kasca"), ("kas00", 2, "kasda"), ("kas00", 3, "kasba"), ("lei01", 1, "leiba")])
         kas00 = next(rel.name for name, _host, rel in planned if name == "kas00")
-        self.assertEqual([h[1] for h in plan(planned, bodies, heads, {(5, f"{kas00}h2")}) if h[0] == "kas00"], [1])
+        other = {(5, f"{kas00}h2")}
+        self.assertEqual([h[1] for h in plan(planned, bodies, heads, other, {}) if h[0] == "kas00"], [1])
+        ours = {"kas00": {f"costumes/05/{kas00}h2"}}  # installed, with one file replaced by another mod
+        self.assertEqual([h[1] for h in plan(planned, bodies, heads, other, ours) if h[0] == "kas00"], [1, 2, 3])
         del heads["kasda"]
-        self.assertEqual({h[1] for h in plan(planned, bodies, heads, ())}, {1})
+        self.assertEqual({h[1] for h in plan(planned, bodies, heads, (), {})}, {1})
 
     def test_import_doa4_installs_hairstyles_beside_the_costume(self):
         body = b"CAT\0" + bytes(20) + bytes([0x90, 0, 0, 0, 0])
@@ -1266,6 +1269,13 @@ class Doa4LayoutTests(unittest.TestCase):
                                      "kas00h2": "costumes/05/s00_0h2", "kas00h3": "costumes/05/s00_0h3"})
             # Neither a costume import nor this one counts them, and the column stays the costume's.
             self.assertEqual(costume_format.extra_pair_counts_in(mods), {5: 1})
+            # One that another mod retextures stays, and so does the import in a renamed folder.
+            (mods / "mine/costumes/05").mkdir(parents=True)
+            (mods / "mine/costumes/05/s00_0h1.xpr").write_bytes(b"mine")
+            (mods / "kas00/costumes").rename(mods / "kas00/Costumes")
+            self.assertEqual(run(), (files, stems))
+            self.assertEqual(costume_format.extra_pair_counts_in(mods), {5: 2})
+            shutil.rmtree(mods / "mine")
             # A player's own costume in the folder keeps its slot, and the import its column.
             (mods / "kas00/costumes/05/00.xpr").write_bytes(b"mine")
             (mods / "kas00/costumes/05/00.cat").write_bytes(b"mine")
@@ -1316,6 +1326,12 @@ class Doa4LayoutTests(unittest.TestCase):
             import_doa4_costumes._remove_stale_costumes(mods, "kas00")  # a second time too
             self.assertEqual(sorted(p.stem for p in folder.iterdir()), ["09h1", "09h1", "s00_1h1", "s00_1h1"])
             self.assertEqual(costume_format.doa4_listed_stems(mods / "kas00/costumes"), set())
+            # Also when the import's own files were already deleted.
+            publish("s00_2")
+            for path in folder.glob("s00_2*"):
+                path.unlink()
+            import_doa4_costumes._remove_stale_costumes(mods, "kas00")
+            self.assertEqual(costume_format.doa4_listed_stems(mods / "kas00/costumes"), set())
 
     def test_pair_counts_leave_out_only_hairstyles_the_import_owns(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1330,7 +1346,10 @@ class Doa4LayoutTests(unittest.TestCase):
             (mods / "kas00/costumes/05/00h1.cat").write_bytes(b"c")
             (mods / "mine/costumes/05").mkdir(parents=True)
             (mods / "mine/costumes/05/s00_0h2.cat").write_bytes(b"c")  # replaces half of one
-            self.assertEqual(costume_format.active_costume_pairs_in(mods), {5: {"s00_0", "00h1", "s00_0h1", "s00_0h2"}})
+            self.assertEqual(costume_format.active_costume_pairs_in(mods), {5: {"s00_0", "00h1"}})
+            (mods / "mine/costumes/05/s00_0h1.cat").write_bytes(b"c")  # now no DOA4 one is before it
+            self.assertEqual(costume_format.active_costume_pairs_in(mods),
+                             {5: {"s00_0", "00h1", "s00_0h1", "s00_0h2"}})
 
     def test_import_doa4_replaces_legacy_rNN_with_stock_variant_on_reimport(self):
         cat = b"CAT\0" + bytes(20) + bytes([0x90, 1, 0, 0, 0])

@@ -883,8 +883,7 @@ def _is_own_in_doa4_mod(path):
 def active_costume_pairs_in(mods_dir, ignore_mods=(), ignore_rel_by_mod=None):
     """Per fighter character ID -> set of complete runtime-discoverable extra stems across active mods.
 
-    Leaves out DOA4 hairstyles: the game gives them only the slots no costume needs. One before a
-    player's own style counts, since the game reaches theirs through it.
+    Leaves out DOA4 hairstyles and a player's own after one: the game gives them only the slots no costume needs.
     """
     found = {".xpr": {}, ".cat": {}}
     counted = {}
@@ -898,8 +897,8 @@ def active_costume_pairs_in(mods_dir, ignore_mods=(), ignore_rel_by_mod=None):
     for char_id, xprs in found[".xpr"].items():
         complete = xprs & found[".cat"].get(char_id, set())
         needed = complete & counted.get(char_id, set())
-        needed |= {stem for stem in complete if stem[-2:-1] == "h" and
-                   any(f"{stem[:-1]}{later}" in needed for later in range(int(stem[-1]) + 1, 4))}
+        needed -= {stem for stem in needed if stem[-2:-1] == "h" and
+                   any(f"{stem[:-1]}{style}" in complete - needed for style in range(1, int(stem[-1])))}
         if needed:
             pairs[char_id] = needed
     return pairs

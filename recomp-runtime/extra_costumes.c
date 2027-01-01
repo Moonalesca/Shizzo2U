@@ -726,36 +726,65 @@ static void list_local_unit(unsigned c, const CostumeRow *row, unsigned at)
     local_unit_files[local_unit_count++] = (uint8_t)first;
 }
 
-/* After every outfit, DOA4's hairstyles take the slots left: one more for each
-   color before any gets its next. Then lists the fighter's units. A hairstyle's
+static RecompCostumeSource stem_source(unsigned c, const char *stem)
+{
+    char key[48];
+    snprintf(key, sizeof key, "costumes/%02u/%s.xpr", c, stem);
+    const char *xpr = recomp_mod_replacement(key);
+    snprintf(key, sizeof key, "costumes/%02u/%s.cat", c, stem);
+    return detect_manifest_source(xpr, recomp_mod_replacement(key), c, stem, NULL, 0u);
+}
+
+/* The last hairstyle of a color that is not DOA4's, as far as the game reaches. */
+static unsigned own_hairs(unsigned c, const char *color)
+{
+    unsigned own = 0u;
+    for (unsigned h = 1u; h < MAX_HAIRS; ++h) {
+        char stem[20];
+        CostumeFile pair[2];
+        snprintf(stem, sizeof stem, "%.16sh%u", color, h);
+        if (!costume_pair_inspect(c, stem, NULL, pair)) break;
+        if (stem_source(c, stem) != RECOMP_COSTUME_SOURCE_DOA4) own = h;
+    }
+    return own;
+}
+
+/* After every outfit, DOA4's hairstyles take the slots left: first those before a
+   player's own style, with it, then one more for each color before any gets its
+   next. Then lists the fighter's units. A hairstyle's
    hash covers its outfit and the styles before it, so players who share one
    share those too. */
 static void add_doa4_hairs(unsigned c, CostumeRow *row)
 {
     const unsigned outfits = row->unit_count;
     uint64_t chain[SLOTS][MAX_COLS]; /* 0 from the first style that is missing: the game stops there */
-    uint8_t outfit_of[SLOTS];
+    uint8_t outfit_of[SLOTS], next[SLOTS][MAX_COLS];
     for (unsigned u = 0u; u < outfits; ++u) {
         const RecompCostumeUnit *unit = &row->units[u];
-        for (unsigned v = 0u; v < MAX_COLS; ++v)
+        for (unsigned v = 0u; v < MAX_COLS; ++v) {
             chain[u][v] = mix(unit->hash + v, (uint64_t)unit->hairs << 16u | (uint64_t)unit->group << 8u | unit->variants);
+            next[u][v] = (uint8_t)variant_hairs(unit, v);
+        }
     }
-    for (unsigned more = 0u; more + 1u < MAX_HAIRS; ++more) {
+    for (unsigned round = 0u; round < MAX_HAIRS; ++round) {
         for (unsigned u = 0u; u < outfits; ++u) {
             unsigned base = row->unit_first[u];
             for (unsigned v = 0u; v < row->units[u].variants; base += variant_hairs(&row->units[u], v++)) {
-                const unsigned first = row->added, style = variant_hairs(&row->units[u], v) + more;
-                if (first >= SLOTS || style >= MAX_HAIRS || chain[u][v] == 0u) continue;
-                char stem[20];
-                snprintf(stem, sizeof stem, "%.16sh%u", row->extra_stem[base], style);
-                RecompCostumeUnit hair = {.character = (uint8_t)c, .group = RECOMP_COSTUME_HAIR, .variants = (uint8_t)(v + 1u)};
-                if (!load_costume_pair(c, row, stem, &hair)) {
-                    chain[u][v] = 0u;
-                    continue;
+                const unsigned last = round == 0u ? own_hairs(c, row->extra_stem[base]) : next[u][v];
+                if (round == 0u && row->added + last + 1u > SLOTS + next[u][v]) continue; /* theirs would not fit */
+                while (next[u][v] <= last && next[u][v] < MAX_HAIRS && row->added < SLOTS && chain[u][v] != 0u) {
+                    const unsigned first = row->added, style = next[u][v]++;
+                    char stem[20];
+                    snprintf(stem, sizeof stem, "%.16sh%u", row->extra_stem[base], style);
+                    RecompCostumeUnit hair = {.character = (uint8_t)c, .group = RECOMP_COSTUME_HAIR, .variants = (uint8_t)(v + 1u)};
+                    if (!load_costume_pair(c, row, stem, &hair)) {
+                        chain[u][v] = 0u;
+                        break;
+                    }
+                    chain[u][v] = hair.hash = mix(hair.hash, chain[u][v]);
+                    outfit_of[row->unit_count] = (uint8_t)u;
+                    place_hair(row, u, &hair, style, first, (uint8_t)first);
                 }
-                chain[u][v] = hair.hash = mix(hair.hash, chain[u][v]);
-                outfit_of[row->unit_count] = (uint8_t)u;
-                place_hair(row, u, &hair, style, first, (uint8_t)first);
             }
         }
     }
@@ -784,30 +813,6 @@ static void publish_row(unsigned c)
     row->visible = 0xffu;
     if (lists) show_groups(c, row->stock_groups);
     else *recomp_memory(ID_COUNT + c, 1u) = row->stock_count;
-}
-
-static RecompCostumeSource stem_source(unsigned c, const char *stem)
-{
-    char key[48];
-    snprintf(key, sizeof key, "costumes/%02u/%s.xpr", c, stem);
-    const char *xpr = recomp_mod_replacement(key);
-    snprintf(key, sizeof key, "costumes/%02u/%s.cat", c, stem);
-    return detect_manifest_source(xpr, recomp_mod_replacement(key), c, stem, NULL, 0u);
-}
-
-/* The last hairstyle of a color that is not DOA4's: it and those before it are
-   part of the outfit, and add_doa4_hairs adds any after it. */
-static unsigned own_hairs(unsigned c, const char *color)
-{
-    unsigned own = 0u;
-    for (unsigned h = 1u; h < MAX_HAIRS; ++h) {
-        char stem[20];
-        CostumeFile pair[2];
-        snprintf(stem, sizeof stem, "%.16sh%u", color, h);
-        if (!costume_pair_inspect(c, stem, NULL, pair)) break;
-        if (stem_source(c, stem) != RECOMP_COSTUME_SOURCE_DOA4) own = h;
-    }
-    return own;
 }
 
 /* Slots in the order their costumes are listed: each game's together, oldest game first,
@@ -852,9 +857,9 @@ static void install_row(unsigned c)
             RecompCostumeUnit unit = {.character = (uint8_t)c, .group = (uint8_t)g, .variants = 1u};
             const unsigned first = row->added;
             if (!load_costume_pair(c, row, stem, &unit)) continue;
-            const unsigned own = own_hairs(c, stem);
-            for (unsigned h = 1u; h <= own && row->added < SLOTS; ++h) {
+            for (unsigned h = 1u; h < MAX_HAIRS && row->added < SLOTS; ++h) {
                 snprintf(stem, sizeof stem, "s%02u_%uh%u", g, col, h);
+                if (stem_source(c, stem) == RECOMP_COSTUME_SOURCE_DOA4) break; /* add_doa4_hairs */
                 if (!load_costume_pair(c, row, stem, &unit)) break;
                 ++unit.hairs;
             }
@@ -877,10 +882,10 @@ static void install_row(unsigned c)
                 if (col == 0u) break;
                 continue;
             }
-            const unsigned own = own_hairs(c, stem);
-            for (unsigned h = 1u; h <= own && row->added < SLOTS; ++h) {
+            for (unsigned h = 1u; h < MAX_HAIRS && row->added < SLOTS; ++h) {
                 if (col == 0u) snprintf(stem, sizeof stem, "%02uh%u", slot, h);
                 else snprintf(stem, sizeof stem, "%02u_%uh%u", slot, col, h);
+                if (stem_source(c, stem) == RECOMP_COSTUME_SOURCE_DOA4) break; /* add_doa4_hairs */
                 if (!load_costume_pair(c, row, stem, &unit)) break;
                 unit.hairs = (uint16_t)(unit.hairs + (1u << 2u * unit.variants));
             }
