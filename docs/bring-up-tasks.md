@@ -859,6 +859,15 @@ pausing and the camera still read the live pad. The take holds 600 passes and
 is dropped at the first Swap outside an offline Sparring fight. The pass also
 needs `recomp_game_in_active_fight`, so a pause freezes it.
 
+Each pass also keeps the camera side (`0x87d49f`), which the game reads left
+and right as forward or back by (`0x11f70`, `0x1a270`). Playback on the other
+side swaps left and right in the record: bits 2/3 and 18/19 of its five button
+words (`0x00` to `0x10`) and the sign of the three x values (`0x1c`, `0x20`,
+`0x24`), as `input_update_pad_state` (`0xfa760`) lays them out. In the real
+game a take made before a throw swapped the fighters gave the same walk, punch
+and hold after it; the same side-step stays toward the same edge of the screen,
+so it is the other of its two moves.
+
 Sparring reads Back itself: `0x2928f0` tests a press on its pad and calls
 `0x291f00`, which resets both fighters through `0x1112e0`. The Back + LB / RB
 shortcuts therefore withhold Back in a Sparring fight and deliver it when it is

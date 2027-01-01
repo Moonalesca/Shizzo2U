@@ -27,6 +27,7 @@ enum {
     PADS = 0x00a94a70u,
     PAD_SIZE = 0x30u,
     PAD_COUNT = 4u,
+    CAMERA_SIDE = 0x0087d49fu,       /* the game reads left and right as forward or back by it */
 };
 
 extern void sub_0001F4C0(void);
@@ -84,7 +85,7 @@ static void begin_input(void)
     uint8_t *dummy = inputs + side * PAD_SIZE, *player = inputs + (1u - side) * PAD_SIZE;
     memcpy(saved.inputs, inputs, sizeof saved.inputs);
     unsigned pad = PAD_COUNT;
-    if (recomp_game_in_active_fight() && recomp_sparring_record_step(player, dummy))
+    if (recomp_game_in_active_fight() && recomp_sparring_record_step(player, dummy, *byte_at(CAMERA_SIDE)))
         pad = *byte_at(PLAYER_PAD_INDEX + 1u - side); /* the player's button mapping */
     else if (enabled)
         pad = copy_free_pad(dummy);

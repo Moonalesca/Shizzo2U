@@ -23,6 +23,7 @@ enum {
     CONNECTED_PADS = 0x00a94a68u,
     PADS = 0x00a94a70u,
     PAD_SIZE = 0x30u,
+    CAMERA_SIDE = 0x0087d49fu,
     START = 0x10u,
     BACK = 0x20u,
     BLACK = 4u,
@@ -49,6 +50,8 @@ static uint8_t *b(uint32_t address) { return recomp_memory(address, 1u); }
 static bool in_fight, active_fight, keys[RECOMP_INPUT_HOST_KEY_COUNT], bound[RECOMP_INPUT_HOST_KEY_COUNT];
 static unsigned failures, player;
 static uint8_t seen_player, seen_dummy; /* what the fight's input pass read */
+static uint8_t seen_record[PAD_SIZE];   /* the dummy's, in full */
+static bool mixed_records;              /* records that are not one repeated byte */
 
 bool recomp_vs_cpu_active(void) { return false; }
 bool recomp_game_in_fight(void) { return in_fight; }
@@ -67,7 +70,7 @@ static void expect(const char *name, bool ok)
 static uint8_t whole_record(unsigned side)
 {
     const uint8_t *record = b(PLAYER_PADS + side * PAD_SIZE);
-    for (unsigned i = 1u; i < PAD_SIZE; ++i) expect("whole record", record[i] == record[0]);
+    if (!mixed_records) for (unsigned i = 1u; i < PAD_SIZE; ++i) expect("whole record", record[i] == record[0]);
     return record[0];
 }
 
@@ -78,6 +81,7 @@ void sub_0001F4C0(void)
         const bool lent = *b(HUMAN + dummy * SIDE_STRIDE) == 1u;
         seen_player = whole_record(player);
         seen_dummy = lent ? whole_record(dummy) : NOT_LENT;
+        memcpy(seen_record, b(PLAYER_PADS + dummy * PAD_SIZE), PAD_SIZE);
     }
     kernel_return_caller_cleanup(0u);
 }
@@ -99,19 +103,26 @@ static void sparring(unsigned side)
     *b(SIDE_IN_USE + 1u - side) = *b(HUMAN + (1u - side) * SIDE_STRIDE) = 0u;
 }
 
-/* One game frame: the fight's input pass with this input from the player, then the Swap. */
-static void frame(uint8_t input)
+/* One game frame: the fight's input pass with this record from the player, then the Swap. */
+static void frame_record(const uint8_t *input)
 {
     uint8_t *mine = b(PLAYER_PADS + player * PAD_SIZE), *theirs = b(PLAYER_PADS + (1u - player) * PAD_SIZE);
-    memset(mine, input, PAD_SIZE);
+    memcpy(mine, input, PAD_SIZE);
     memset(theirs, 0xeeu, PAD_SIZE);
     for (uint32_t slot = 0u; slot < 4u; ++slot)
         kernel_call_lifted(recomp_sparring_dummy_lookup_manual(STICK_BITS), &slot, 1u);
     kernel_call_lifted(recomp_sparring_dummy_lookup_manual(POPUP_UPDATE), NULL, 0u);
-    expect("guest records restored", mine[0] == input && mine[PAD_SIZE - 1u] == input &&
+    expect("guest records restored", memcmp(mine, input, PAD_SIZE) == 0 &&
         theirs[0] == 0xeeu && theirs[PAD_SIZE - 1u] == 0xeeu &&
         *b(HUMAN + (1u - player) * SIDE_STRIDE) == 0u && *b(PLAYER_PAD_INDEX + 1u - player) == 0xffu);
     recomp_sparring_record_frame(active_fight);
+}
+
+static void frame(uint8_t input)
+{
+    uint8_t record[PAD_SIZE];
+    memset(record, input, sizeof record);
+    frame_record(record);
 }
 
 static void tap(RecompInputHostKey key)
@@ -201,6 +212,59 @@ static void frame_cap(void)
     }
     frame(9u);
     expect("600 frames end", seen_dummy == NOT_LENT);
+}
+
+/* A pad record with the d-pad and both sticks at the given words and x values. */
+static void directions(uint8_t *record, uint32_t held, uint32_t pressed, int16_t right_x, int16_t left_x)
+{
+    const int16_t up = 0x6000;
+    memset(record, 0, PAD_SIZE);
+    memcpy(record, &held, 4u);
+    memcpy(record + 8u, &pressed, 4u);
+    memcpy(record + 0x1cu, &right_x, 2u);
+    memcpy(record + 0x20u, &left_x, 2u);
+    memcpy(record + 0x22u, &up, 2u);
+}
+
+static void side_swap(void)
+{
+    /* Up, left and a button; then right, with the stick at its end. */
+    uint8_t first[PAD_SIZE], second[PAD_SIZE], first_mirrored[PAD_SIZE], second_mirrored[PAD_SIZE];
+    directions(first, 0x00058005u, 0x00040004u, 0x100, INT16_MIN);
+    directions(first_mirrored, 0x00098009u, 0x00080008u, -0x100, INT16_MAX);
+    directions(second, 0x00080008u, 0x00080000u, 0, 0x7000);
+    directions(second_mirrored, 0x00040004u, 0x00040000u, 0, -0x7000);
+
+    mixed_records = true;
+    for (uint8_t recorded = 0u; recorded < 2u; ++recorded) {
+        *b(CAMERA_SIDE) = recorded;
+        RECORD();
+        frame_record(first);
+        expect("recording is never mirrored", memcmp(seen_record, first, PAD_SIZE) == 0);
+        *b(CAMERA_SIDE) = 1u - recorded; /* the fighters cross during the take */
+        frame_record(second);
+        expect("nor after a cross", memcmp(seen_record, second, PAD_SIZE) == 0);
+        RECORD();
+
+        PLAY();
+        *b(CAMERA_SIDE) = recorded;
+        frame(0u);
+        expect("same side: exact", memcmp(seen_record, first, PAD_SIZE) == 0);
+        *b(CAMERA_SIDE) = 1u - recorded;
+        frame(0u);
+        expect("same cross: exact", memcmp(seen_record, second, PAD_SIZE) == 0);
+
+        PLAY();
+        frame(0u);
+        expect("other side: mirrored", memcmp(seen_record, first_mirrored, PAD_SIZE) == 0);
+        *b(CAMERA_SIDE) = recorded;
+        frame(0u);
+        expect("other cross: mirrored", memcmp(seen_record, second_mirrored, PAD_SIZE) == 0);
+    }
+    mixed_records = false;
+    *b(CAMERA_SIDE) = 0u;
+    RECORD();
+    RECORD(); /* leaves an empty take */
 }
 
 static void gating(void)
@@ -340,6 +404,7 @@ int main(void)
     for (unsigned side = 0u; side < 2u; ++side) {
         sparring(side);
         record_and_play();
+        side_swap();
     }
     frame_cap();
     gating();
