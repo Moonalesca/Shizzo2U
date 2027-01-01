@@ -260,6 +260,12 @@ static void side_swap(void)
         *b(CAMERA_SIDE) = recorded;
         frame(0u);
         expect("other cross: mirrored", memcmp(seen_record, second_mirrored, PAD_SIZE) == 0);
+
+        PLAY(); /* only the recorded side changes, so mirroring starts mid-take */
+        frame(0u);
+        expect("before the cross: exact", memcmp(seen_record, first, PAD_SIZE) == 0);
+        frame(0u);
+        expect("after the cross: mirrored", memcmp(seen_record, second_mirrored, PAD_SIZE) == 0);
     }
     mixed_records = false;
     *b(CAMERA_SIDE) = 0u;
