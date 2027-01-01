@@ -438,11 +438,14 @@ def _manifest_bytes(stems_map):
 
 def _imported_stems(mod_dir):
     """What an earlier import wrote in a costume's mod folder, as costumes/<fighter>/<stem>."""
-    listed = doa4_listed_stems(mod_dir / "costumes")
+    costumes = mod_dir / "costumes"
+    if not costumes.is_dir():  # on Linux the game also finds one renamed to Costumes
+        costumes = next((d for d in mod_dir.glob("*") if d.name.lower() == "costumes"), costumes)
+    listed = doa4_listed_stems(costumes)
     if listed is not None:
         return listed
     # No release imported without a manifest; builds before the first one did, as rNN.
-    return {f"costumes/{p.parent.name}/{p.stem}".lower() for p in (mod_dir / "costumes").glob("*/*")
+    return {f"costumes/{p.parent.name}/{p.stem}".lower() for p in costumes.glob("*/*")
             if re.fullmatch(r"r[0-9]{2}", p.stem.lower())}
 
 
@@ -584,12 +587,6 @@ def import_doa4(source_path, disc_dir, out_dir, *, only=None, jobs=4, christie_d
     else:
         selected = all_names
 
-    for name in selected:
-        for manifest in list((out_dir / name).glob(f"*/{DOA4_MANIFEST}")):
-            costumes = manifest.parent  # on Linux the game finds Costumes too, but this import writes costumes
-            if costumes.name.lower() == "costumes" and not costumes.with_name("costumes").exists():
-                costumes.rename(safe_mod_dir(out_dir, name) / "costumes")
-
     # What this import replaces; a player's own files in those folders count as anyone's.
     ours = {name: _imported_stems(out_dir / name) for name in selected}
     existing_next = next_slots_in(out_dir, ignore_rel_by_mod=ours)
@@ -637,8 +634,10 @@ def import_doa4(source_path, disc_dir, out_dir, *, only=None, jobs=4, christie_d
         except Exception:
             effect_errors[tmpl_host] = traceback.format_exc()
     # Only whole pairs were counted above, so half of one is not kept.
-    whole = {name: {stem for stem in stems if _primary_installed(out_dir, name, Path(stem))} for name, stems in ours.items()}
-    hair = plan_doa4_hair(planned, bodies, heads, active_costume_keys_in(out_dir, ignore_rel_by_mod=ours), whole)
+    pairs = active_costume_keys_in(out_dir, suffixes=(".xpr",)) & active_costume_keys_in(out_dir, suffixes=(".cat",))
+    whole = {f"costumes/{c:02d}/{stem}" for c, stem in pairs}
+    hair = plan_doa4_hair(planned, bodies, heads, active_costume_keys_in(out_dir, ignore_rel_by_mod=ours),
+                          {name: stems & whole for name, stems in ours.items()})
     tasks = []
     by_name = {}
     for name, host, _rel_stem in planned:

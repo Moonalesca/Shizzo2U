@@ -904,10 +904,10 @@ def active_costume_pairs_in(mods_dir, ignore_mods=(), ignore_rel_by_mod=None):
     return pairs
 
 
-def active_costume_keys_in(mods_dir, ignore_mods=(), ignore_rel_by_mod=None):
-    """Set of `(char_id, stem)` keys present (.xpr or .cat) across active mods."""
+def active_costume_keys_in(mods_dir, ignore_mods=(), ignore_rel_by_mod=None, suffixes=(".xpr", ".cat")):
+    """Set of `(char_id, stem)` keys present with any of `suffixes` across active mods."""
     keys = set()
-    for suffix in (".xpr", ".cat"):
+    for suffix in suffixes:
         for _mod, char_id, stem, _p in _iter_active_costume_files(mods_dir, suffix, ignore_mods, ignore_rel_by_mod):
             keys.add((char_id, stem))
     return keys
