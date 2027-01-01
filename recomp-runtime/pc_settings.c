@@ -188,7 +188,7 @@ extern void sub_000FE450(void);
 
 #define COUNT(list) (sizeof (list) / sizeof (list)[0])
 static const uint8_t CHOICES[PC_ROWS] = {COUNT(RECOMP_PC_HEIGHTS), COUNT(RECOMP_PC_SAMPLES), 2u,
-    COUNT(RECOMP_PC_SHARPNESS), 2u, 2u, COUNT(RECOMP_PC_SCREENS), 3u, 2u, 2u, 2u, 2u, 2u, 2u, 2u, 18u, 4u, 4u, 2u, 3u,
+    COUNT(RECOMP_PC_SHARPNESS), 2u, 2u, COUNT(RECOMP_PC_SCREENS), 3u, 2u, 2u, 2u, 2u, 3u, 2u, 2u, 18u, 4u, 4u, 2u, 3u,
     101u, 101u, 101u, 2u, RECOMP_PC_HUD_SCOPES, RECOMP_PC_HUD_SCOPES, 2u, 10u, 2u, 4u, COUNT(RECOMP_PC_FPS_VALUES), 3u, 4u, 2u, 2u,
     RECOMP_VS_CPU_LEVEL_CHOICES, 2u, RECOMP_PC_CHAT_VOLUMES, 1u, /* the microphone's Default; choices_of counts the devices */
     RECOMP_INPUT_SOCD_MODES, COUNT(RECOMP_PC_DEADZONES)};
@@ -246,7 +246,7 @@ static bool live[PC_ROWS], after_online[PC_ROWS];
    row shows when it has no name, and the selected setting's help line, which
    format_setting_help writes into a guest buffer. */
 enum {
-    VALUE_COUNT = 5 + 4 + 2 + 4 + 2 + 2 + 5 + 3 + 2 + 2 + 2 + 2 + 2 + 2 + 2 + 18 + 4 + 4 + 2 + 3 + 2 + 3 + 3 + 2 + 10 + 2 + 4 + COUNT(RECOMP_PC_FPS_VALUES) + 3 + 4 + 2 + 2 + RECOMP_VS_CPU_LEVEL_CHOICES + 2 + RECOMP_PC_CHAT_VOLUMES + 1 + RECOMP_INPUT_SOCD_MODES + COUNT(RECOMP_PC_DEADZONES),
+    VALUE_COUNT = 5 + 4 + 2 + 4 + 2 + 2 + 5 + 3 + 2 + 2 + 2 + 2 + 3 + 2 + 2 + 18 + 4 + 4 + 2 + 3 + 2 + 3 + 3 + 2 + 10 + 2 + 4 + COUNT(RECOMP_PC_FPS_VALUES) + 3 + 4 + 2 + 2 + RECOMP_VS_CPU_LEVEL_CHOICES + 2 + RECOMP_PC_CHAT_VOLUMES + 1 + RECOMP_INPUT_SOCD_MODES + COUNT(RECOMP_PC_DEADZONES),
         /* CHOICES' sum, less the game's volumes, which have no messages */
     MSG_ROWS = 0, MSG_VALUES = PC_ROWS, MSG_CATEGORIES = MSG_VALUES + VALUE_COUNT,
     MSG_CATEGORY_HELP = MSG_CATEGORIES + CATEGORIES,

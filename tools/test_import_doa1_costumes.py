@@ -466,6 +466,29 @@ class ConverterTests(unittest.TestCase):
         self.assertAlmostEqual(costume_format.f32s(moved, 0x18 + 0x14, 3)[1], -0.03, places=6)
         self.assertEqual(costume_format.f32s(moved, 0x7C + 0x14, 3)[1], 0.0)
 
+    def test_stage_light_reaches_every_mesh(self):
+        mesh = self.mesh(0.0)
+        opaque, blended = (bytearray(0x80) for _ in range(2))
+        struct.pack_into("<I", blended, 0, 0x80000001)
+        for record, kind in ((opaque, 2), (blended, 3)):
+            struct.pack_into("<I", record, costume_doa1.MAT_TEXTURES, 1)
+            struct.pack_into("<I", record, costume_doa1.MAT_STAGES + costume_doa1.STAGE_KIND, kind)
+        mesh.strips = [(opaque, np.arange(3)), (blended, np.arange(3))]
+        costume_doa1._light([mesh])
+        self.assertEqual([costume_format.u32(record, costume_doa1.MAT_STAGES + costume_doa1.STAGE_KIND)
+                          for record in (opaque, blended)], [0, 1])
+
+    def test_smooth_normals_agree_where_polygons_meet(self):
+        # A ridge along Y whose sides have vertices of their own; the last vertex has no triangle.
+        verts = np.zeros((7, 8), "f4")
+        verts[:, :3] = [(-1, 0, 0), (0, 0, 1), (0, 1, 1), (1, 0, 0), (0, 1, 1), (0, 0, 1), (5, 5, 5)]
+        verts[:, 3] = 1
+        mesh = costume_doa1._Mesh(verts, [(bytearray(0x80), np.array([0, 1, 2])), (bytearray(0x80), np.array([3, 4, 5]))])
+        costume_doa1._smooth_normals(mesh)
+        half = 0.5 ** 0.5
+        np.testing.assert_allclose(verts[:, 3:6], [(-half, 0, half), (0, 0, 1), (0, 0, 1), (half, 0, half),
+                                                   (0, 0, 1), (0, 0, 1), (1, 0, 0)], atol=1e-6)
+
     def test_each_hand_shape_shows_one_doa1_hand(self):
         # Stock shapes 1 to 3 are a fist, a flat hand and a pose DOA1U has no hand for.
         poses = ([(1, 1), (6, 2), (3, 3)], {})

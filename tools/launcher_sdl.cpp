@@ -103,7 +103,7 @@ Row kRows[] = {
     {"Intro Movies", 2, false, "Experience", "Skip jumps straight to the title screen at boot"},
     {"Main Menu", 2, false, nullptr, "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row"},
     {"Unlocks", 2, false, nullptr, "Earn offers only profile-earned items; Everything never overwrites your save"},
-    {"CPU Costumes", 2, false, nullptr, "Random dresses CPU opponents in any unlocked costume; offline only"},
+    {"CPU Costumes", 3, false, nullptr, "Random dresses CPU opponents in any unlocked costume, and No DOA1 leaves out the DOA1 ones; offline only"},
     {"Added Costumes", 2, true, nullptr, "Off hides costumes imported from other DOA games and stops importing more; your own mods stay"},
     {"Christie", 2, true, nullptr, "Off takes Christie off the roster, gives Random its slot back and stops importing her"},
     {"Free Camera", 2, true, "Tools", "Press F1 or click the right stick to fly the camera and take screenshots"},
@@ -181,6 +181,7 @@ struct Settings {
     bool check_updates = true;
     bool unlock_all = true;
     bool random_cpu_costumes = false;
+    bool cpu_doa1_costumes = true;
     bool added_costumes = true;
     bool christie = true;
     bool free_camera = false;
@@ -616,6 +617,7 @@ Settings loadSettings(const std::string &path, SettingEntries *out_entries = nul
     settings.swimsuits = entryBool(entries, "swimsuits", true);
     settings.start_favorite = entryBool(entries, "swimsuit_start_favorite", false);
     settings.random_cpu_costumes = entryBool(entries, "randomCpuCostumes", false);
+    settings.cpu_doa1_costumes = entryBool(entries, "cpuDoa1Costumes", true);
     settings.added_costumes = entryBool(entries, "addedCostumes", true);
     settings.christie = entryBool(entries, "christie", true);
     settings.dedication = entryBool(entries, "dedicationCard", true);
@@ -662,7 +664,8 @@ bool saveExtras(const std::string &path, bool added_costumes, bool christie)
 }
 
 bool saveSettings(const std::string &path, const Settings &settings,
-                  bool write_voice_chat = true, bool write_text_chat = true)
+                  bool write_voice_chat = true, bool write_text_chat = true,
+                  bool write_cpu_costumes = true)
 {
     SettingEntries entries;
     if (!readEntries(path, entries)) return false;
@@ -699,7 +702,12 @@ bool saveSettings(const std::string &path, const Settings &settings,
     put("freeCamera", settings.free_camera ? "true" : "false");
     put("swimsuits", settings.swimsuits ? "true" : "false");
     put("swimsuit_start_favorite", settings.start_favorite ? "true" : "false");
-    put("randomCpuCostumes", settings.random_cpu_costumes ? "true" : "false");
+    // Keep newer in-game CPU costume settings unless this launcher row was edited or missing on disk.
+    if (write_cpu_costumes || findEntry(entries, "randomCpuCostumes") == nullptr ||
+        findEntry(entries, "cpuDoa1Costumes") == nullptr) {
+        put("randomCpuCostumes", settings.random_cpu_costumes ? "true" : "false");
+        put("cpuDoa1Costumes", settings.cpu_doa1_costumes ? "true" : "false");
+    }
     put("addedCostumes", settings.added_costumes ? "true" : "false");
     put("christie", settings.christie ? "true" : "false");
     put("dedicationCard", settings.dedication ? "true" : "false");
@@ -982,6 +990,7 @@ struct Launcher {
     bool hit_voices_edited_during_task = false;
     bool voice_chat_edited = false;
     bool text_chat_edited = false;
+    bool cpu_costumes_edited = false;
     std::string optional_last_error;
     // Disc detection via tools/import_soundtrack.py --detect.
     SDL_Process *detect = nullptr;
@@ -1158,7 +1167,7 @@ struct Launcher {
         case SKIP_INTRO: return value ? "Skip" : "Play";
         case MAIN_MENU: return value ? "Original" : "Grouped";
         case UNLOCKS: return value ? "Earn" : "Everything";
-        case CPU_COSTUMES: return value ? "Random" : "Default";
+        case CPU_COSTUMES: return value == 2 ? "No DOA1" : value ? "Random" : "Default";
         case DEDICATION: return value ? "Hide" : "Show";
         case STAGE_SELECT: return value ? "Original" : "Wide Hero";
         case TEXTURE_DUMP: return kDumpLabels[value];
@@ -1243,6 +1252,7 @@ struct Launcher {
         if (item == HIT_VOICES && build != nullptr) hit_voices_edited_during_task = true;
         if (item == VOICE_CHAT) voice_chat_edited = true;
         if (item == TEXT_CHAT) text_chat_edited = true;
+        if (item == CPU_COSTUMES) cpu_costumes_edited = true;
         if (item == GAME) refreshGameState();
     }
 
@@ -3444,6 +3454,11 @@ bool expectedSchemaChoices(Item item, std::vector<SchemaChoiceSpec> &out)
         out.push_back({SchemaValue::makeString("normal"), {{"hitVoices", SchemaValue::makeBool(true)}}});
         out.push_back({SchemaValue::makeString("loud"), {{"hitVoices", SchemaValue::makeBool(true)}}});
         return true;
+    case CPU_COSTUMES:
+        out.push_back({SchemaValue::makeBool(false), {{"cpuDoa1Costumes", SchemaValue::makeBool(true)}}});
+        out.push_back({SchemaValue::makeBool(true), {{"cpuDoa1Costumes", SchemaValue::makeBool(true)}}});
+        out.push_back({SchemaValue::makeBool(true), {{"cpuDoa1Costumes", SchemaValue::makeBool(false)}}});
+        return true;
     case VOICE_CHAT:
         for (const char *v : kVoiceChats) out.push_back({SchemaValue::makeString(v), {}});
         return true;
@@ -3461,7 +3476,7 @@ bool expectedSchemaChoices(Item item, std::vector<SchemaChoiceSpec> &out)
         out.push_back({SchemaValue::makeBool(false), {}});
         return true;
     case SMAA: case AO: case UI_UPSCALE: case VRR: case SURROUND: case SKIP_INTRO:
-    case CPU_COSTUMES: case ADDED_COSTUMES: case CHRISTIE: case STAGE_SELECT: case FREE_CAMERA: case SWIMSUITS:
+    case ADDED_COSTUMES: case CHRISTIE: case STAGE_SELECT: case FREE_CAMERA: case SWIMSUITS:
     case START_FAVORITE: case CHECK_UPDATES:
         out.push_back({SchemaValue::makeBool(false), {}});
         out.push_back({SchemaValue::makeBool(true), {}});
@@ -3749,7 +3764,7 @@ int main(int argc, char **argv)
     launcher.choice[SKIP_INTRO] = settings.skip_intro ? 1 : 0;
     launcher.choice[CHECK_UPDATES] = settings.check_updates ? 1 : 0;
     launcher.choice[UNLOCKS] = settings.unlock_all ? 0 : 1;
-    launcher.choice[CPU_COSTUMES] = settings.random_cpu_costumes ? 1 : 0;
+    launcher.choice[CPU_COSTUMES] = !settings.random_cpu_costumes ? 0 : settings.cpu_doa1_costumes ? 1 : 2;
     launcher.choice[ADDED_COSTUMES] = settings.added_costumes ? 1 : 0;
     launcher.choice[CHRISTIE] = settings.christie ? 1 : 0;
     launcher.choice[FREE_CAMERA] = settings.free_camera ? 1 : 0;
@@ -3765,6 +3780,7 @@ int main(int argc, char **argv)
     applySchema(launcher, saved_entries, settings_readable);
     const int loaded_voice_chat = launcher.choice[VOICE_CHAT];
     const int loaded_text_chat = launcher.choice[TEXT_CHAT];
+    const int loaded_cpu_costumes = launcher.choice[CPU_COSTUMES];
     launcher.refreshGameState();
     if (launcher.updater_available && launcher.choice[CHECK_UPDATES] != 0) launcher.startUpdate(true);
     if (launcher.needs_rebuild) launcher.startUpdateBuild();
@@ -3959,6 +3975,7 @@ int main(int argc, char **argv)
         settings.check_updates = launcher.choice[CHECK_UPDATES] != 0;
         settings.unlock_all = launcher.choice[UNLOCKS] == 0;
         settings.random_cpu_costumes = launcher.choice[CPU_COSTUMES] != 0;
+        settings.cpu_doa1_costumes = launcher.choice[CPU_COSTUMES] != 2;
         settings.added_costumes = launcher.choice[ADDED_COSTUMES] != 0;
         settings.christie = launcher.choice[CHRISTIE] != 0;
         settings.free_camera = launcher.choice[FREE_CAMERA] != 0;
@@ -3972,7 +3989,8 @@ int main(int argc, char **argv)
         if (result != 0 && launcher.choice[WIDESCREEN] == loaded_screen) settings.screen = loaded.screen;
         const bool write_voice_chat = launcher.voice_chat_edited || launcher.choice[VOICE_CHAT] != loaded_voice_chat;
         const bool write_text_chat = launcher.text_chat_edited || launcher.choice[TEXT_CHAT] != loaded_text_chat;
-        if (!saveSettings(settings_path, settings, write_voice_chat, write_text_chat)) {
+        const bool write_cpu_costumes = launcher.cpu_costumes_edited || launcher.choice[CPU_COSTUMES] != loaded_cpu_costumes;
+        if (!saveSettings(settings_path, settings, write_voice_chat, write_text_chat, write_cpu_costumes)) {
             std::fprintf(stderr, "launcher: cannot write %s\n", settings_path.c_str());
             if (result == 0) result = 1;
         }

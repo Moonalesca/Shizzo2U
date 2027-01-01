@@ -605,8 +605,8 @@ class LauncherForm : Form
     string importedDiscsSummary;
     int savedScreenIndex;
     string savedShape;
-    int savedVoiceChatIndex, savedTextChatIndex;
-    bool voiceChatEdited, textChatEdited;
+    int savedVoiceChatIndex, savedTextChatIndex, savedCpuCostumesIndex;
+    bool voiceChatEdited, textChatEdited, cpuCostumesEdited;
     bool built, needsRebuild, discMissingDoa1u;
     bool updateBuild;
     Process build, detectProcess;
@@ -802,7 +802,8 @@ class LauncherForm : Form
             case "msaa": expectedValues = Samples.Cast<object>().ToArray(); break;
             case "sharpen": expectedValues = Sharpens.Cast<object>().ToArray(); break;
             case "lighting": expectedValues = new object[] { "original", "per-pixel" }; break;
-            case "vulkan": expectedValues = new object[] { false, true, true }; break;
+            case "vulkan":
+            case "randomCpuCostumes": expectedValues = new object[] { false, true, true }; break;
             case "hitVoiceVolume": expectedValues = new object[] { null, "quiet", "normal", "loud" }; break;
             case "voiceChat": expectedValues = VoiceChats.Cast<object>().ToArray(); break;
             case "textChat": expectedValues = TextChats.Cast<object>().ToArray(); break;
@@ -818,7 +819,6 @@ class LauncherForm : Form
             case "vrr":
             case "surround":
             case "skipIntro":
-            case "randomCpuCostumes":
             case "classicStageSelect":
             case "freeCamera":
             case "addedCostumes":
@@ -835,6 +835,7 @@ class LauncherForm : Form
             Dictionary<string, object> also = null;
             if (key == "screen") also = new Dictionary<string, object> { { "widescreen", i != 0 } };
             else if (key == "vulkan") also = new Dictionary<string, object> { { "d3d12", i == 2 } };
+            else if (key == "randomCpuCostumes") also = new Dictionary<string, object> { { "cpuDoa1Costumes", i != 2 } };
             else if (key == "hitVoiceVolume") also = new Dictionary<string, object> { { "hitVoices", i != 0 } };
             if (!ChoiceMatches(choices[i], expectedValues[i], also)) return false;
         }
@@ -931,7 +932,9 @@ class LauncherForm : Form
         intro = Choice("Intro Movies", "Skip jumps straight to the title screen at boot", new[] { "Play", "Skip" }, Game.Bool(settings, "skipIntro", false), 0, false, "Experience");
         mainMenu = Choice("Main Menu", "Grouped puts modes such as Sparring and Time Attack in categories; Original lists every mode in one row", new[] { "Grouped", "Original" }, !Game.Bool(settings, "menuCategories", true), 0);
         unlock = Choice("Unlocks", "Earn offers only profile-earned items; Everything never overwrites your save", new[] { "Everything", "Earn" }, !Game.Bool(settings, "unlockAll", true), 0);
-        cpuCostumes = Choice("CPU Costumes", "Random dresses CPU opponents in any unlocked costume; offline only", new[] { "Default", "Random" }, Game.Bool(settings, "randomCpuCostumes", false), 0);
+        cpuCostumes = new Row { Label = "CPU Costumes", Info = "Random dresses CPU opponents in any unlocked costume, and No DOA1 leaves out the DOA1 ones; offline only",
+            Names = new[] { "Default", "Random", "No DOA1" }, Default = 0,
+            Index = !Game.Bool(settings, "randomCpuCostumes", false) ? 0 : Game.Bool(settings, "cpuDoa1Costumes", true) ? 1 : 2 };
         addedCostumes = Choice("Added Costumes", "Off hides costumes imported from other DOA games and stops importing more; your own mods stay", new[] { "Off", "On" }, Game.Bool(settings, "addedCostumes", true), 1, true);
         christie = Choice("Christie", "Off takes Christie off the roster, gives Random its slot back and stops importing her", new[] { "Off", "On" }, Game.Bool(settings, "christie", true), 1, true);
         dedication = Choice("Dedication Card", "Tomonobu Itagaki memorial card before the Story Mode credits", new[] { "Show", "Hide" }, !Game.Bool(settings, "dedicationCard", true), 0);
@@ -991,6 +994,7 @@ class LauncherForm : Form
             ApplySchema(schema, pair.Key, pair.Value, settings);
         savedVoiceChatIndex = voiceChat.Index;
         savedTextChatIndex = textChat.Index;
+        savedCpuCostumesIndex = cpuCostumes.Index;
         RefreshGameState();
         row = built ? 0 : 2;
         // The exe's own icon, when the build embedded private\launcher-icon.ico, also marks the window and taskbar.
@@ -1279,7 +1283,13 @@ class LauncherForm : Form
         merged["surround"] = surround.Index == 1;
         merged["unlockAll"] = unlock.Index == 0;
         merged["freeCamera"] = freeCamera.Index == 1;
-        merged["randomCpuCostumes"] = cpuCostumes.Index == 1;
+        // Keep newer in-game CPU costume settings unless this launcher row was edited or missing on disk.
+        if (cpuCostumesEdited || cpuCostumes.Index != savedCpuCostumesIndex ||
+            !merged.ContainsKey("randomCpuCostumes") || !merged.ContainsKey("cpuDoa1Costumes"))
+        {
+            merged["randomCpuCostumes"] = cpuCostumes.Index != 0;
+            merged["cpuDoa1Costumes"] = cpuCostumes.Index != 2;
+        }
         merged["addedCostumes"] = addedCostumes.Index == 1;
         merged["christie"] = christie.Index == 1;
         merged["swimsuits"] = swimsuits.Index == 1;
@@ -1318,6 +1328,7 @@ class LauncherForm : Form
             savedScreenIndex = screen.Index;
             if (voiceChatEdited || voiceChat.Index != savedVoiceChatIndex) { savedVoiceChatIndex = voiceChat.Index; voiceChatEdited = false; }
             if (textChatEdited || textChat.Index != savedTextChatIndex) { savedTextChatIndex = textChat.Index; textChatEdited = false; }
+            if (cpuCostumesEdited || cpuCostumes.Index != savedCpuCostumesIndex) { savedCpuCostumesIndex = cpuCostumes.Index; cpuCostumesEdited = false; }
             return true;
         }
         catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
@@ -2435,6 +2446,7 @@ class LauncherForm : Form
                 if (each == voiceSetting && build != null) hitVoicesEditedDuringTask = true;
                 if (each == voiceChat) voiceChatEdited = true;
                 if (each == textChat) textChatEdited = true;
+                if (each == cpuCostumes) cpuCostumesEdited = true;
             }
             RefreshGameState();
             resetArmedPage = -1;
@@ -2466,6 +2478,7 @@ class LauncherForm : Form
             if (r == voiceSetting && build != null) hitVoicesEditedDuringTask = true;
             if (r == voiceChat) voiceChatEdited = true;
             if (r == textChat) textChatEdited = true;
+            if (r == cpuCostumes) cpuCostumesEdited = true;
             if (r == gameRow || r == renderer) RefreshGameState();
             return true;
         }
@@ -2985,6 +2998,7 @@ class LauncherForm : Form
             if (r == voiceSetting && build != null) hitVoicesEditedDuringTask = true;
             if (r == voiceChat) voiceChatEdited = true;
             if (r == textChat) textChatEdited = true;
+            if (r == cpuCostumes) cpuCostumesEdited = true;
             if (r == gameRow || r == renderer) RefreshGameState();
         }
         else ChangeValue(1);

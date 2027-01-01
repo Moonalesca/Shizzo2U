@@ -142,7 +142,8 @@ void choose(const Entries &entries, const RecompPcSettingsStore &store, std::uin
     choices[RECOMP_PC_AUDIO] = boolean(entries, "surround", false) ? 1u : 0u;
     choices[RECOMP_PC_INTRO] = boolean(entries, "skipIntro", false) ? 1u : 0u;
     choices[RECOMP_PC_UNLOCKS] = boolean(entries, "unlockAll", true) ? 0u : 1u;
-    choices[RECOMP_PC_CPU_COSTUMES] = boolean(entries, "randomCpuCostumes", false) ? 1u : 0u;
+    choices[RECOMP_PC_CPU_COSTUMES] = !boolean(entries, "randomCpuCostumes", false) ? 0u
+        : boolean(entries, "cpuDoa1Costumes", true) ? 1u : 2u;
     choices[RECOMP_PC_FREE_CAMERA] = boolean(entries, "freeCamera", false) ? 1u : 0u;
     choices[RECOMP_PC_DEDICATION] = boolean(entries, "dedicationCard", true) ? 0u : 1u;
     const RecompLifeBarColour *const colours = recomp_life_bar_colours();
@@ -280,7 +281,8 @@ bool recomp_pc_settings_write(const std::string &path, const RecompPcSettingsSto
     put(&entries, "surround", flag(choices[RECOMP_PC_AUDIO] == 1u));
     put(&entries, "skipIntro", flag(choices[RECOMP_PC_INTRO] == 1u));
     put(&entries, "unlockAll", flag(choices[RECOMP_PC_UNLOCKS] == 0u));
-    put(&entries, "randomCpuCostumes", flag(choices[RECOMP_PC_CPU_COSTUMES] == 1u));
+    put(&entries, "randomCpuCostumes", flag(choices[RECOMP_PC_CPU_COSTUMES] != 0u));
+    put(&entries, "cpuDoa1Costumes", flag(choices[RECOMP_PC_CPU_COSTUMES] != 2u));
     put(&entries, "freeCamera", flag(choices[RECOMP_PC_FREE_CAMERA] == 1u));
     put(&entries, "dedicationCard", flag(choices[RECOMP_PC_DEDICATION] == 0u));
     put(&entries, "lifeBarColour", std::string("\"") +

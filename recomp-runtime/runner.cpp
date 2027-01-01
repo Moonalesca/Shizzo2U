@@ -286,7 +286,7 @@ static void pcSettingChanged(unsigned setting, unsigned choice, void *)
 {
     switch (setting) {
     case RECOMP_PC_UNLOCKS: unlockAll = choice == 0u; break;
-    case RECOMP_PC_CPU_COSTUMES: recomp_cpu_costume_set_enabled(choice == 1u); break;
+    case RECOMP_PC_CPU_COSTUMES: recomp_cpu_costume_set_enabled(choice != 0u); recomp_cpu_costume_set_doa1(choice != 2u); break;
     case RECOMP_PC_FREE_CAMERA: recomp_free_camera_set_enabled(choice == 1u); break;
     case RECOMP_PC_LIFE_BAR:
         if (pcHudLocked) break;
@@ -476,8 +476,10 @@ static void installPcSettings(bool online)
     if (const char *fps_env = std::getenv("RECOMP_D3D_FPS"); fps_env != nullptr && *fps_env != '\0') {
         choices[RECOMP_PC_FPS] = recomp_pc_fps_choice(recomp_interp_parse_fps(fps_env).target_fps);
     }
+    recomp_cpu_costume_set_doa1(choices[RECOMP_PC_CPU_COSTUMES] != 2u);
     if (!online) {
-        choices[RECOMP_PC_CPU_COSTUMES] = recomp_cpu_costume_enabled() ? 1u : 0u;
+        if (!recomp_cpu_costume_enabled()) choices[RECOMP_PC_CPU_COSTUMES] = 0u;
+        else if (choices[RECOMP_PC_CPU_COSTUMES] == 0u) choices[RECOMP_PC_CPU_COSTUMES] = 1u;
         choices[RECOMP_PC_FREE_CAMERA] = recomp_free_camera_enabled() ? 1u : 0u;
     }
     recomp_combo_hud_set_life_bar_colour(choices[RECOMP_PC_LIFE_BAR], recomp_pc_settings_custom_life_bar(launcherSettings));
