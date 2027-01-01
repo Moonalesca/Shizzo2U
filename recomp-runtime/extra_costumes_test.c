@@ -669,6 +669,18 @@ static void test_doa4_hairs(void)
     recomp_extra_costumes_share(&(RecompCostumeShare){.units = {twice, twice}, .count = {4u, 4u}, .local = -1});
     (void)call(0x11e410u, CHARACTER, 0u, 0u);
     CHECK(ram[WORD(WIDTHS_AT) + 20u] == 2u && ram[WORD(WIDTHS_AT) + 21u] == 2u);
+    /* A style listed after another outfit, or without the one before it, is not that outfit's. */
+    RecompCostumeUnit moved[] = {units[0][0], units[0][4], units[0][1]}, gap[] = {units[0][0], units[0][2], units[0][3]};
+    const RecompCostumeUnit wrong[] = {units[0][0], twice[3], units[0][2], units[0][3]};
+    recomp_extra_costumes_share(&(RecompCostumeShare){.units = {moved, units[0]}, .count = {3u, count[0]}, .local = -1});
+    (void)call(0x11e410u, CHARACTER, 0u, 0u);
+    CHECK(ram[WORD(WIDTHS_AT)] == 3u && ram[WORD(WIDTHS_AT) + 20u] == 2u);
+    recomp_extra_costumes_share(&(RecompCostumeShare){.units = {units[0], gap}, .count = {4u, 3u}, .local = -1});
+    (void)call(0x11e410u, CHARACTER, 0u, 0u);
+    CHECK(ram[WORD(WIDTHS_AT)] == 3u);
+    recomp_extra_costumes_share(&(RecompCostumeShare){.units = {wrong, units[0]}, .count = {4u, 4u}, .local = -1});
+    (void)call(0x11e410u, CHARACTER, 0u, 0u);
+    CHECK(ram[WORD(WIDTHS_AT)] == 3u);
     /* One only the first player has stays without, whatever follows it. */
     recomp_extra_costumes_share(&(RecompCostumeShare){.units = {twice, twice + 1}, .count = {2u, 1u}, .local = -1});
     (void)call(0x11e410u, CHARACTER, 0u, 0u);
@@ -681,6 +693,12 @@ static void test_doa4_hairs(void)
     for (unsigned i = 0u; i < 6u; ++i)
         CHECK(recomp_extra_costume_resolve_stem(CHARACTER, ROW30[i], 20u, &g, &c) && g == 20u && c == i);
     CHECK(units[2][4].group == RECOMP_COSTUME_STANDALONE && units[2][4].hairs == 1u && units[2][4].variants == 2u);
+    /* Theirs after a DOA4 one keeps both, even where no style fits otherwise. */
+    (void)install_hair_mods(3u, 43u, "30h2", units[2]);
+    (void)call(0x11e410u, CHARACTER, 0u, 0u);
+    for (unsigned i = 0u; i < 6u; ++i)
+        CHECK(recomp_extra_costume_resolve_stem(CHARACTER, ROW30[i], 20u, &g, &c) == (i < 4u));
+    CHECK(units[2][1].hairs == 2u && ram[WORD(WIDTHS_AT)] == 3u);
 
     remove_hair_mods();
     remove("ec_hair_test/doa4/costumes/._doa4_manifest.json");

@@ -758,6 +758,13 @@ class ImportAndCliTests(unittest.TestCase):
         )
         self.assertTrue(optional_discs._has_doa4_costumes(self.root))
 
+        # An import from before the hairstyles is offered again.
+        receipt = self.root / "mods" / optional_discs.DOA4_COSTUMES_RECEIPT
+        current = receipt.read_text(encoding="utf-8")
+        receipt.write_text(json.dumps({**json.loads(current), "layout": 6}), encoding="utf-8")
+        self.assertFalse(optional_discs._has_doa4_costumes(self.root))
+        receipt.write_text(current, encoding="utf-8")
+
         # Installing Christie later marks DOA4 costumes missing until her DOA4 outfits are imported.
         (self.root / "private" / "christie").mkdir(parents=True, exist_ok=True)
         (self.root / "private" / "christie" / "cos00.cat").write_bytes(b"cat")

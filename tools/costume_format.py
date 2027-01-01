@@ -854,10 +854,10 @@ def is_discoverable_extra_stem(stem):
     return False
 
 
-def doa4_listed_stems(mod_dir):
-    """What import_doa4_costumes.py wrote in a mod, as costumes/<fighter>/<stem>; None without its manifest."""
+def doa4_listed_stems(costumes_dir):
+    """What import_doa4_costumes.py wrote in a mod's costumes folder, as costumes/<fighter>/<stem>; None without its manifest."""
     try:
-        stems = json.loads((Path(mod_dir) / "costumes" / DOA4_MANIFEST).read_text(encoding="utf-8"))["stems"]
+        stems = json.loads((Path(costumes_dir) / DOA4_MANIFEST).read_text(encoding="utf-8"))["stems"]
         return {str(stem).lower() for stem in stems.values()}
     except FileNotFoundError:
         return None
@@ -871,19 +871,20 @@ def _rel_stem(path):
 
 def _is_doa4_hair(path):
     """True for an extra hairstyle import_doa4_costumes.py added, not a player's own in the same folder."""
-    return path.stem[-2:-1].lower() == "h" and _rel_stem(path) in (doa4_listed_stems(path.parents[2]) or ())
+    return path.stem[-2:-1].lower() == "h" and _rel_stem(path) in (doa4_listed_stems(path.parents[1]) or ())
 
 
 def _is_own_in_doa4_mod(path):
     """True for a player's own file in a folder import_doa4_costumes.py made."""
-    listed = doa4_listed_stems(path.parents[2])
+    listed = doa4_listed_stems(path.parents[1])
     return listed is not None and _rel_stem(path) not in listed
 
 
 def active_costume_pairs_in(mods_dir, ignore_mods=(), ignore_rel_by_mod=None):
     """Per fighter character ID -> set of complete runtime-discoverable extra stems across active mods.
 
-    Leaves out DOA4 hairstyles: the game gives them only the slots no costume needs.
+    Leaves out DOA4 hairstyles: the game gives them only the slots no costume needs. One before a
+    player's own style counts, since the game reaches theirs through it.
     """
     found = {".xpr": {}, ".cat": {}}
     counted = {}
@@ -893,8 +894,15 @@ def active_costume_pairs_in(mods_dir, ignore_mods=(), ignore_rel_by_mod=None):
                 by_char.setdefault(char_id, set()).add(stem)
                 if not _is_doa4_hair(path):  # also where another mod has either file: its may be the one that loads
                     counted.setdefault(char_id, set()).add(stem)
-    pairs = {c: stems & found[".cat"].get(c, set()) & counted.get(c, set()) for c, stems in found[".xpr"].items()}
-    return {c: stems for c, stems in pairs.items() if stems}
+    pairs = {}
+    for char_id, xprs in found[".xpr"].items():
+        complete = xprs & found[".cat"].get(char_id, set())
+        needed = complete & counted.get(char_id, set())
+        needed |= {stem for stem in complete if stem[-2:-1] == "h" and
+                   any(f"{stem[:-1]}{later}" in needed for later in range(int(stem[-1]) + 1, 4))}
+        if needed:
+            pairs[char_id] = needed
+    return pairs
 
 
 def active_costume_keys_in(mods_dir, ignore_mods=(), ignore_rel_by_mod=None):
